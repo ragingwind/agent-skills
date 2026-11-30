@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Build a project's skill bundle and put it on a herdr machine once.
 
-A bundle holds agent-foreman's default skills (kit/skills), the project's
-other skills (each skill directory whole, with its scripts), in the layout
+A bundle holds the selected local skills (each skill directory whole,
+with its scripts), in the layout
 each agent kind loads (its adapter's bundle_layout: a Claude Code plugin named
 foreman-kit at the bundle's root, which codex reads too), the lead's guide,
 launch.py with the project's launch settings and the adapters, and
@@ -43,7 +43,6 @@ from config import (EXIT_SETUP_NEEDED, LOCAL, REPO, SKILL_DIR, cache_dir, projec
                     herdr_machines, load, local_skills, plugin_list, plugin_dirs, settings_problems, whole_plugins)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-KIT_DIR = os.path.join(SKILL_DIR, "kit", "skills")
 REMOTE_CACHE = "~/.cache/agent-foreman"
 SKIP_DIRS = {".git", "__pycache__", "node_modules", ".venv"}
 SKIP_FILES = {".DS_Store"}
@@ -172,8 +171,7 @@ def push_remote(target, bundle_hash, files):
 def build(repo, extra, project_names=()):
     """The bundle for a project: (hash, files, skills it carries, warnings).
 
-    Every default skill is bundled. Every other skill the project's loops
-    name, or the settings' `skills` map names as a replacement, is looked up
+    Every skill the project's loops name is looked up
     the way an agent will find it: a project skill (in `project_names`, the
     checkout's `.claude/skills` and `.claude/commands`) is used where it is
     and not bundled; a skill of a plugin in plugin_dirs brings its whole
@@ -188,24 +186,13 @@ def build(repo, extra, project_names=()):
     if problems:
         fail(EXIT_SETUP_NEEDED, f"project {repo}: {problems[0]}")
     names = project_skills(cfg, extra)
-    overrides = cfg.get("skills", {})
-    needs_local = [n for n in names if n not in loops.KIT] or any(overrides.get(n) for n in names)
-    plugins = plugin_list(plugin_dirs(cfg)) if needs_local else []
-    available = local_skills(plugins) if needs_local else {}
-    whole = whole_plugins(cfg, plugins) if needs_local else {}
+    plugins = plugin_list(plugin_dirs(cfg)) if names else []
+    available = local_skills(plugins) if names else {}
+    whole = whole_plugins(cfg, plugins) if names else {}
     required = set(extra) | set(cfg.get("bundle", {}).get("skills", []))
     refs, plugin_refs, carried, warnings = [], [], {}, []
-    kit = {}
-    for name in loops.KIT:
-        path = os.path.join(KIT_DIR, name)
-        if os.path.isfile(os.path.join(path, "SKILL.md")):
-            kit[name] = path
-        elif name in names:
-            warnings.append(f"default skill {name} is missing from {KIT_DIR}")
     for name in names:
-        source, value = loops.resolve(name, project_names, available, overrides, whole)
-        if source == "kit":
-            continue
+        source, value = loops.resolve_skill(name, project_names, available, whole)
         if source == "plugin" and value not in plugin_refs:
             plugin_refs.append(value)
             plugin = value.split(":")[0]
@@ -220,12 +207,12 @@ def build(repo, extra, project_names=()):
                                         f"ones that are; a plugin loaded with --plugin-dir goes in plugin_dirs: "
                                         f"/agent-foreman:agent-foreman setup)")
             warnings.append(value)
-    shorts = [r.split(":")[-1] for r in refs] + list(kit)
+    shorts = [r.split(":")[-1] for r in refs]
     if len(set(shorts)) != len(shorts):
-        fail(EXIT_SETUP_NEEDED, f"two skills share one name in the bundle: {', '.join(refs + list(kit))}")
-    files = contents(cfg, {**{r: available[r] for r in refs}, **kit}, carried)
+        fail(EXIT_SETUP_NEEDED, f"two skills share one name in the bundle: {', '.join(refs)}")
+    files = contents(cfg, {r: available[r] for r in refs}, carried)
     call = adapters.get(adapters.DEFAULT).skill_name
-    return digest(files), files, [call(r) for r in refs + list(kit)] + plugin_refs, warnings
+    return digest(files), files, [call(r) for r in refs] + plugin_refs, warnings
 
 
 def main(argv):

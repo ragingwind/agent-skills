@@ -27,11 +27,7 @@
   },
   "expect": {
     "steps": {
-      "build": [
-        "foreman-kit:tdd",
-        "foreman-kit:unit",
-        "foreman-kit:commit"
-      ]
+      "build": []
     },
     "gate": {
       "ok": [

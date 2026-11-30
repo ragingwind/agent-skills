@@ -34,9 +34,8 @@ task goes on.**
 
 | Who | Evidence | How the foreman checks it |
 | --- | --- | --- |
-| The lead, at each step's end | The `--done` of its `end` line: the skills the step ran and where each record is (`work-breakdown: plan.md 4 rows; cross-check: scenario.md 6 steps`, `commit: W1 3f2a9c1, W2 8b1d0e4`). `status.py` refuses an `end` line without it | `gate.py record --step <step> --task-dir <task folder> --cwd <lead's clone>` checks each default skill's record behind the line |
+| The lead, at each step's end | The `--done` of its `end` line: what the step produced and where each record is (`plan.md: 4 rows, scenario.md: 6 steps`, `commits: W1 3f2a9c1, W2 8b1d0e4`). `status.py` refuses an `end` line without it | `gate.py record --step <step> --task-dir <task folder> --cwd <lead's clone>` checks the records required by the step |
 | The pair, the red team, QA | Their answer, saved by `launch.py --role` at the commit they judged: each finding with its evidence, and a `Verdict:` | The gate's verdict checks, and `gate.py record` for their step |
-| A project's own skill in a step | The record of the default skill it replaces, and its own result (commits, a pull request) in the lead's line | The same as the lead's |
 | The lead before ready, and the foreman before merge | The gate | `gate.py run` |
 
 When a step ends ("stage" under "Watch"):
@@ -109,7 +108,6 @@ foreman session. This session keeps the old path.
 | `terminals/herdr.md`, `terminals/prompt.md` | How to open, start, send to, read, wait on and close an agent, in a herdr pane or in prompt mode |
 | `adapters/<kind>.md` | What differs per agent kind: trust question, input line, exit. `claude` and `codex` |
 | `loop.md` | The lead's guide to its build session; every bundle carries it |
-| `kit/skills/` | The default skills, one per loop action; every bundle carries them as `foreman-kit:<name>` |
 | `setup/` | Setting up: `setup.md` runs the parts in order; `models.md`, `project.md`, `loop.md`, `other.md` hold each part |
 | `error-report.md` | How to write an error report: open, collect, reproduce, cause, fix, tell the person |
 | `defaults.json` | The standard settings |
@@ -133,11 +131,10 @@ foreman session. This session keeps the old path.
   task's machine: `task.md`, `brief.md`, `loop.json`, `gate.json`, `plan.md`,
   `scenario.md`, `handoff.md`, `reviews/`, `status.jsonl`, `gates.jsonl`. The
   foreman makes it, reads it and archives it.
-- **Default skill**: what each step's action is (`kit/skills/<name>`). The
-  settings' `skills` map may replace one with a project or local skill. The
-  replacement changes how the action is done, never the flow or the record.
-  The brief shows both. A project's skill may also run a whole step, or add
-  to one (`setup/loop.md`). No skill takes over a loop, a merge or a clone.
+- **Step instructions**: the paragraph in `does`, shown in the brief and
+  given to the role agent. Setup fits an optional project or personal skill
+  to each step and drafts a paragraph when none fits (`setup/loop.md`).
+  The step's `records` define its completion checks.
 - **Difficulty**: low, mid or high. It picks the loop's variant, the lead's
   model tier and who merges. **Tier**: low, mid or high, an ordered list of
   profiles. The pair takes the lead's tier, the red team and QA one above;
@@ -208,13 +205,16 @@ the file they name. Then, at the start of every session, one resumed with
 1. `config.py projects`. For each project whose ledger has task rows, run
    "Preflight, per project": it checks the machines and reconciles the
    ledger with live state.
-2. For each task row, by what the live state shows:
+2. For each task row, read the saved brief to get the task's absolute bundle
+   path. Use that bundle for its lead and role commands. Read the saved
+   `loop.json` and gate rather than rebuilding them from the current setup.
+   Then act on what the live state shows:
    - **The lead works**: wait on it again (`H agent wait`, "Watch").
    - **The lead is at a stop point** (`status.py read` shows it `stopped`):
      act on its report as "Watch" says.
    - **The lead is gone** from `H agent list`: tell the person. With their
      yes, start it again in its tab, in its clone, with its conversation:
-     `launch.py <profile> --name <task> --resume <session> --task-dir <task
+     `<bundle>/scripts/launch.py <profile> --name <task> --resume <session> --task-dir <task
      folder>` (the session is the ledger's), then send it one line: "You
      were restarted. Read the last lines of status.jsonl and go on."
    - **A check step has a `start` line and no `end`** (the verification
@@ -322,6 +322,14 @@ Write the task's files into its task folder on the lead's machine
      folder>/gate.json --pr <N> --cwd <your clone> --task-dir <task folder>
      --before-ready`."
   7. "This brief confirms the whole loop."
+
+For a rebrief, keep the base, bundle path, and trivial setting from the old
+brief. Pass `--from-task <old loop.json>` to both render commands. Use a
+temporary copy of the old snapshot until both succeed, so a newly enabled
+step uses the approved instructions captured when the task started. Keep the
+existing task-specific gate checks when replacing the gate and record the new
+gate hash. If the old snapshot has no saved `workflow`, rebrief it with the
+release and settings that started the task.
 
 ### Launch
 
@@ -571,9 +579,7 @@ the person asks, run one.
 3. **Propose** each change with its evidence (task ids and counts). A
    change is the settings it writes (`config.py save project --dry-run`), a
    line for `memory.md`, or a note for a skill's owner. Name the fact each
-   change should move by the next retro. Change no skill file. The
-   project's skills, the person's skills and the default skills are not the
-   foreman's to edit.
+   change should move by the next retro. The project and personal skill files belong to their owners.
 4. **Ask** with AskUserQuestion, one question per change, up to four per
    call, the recommended option first. Save the ones the person picks
    ("Setup" saves).

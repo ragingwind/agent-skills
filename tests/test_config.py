@@ -343,7 +343,7 @@ class MergeById(unittest.TestCase):
             full["loop"]["work"][simplify]["skills"] = ["deep-clean-code"]
             _, written, problems = config.save("user", full, saved={}, skills={"deep-clean-code": "/x"})
             self.assertEqual(problems, [])
-            self.assertEqual(written, {"loop": {"work": [{"id": "simplify", "skills": ["deep-clean-code"]}]}})
+            self.assertEqual(written, {"loop": {"version": 2, "work": [{"id": "simplify", "skills": ["deep-clean-code"]}]}})
             self.assertEqual(config.load()["loop"]["work"][simplify]["does"],
                              config.standard()["loop"]["work"][simplify]["does"])
         finally:
@@ -448,6 +448,69 @@ class Save(unittest.TestCase):
         self.assertEqual(problems, [])
         self.assertFalse(os.path.exists(path))
 
+    def test_legacy_skill_overrides_resolve_then_save_as_step_bindings(self):
+        self.home.write("config/agent-foreman/config.json", {"skills": {"unit": "personal-tests"}})
+        old_project = {"repo": "o/r", "machines": {"local": "/src/r"}, "skills": {"unit": "project-tests"},
+                       "loop": {"work": [{"id": "build", "skills": []}]}}
+        path = self.home.write("state/agent-foreman/projects/o-r/project.json", old_project)
+        full = config.load("o/r")
+        work = {s["id"]: s for s in full["loop"]["work"]}
+        self.assertEqual(work["build"]["skills"], [])
+        self.assertEqual(work["verify"]["skills"], ["project-tests"])
+        self.assertEqual(next(s for s in config.load()["loop"]["work"] if s["id"] == "verify")["skills"],
+                         ["personal-tests"])
+        work["verify"]["does"] = "Run the project tests before checking the scenario."
+        # A skill can have the same name as one that used to ship.
+        work["review"]["skills"] = ["review"]
+        _, preview, problems = config.save("project", full, repo="o/r", dry_run=True)
+        self.assertEqual(problems, [])
+        with open(path) as f:
+            self.assertEqual(json.load(f), old_project)
+        _, written, problems = config.save("project", full, repo="o/r")
+        self.assertEqual(problems, [])
+        self.assertEqual(written, preview)
+        self.assertNotIn("skills", written)
+        self.assertEqual(config.load("o/r"), full)
+
+    def test_show_reports_a_legacy_binding_without_a_step(self):
+        self.home.write("config/agent-foreman/config.json",
+                        {"skills": {"review": "my-review"}, "loop": {"work": [
+                            {"id": "review", "skills": []}, {"id": "recheck", "skills": []}]}})
+        result = run("config.py", "show")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("legacy skill 'review' has no step binding", result.stderr)
+
+    def test_saving_other_user_bindings_preserves_project_legacy_overrides(self):
+        self.home.write("config/agent-foreman/config.json", {"skills": {"unit": "personal-tests"}})
+        self.home.write("state/agent-foreman/projects/o-r/project.json",
+                        {"repo": "o/r", "machines": {"local": "/src/r"}, "skills": {"unit": "project-tests"}})
+        before = config.load("o/r")["loop"]
+        full = config.load()
+        full["ops"]["batch"] = 2
+        _, _, problems = config.save("user", full)
+        self.assertEqual(problems, [])
+        self.assertEqual(config.load(), full)
+        self.assertEqual(config.load("o/r")["loop"], before)
+        simplify = next(s for s in full["loop"]["work"] if s["id"] == "simplify")
+        simplify["skills"] = ["simplify"]
+        _, _, problems = config.save("user", full)
+        self.assertEqual(problems, [])
+        self.assertEqual(config.load(), full)
+        expected = config.merge({"loop": before}, {"loop": {"work": [{"id": "simplify", "skills": ["simplify"]}]}})
+        self.assertEqual(config.load("o/r")["loop"], expected["loop"])
+
+    def test_project_save_keeps_an_explicit_empty_skill_list(self):
+        self.home.write("state/agent-foreman/projects/o-r/project.json",
+                        {"repo": "o/r", "machines": {"local": "/src/r"},
+                         "loop": {"work": [{"id": "verify", "skills": []}]}})
+        _, _, problems = config.save("project", config.load("o/r"), repo="o/r")
+        self.assertEqual(problems, [])
+        user = config.merge(config.load(), {"loop": {"work": [{"id": "verify", "skills": ["personal-tests"]}]}})
+        _, _, problems = config.save("user", user)
+        self.assertEqual(problems, [])
+        verify = next(s for s in config.load("o/r")["loop"]["work"] if s["id"] == "verify")
+        self.assertEqual(verify["skills"], [])
+
 
 class SaveAStep(unittest.TestCase):
     """A new step is checked where the saved file puts it."""
@@ -472,6 +535,22 @@ class SaveAStep(unittest.TestCase):
         self.assertEqual(problems, [])
         self.assertEqual([s for s in written["loop"]["work"] if s["id"] == "lint"][0]["after"], "build")
         self.assertEqual([s["id"] for s in config.load()["loop"]["work"]][:4], ["plan", "plan-check", "build", "lint"])
+
+    def test_removing_a_legacy_step_updates_the_next_steps_position(self):
+        def extra(step, after):
+            return {"id": step, "after": after, "stage": "build", "actor": "lead", "does": f"Run {step}.",
+                    "skills": [], "next": {"done": "verify"}}
+
+        self.home.write("config/agent-foreman/config.json",
+                        {"skills": {"unit": "personal-tests"},
+                         "loop": {"work": [extra("lint", "build"), extra("scan", "lint")]}})
+        full = config.load()
+        full["loop"]["work"] = [s for s in full["loop"]["work"] if s["id"] != "lint"]
+        _, written, problems = config.save("user", full)
+        self.assertEqual(problems, [])
+        scan = next(s for s in written["loop"]["work"] if s["id"] == "scan")
+        self.assertEqual(scan["after"], "build")
+        self.assertEqual(config.load(), full)
 
 
 class Skills(unittest.TestCase):

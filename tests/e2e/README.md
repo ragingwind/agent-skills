@@ -9,9 +9,9 @@ code and skills are invented and only big enough to show the behavior.
 | --- | --- |
 | `orchestrated-span` | One skill takes an issue to an open pull request, with its own reviewer that fixes and pushes; a project command for QA; a commit-subject script as a gate check |
 | `orchestrated-to-merge` | One skill takes an issue all the way to a merge; a batch runner makes worktrees and merges; their parts are separate skills |
-| `orchestrated-straddle` | One skill does the work of two default skills (the plan and the scenario) |
+| `orchestrated-straddle` | One project skill covers planning and the user scenario |
 | `orchestrated-gaps` | Only an implement-and-open skill, which names an agent, a script and a skill the project does not have |
-| `orchestrated-similar` | Skills that look like default skills but do other work, and a skill name two plugins share |
+| `orchestrated-similar` | Skills with similar names and a name shared by two plugins |
 | `vendored` | The project's own changed copy of a plugin skill, under the same name |
 | `plugin-driven` | No skills in the repository; the guide says to work with a plugin |
 | `guides-only` | Rules in the guide, CI, a Makefile and a pull request template |

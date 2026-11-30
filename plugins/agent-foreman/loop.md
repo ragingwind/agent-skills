@@ -8,24 +8,15 @@ session.
 
 ## Evidence at every step
 
-**No step ends without evidence.** Every step's `end` line names the skills
-the step ran and where each skill's record is. The foreman checks that line.
-Examples:
+Every step's `end` line names its result and where to find the evidence.
+For example, a plan can report `plan.md: 4 rows, scenario.md: 6 steps`.
+A build reports the commit for each work item. A reviewer reports where
+the foreman can find its answer and verdict.
 
-```
---done "work-breakdown: plan.md 4 rows; cross-check: scenario.md 6 steps"
---done "tdd, commit: W1 3f2a9c1, W2 8b1d0e4, W3 c07e5aa"
---done "unit: plan.md Checks 3 entries, all pass; smoke: 1 entry; cross-check: scenario.md run, Verdict: pass"
---done "review: pair-1, Verdict: changes, reviews/pair-1-1.json"
---done "handoff: handoff.md; pull request #12 ready; gate passed"
-```
-
-`status.py note` refuses an `end` line without evidence. Before the task
-goes on, the foreman checks each skill's record against your line (`gate.py
-record`). When a record is missing, the foreman asks you about it or sends
-you back to the step. A project skill in the table counts the same way. Its
-own result, such as commits or a pull request, goes in the line, with the
-record of the default skill it replaces.
+The foreman runs `gate.py record` before the task goes on. The step's
+`records` in `loop.json` tell the gate which files it checks. A skill can
+choose how to do the work. Its results still need the records listed for
+the step.
 
 Evidence names files, counts and commits. Do not copy a program's output
 into it; name the file and the step or line that holds the output. To
@@ -63,13 +54,9 @@ brief, `plan.md` if it exists, and the last lines of `status.jsonl`. When
 
    It refuses a stage or step that is not in your loop, renames your tab,
    and prints what the step does.
-2. Do it with the skills the table names. A skill's **Action** says how,
-   its **Flow** says which outcome to end with, and its **Record** says what
-   to write in the task folder and in what shape. A skill shown as `<skill>
-   (flow and record: <default skill>)` replaces that default skill's action.
-   Do the work the way `<skill>` says. Then end with the default skill's
-   Flow, and write the default skill's Record. When a skill starts its own
-   agents, write `progress` lines while they work.
+2. Follow the step instructions and use the skills named in the table, if
+   any. Write the required records in the format under "Records". When a
+   skill starts its own agents, write a progress line while they work.
 3. End it with the outcome that happened, one of the step's `Next` keys in
    the table:
 
@@ -126,9 +113,13 @@ point.
 
 ## Finalize and the gate
 
-Follow the `handoff` skill: rebase, write `handoff.md`, push and open a draft
-pull request whose body is `handoff.md`, wait for its checks to finish (`gh
-pr checks <N> --watch`), then run the gate in your clone:
+Rebase, write `handoff.md`, and push your task branch. On the first pass,
+open a draft pull request. On later passes, update the existing pull request.
+Use handoff.md for the body unless the project provides its own format.
+For an issue-based task, include `Closes #N` in the body using the task's
+issue number and the project's closing-keyword convention.
+If the rebase needs a conflict fix, end the step with `conflict` so the
+task returns to build and tests the fix. Once CI finishes, run the gate:
 
 ```bash
 python3 <bundle>/scripts/gate.py run <task folder>/gate.json --pr <N> --cwd <your clone> \
@@ -144,7 +135,7 @@ you think is wrong goes in your report.
 The foreman sends you a file with the red team's and QA's findings, the step
 to go back to (build, or verify when only the scenario script was wrong) and
 the next `--round`. Start that step with that round. In build, each finding
-you fix is a new row in `plan.md` (the `work-breakdown` skill). Then go
+you fix is a new row in `plan.md`. Then go
 through the steps after it again, up to finalize. The gate's verdicts must
 all be for your new head commit.
 
@@ -199,6 +190,116 @@ REPORT: <ready | decision | blocked | waiting> — <one line: the pull request, 
 - No secrets: no token, key, password or environment value in any record;
   redact raw output.
 - No AI attribution in any git or GitHub text.
+
+### Plan and build
+
+Write `plan.md` in this format.
+
+````markdown
+# Plan: <task title>
+
+## Work breakdown
+
+| id | goal | done when | files | test | status | commit |
+|---|---|---|---|---|---|---|
+| W1 | <goal> | <observable condition> | <paths> | <test-first or test-after> | todo | |
+
+## Decisions
+- <choice> — <reason>
+
+## Checks
+````
+
+Use one row per work item. Each row has seven cells. Keep vertical bars out
+of cells. Mark a row done only after its tests pass and its commit is in
+the clone's history. Add a row when work returns to build. Put observed
+test results under Checks and explain decisions in their own section.
+For test-first, make the test fail before implementing. For test-after,
+confirm the new test fails on the old code. Commit each completed item on
+its own, following the project's commit format.
+
+### Scenario and verification
+
+For a nontrivial task, write `scenario.md` during planning. In Verify,
+run the scenario in a fresh clone, fill the Agent blocks, and record
+the last run's verdict. Write each expected result before running its
+command. Include environment setup and cleanup as steps. Run every step
+as written in order and restart from step 1 if you change the script.
+
+````markdown
+# Scenario: <task title>
+
+Start directory: <the root of a clone at the head commit>
+Environment: <the one command that brings it up>
+
+### 1 · <the act, not the command>
+
+<One line: why this step is here.>
+
+**Expect** — <a quoted line, a count, a named result>
+
+**Do**
+
+```bash
+<the command>
+```
+
+**Agent**
+
+```
+<what the last full run printed>
+```
+
+## Closing
+
+Verdict: <pass or fail>
+- Brought up: <what>. Brought down: <how; it is gone>.
+- Not verified: <what no step checks, or "nothing">.
+````
+
+Under Checks in `plan.md`, use a heading starting with
+`### Tests near the change:` for focused tests and `### Smoke:` for smoke
+tests. Record the command and actual output with secrets masked.
+Replace the previous run's entries when Verify runs again.
+
+When the project has no smoke command, use its documented build or start
+commands and exercise the changed behavior once. Decide what output to expect
+before running the check. Record the command and output under Smoke, then
+stop what you started.
+
+### Review and cleanup
+
+Use the reviewer's findings to guide cleanup. Read the project's comment rules, such as a `comment-rule.md` named in its guides. When code can express what a comment says, make the code express it
+before you remove the comment. A clearer name, type, smaller function,
+or test can carry that information. Keep public API contracts, external
+constraints, lint or formatter markers, legal headers, and decision links.
+
+### Handoff
+
+Write `handoff.md` in this format.
+
+````markdown
+# Handoff: <task title>
+
+## Purpose
+<what the change does and why>
+
+## Decisions
+- <choice> — <reason>
+
+## Tests
+- `<command>` — <result, such as "48 passed">
+
+## Not touched
+- <what> — <why>
+
+## Follow-ups
+- <what> — <why it is not in this change>
+````
+
+Use `none` for a section with no entries. Record commands actually run and
+their results. Keep the required sections in handoff.md when the project
+asks for a different pull request body.
 
 ## Removals
 

@@ -285,9 +285,10 @@ class Record(unittest.TestCase):
         for step in ("plan", "build", "verify", "finalize"):
             r = self.record(step, self.repo)
             self.assertTrue(r["ok"], (step, r["checks"]))
-        self.assertEqual(self.record("plan")["skills"], ["work-breakdown", "cross-check"])
-        self.assertEqual(self.record("verify", self.repo)["skills"], ["unit", "smoke", "cross-check"])
-        self.assertEqual(self.record("simplify")["unchecked"], ["simplify"])
+        self.assertEqual([c["check"] for c in self.record("plan")["checks"]],
+                         ["evidence", "record:work-breakdown", "record:scenario-plan"])
+        self.assertEqual([c["check"] for c in self.record("verify", self.repo)["checks"]],
+                         ["evidence", "record:focused-tests", "record:smoke", "record:scenario-run"])
 
     def test_no_evidence_no_pass(self):
         r = self.record("plan")
@@ -295,6 +296,22 @@ class Record(unittest.TestCase):
         self.assertEqual(r["checks"][0], {"check": "evidence", "ok": False,
                                           "evidence": "no end line with evidence for plan"})
         self.ended("plan", done=" ")
+        self.assertFalse(self.record("plan")["ok"])
+
+    def test_step_records_do_not_need_a_skill_binding(self):
+        plan = self.loop["work"][0]
+        plan["skills"] = []
+        plan["records"] = ["work-breakdown", "scenario-plan"]
+        self.ended("plan")
+        self.assertTrue(self.record("plan")["ok"])
+        os.remove(os.path.join(self.task, "plan.md"))
+        report = self.record("plan")
+        self.assertFalse(report["ok"])
+        self.assertIn("no plan.md", report["checks"][1]["evidence"])
+
+    def test_unknown_record_check_blocks_the_step(self):
+        self.loop["work"][0]["records"] = ["unknown-record"]
+        self.ended("plan")
         self.assertFalse(self.record("plan")["ok"])
 
     def test_build_needs_a_real_commit_for_each_done_row(self):
@@ -307,6 +324,7 @@ class Record(unittest.TestCase):
 
     def test_a_replaced_default_is_held_to_the_default_s_record(self):
         plan = next(s for s in self.loop["work"] if s["id"] == "plan")
+        del plan["records"]
         plan["skills"] = ["plan-and-proof (flow and record: foreman-kit:work-breakdown)", "flowkit:notes",
                           "foreman-kit:tidy-up"]  # a plugin skill, and a person's skill copied into the bundle
         self.ended("plan")

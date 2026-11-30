@@ -1,11 +1,15 @@
 import json
 import os
+import shlex
 import shutil
 import stat
 import subprocess
 import unittest
 
-from helpers import SCRIPTS, TempHome, providers, run
+from helpers import SCRIPTS, TempHome, providers, run, task_loop
+
+import bundle
+import config
 
 # A token-factory provider whose one model is named p.
 GATEWAY = providers({"id": "gw", "base_url": "https://gw.example/anthropic", "auth": "bearer",
@@ -317,6 +321,48 @@ print(json.dumps({"type": "item.completed", "item": {"id": "i0", "type": "agent_
 print(json.dumps({"type": "item.completed", "item": {"id": "i1", "type": "agent_message", "text": text}}))
 print(json.dumps({"type": "turn.completed", "usage": {"input_tokens": 10, "output_tokens": 2}}))
 """
+
+
+class WorkflowPrompt(unittest.TestCase):
+    def test_saved_qa_prompt_reaches_both_adapters_from_a_bundle(self):
+        home = TempHome()
+        self.addCleanup(home.close)
+        home.write("config/agent-foreman/providers.json", CODEX)
+        clone = os.path.join(home.root, "clone")
+        subprocess.run(["git", "init", "-q", clone], check=True)
+        subprocess.run(["git", "-C", clone, "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+                        "commit", "-q", "--allow-empty", "-m", "x"], check=True)
+        repo = "o/r"
+        instructions = "Run make api-check and compare the API response to the scenario."
+        home.write("state/agent-foreman/projects/o-r/project.json", {
+            "repo": repo, "machines": {"local": clone}, "loop": {"check": [{"id": "test", "does": instructions}]},
+        })
+        data = task_loop(config.load(repo), lead="sonnet")
+        digest, files, _, _ = bundle.build(repo, [])
+        path, _ = bundle.write_local(digest, files)
+        scripts = os.path.join(path, "scripts")
+        env = {**os.environ, "PATH": os.path.join(home.root, "bin") + os.pathsep + os.environ["PATH"]}
+        for kind, profile, fake in (("claude", "opus", FAKE_CLAUDE), ("codex", "gpt", FAKE_CODEX)):
+            with self.subTest(kind=kind):
+                executable = home.write(f"bin/{kind}", fake)
+                os.chmod(executable, os.stat(executable).st_mode | stat.S_IEXEC)
+                data["roles"]["qa"]["profiles"] = [profile]
+                snapshot = home.write("task/loop.json", data)
+                task_dir = os.path.dirname(snapshot)
+                rendered = run("loop.py", "prompt", "--step", "test", "--task-dir", task_dir,
+                               cwd=scripts, workdir=clone)
+                self.assertEqual(rendered.returncode, 0, rendered.stderr)
+                request = json.loads(rendered.stdout)
+                launch = subprocess.run(shlex.split(request["commands"][0]), cwd=clone, capture_output=True, text=True,
+                                        env=env)
+                self.assertEqual(launch.returncode, 0, launch.stderr + launch.stdout)
+                with open(request["out"]) as f:
+                    received = json.load(f)["result"]
+                text = received.rsplit("|", 2)[0] if kind == "claude" else json.loads(received)["prompt"]
+                with open(request["prompt"]) as f:
+                    self.assertEqual(text, f.read().strip())
+                self.assertIn(instructions, text)
+                self.assertIn("Verdict: pass", text)
 
 
 class Codex(unittest.TestCase):

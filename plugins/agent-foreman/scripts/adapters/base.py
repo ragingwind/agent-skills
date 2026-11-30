@@ -19,7 +19,7 @@ REQUIRED = [
     "HERDR_KIND",      # the kind `herdr agent start --kind` and herdr's detection use
     "EXECUTABLE",      # the program launch.py replaces itself with
     "GATEWAY_KINDS",   # the gateway kinds its profiles may use; the first is the agent's own login
-    "PLUGIN",          # the prefix of the default skills' names (`<PLUGIN>:<skill>`)
+    "PLUGIN",          # the prefix of copied skills' names (`<PLUGIN>:<skill>`)
     "command",         # (cfg, profile name, ...) -> (argv, variables to set, variable names to clear)
     "prepare",         # (folder the agent runs in, bundle) -> None: what the agent needs there before it starts
     "parse_print",     # prompt-mode stdout -> {"ok", "result", "session_id", "cost", "denials"}
@@ -32,7 +32,7 @@ REQUIRED = [
     "TRUST_KEYS",      # herdr keys that answer Yes to that question, sent one at a time
 ]
 
-# The prefix of every default skill's name, the same for every kind: `foreman-kit:commit`.
+# Copied skills use the same prefix on every agent kind.
 PLUGIN = "foreman-kit"
 # The command every agent is denied: the foreman merges.
 NEVER_MERGE = "gh pr merge"

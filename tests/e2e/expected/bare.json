@@ -10,15 +10,10 @@
   },
   "expect": {
     "sources": {
-      "simplify": [
-        "bundle",
-        "tidy-up"
-      ]
+      "tidy-up": ["bundle", "tidy-up"]
     },
     "steps": {
-      "simplify": [
-        "foreman-kit:tidy-up (flow and record: foreman-kit:simplify)"
-      ]
+      "simplify": ["foreman-kit:tidy-up"]
     },
     "copied": [
       "tidy-up"

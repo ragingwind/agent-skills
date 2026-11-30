@@ -16,7 +16,6 @@ from helpers import ROOT, TempHome, run
 from test_gate import HANDOFF, PLAN, SCENARIO, fake_gh, pr
 
 import config
-import loop
 
 E2E = os.path.join(ROOT, "tests", "e2e")
 DENY = "--disallowedTools 'Bash(gh pr merge:*)'"
@@ -135,7 +134,8 @@ class Projects(unittest.TestCase):
         r = run("bundle.py", "build", "--project", repo, env=env)
         self.assertEqual(r.returncode, 0, r.stderr)
         bundle = json.loads(r.stdout)["path"]
-        copied = sorted(s for s in os.listdir(os.path.join(bundle, "skills")) if s not in loop.KIT)
+        skills_dir = os.path.join(bundle, "skills")
+        copied = sorted(os.listdir(skills_dir)) if os.path.isdir(skills_dir) else []
         self.assertEqual(copied, sorted(expect.get("copied", [])))
         with open(os.path.join(bundle, "config.json"), encoding="utf-8") as f:
             self.assertEqual(json.load(f)["plugins"], carried)

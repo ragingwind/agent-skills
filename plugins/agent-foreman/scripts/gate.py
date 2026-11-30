@@ -10,25 +10,17 @@ Usage:
   gate.py record --step ID --task-dir DIR [--cwd CLONE]
 
 `record` checks one step's evidence when it ends, before the task goes on:
-the evidence its `end` line gives (--done), and the record each of its
-default skills must leave (a replaced one by the default its brief names
-under "flow and record"):
-  work-breakdown  plan.md's work breakdown, with test, status and commit
-                  columns and at least one row
-  cross-check     in a step with work-breakdown: scenario.md with numbered
-                  steps and their Expect lines (not for a trivial task);
-                  elsewhere: scenario.md's Agent blocks filled and its
-                  closing verdict
-  tdd, commit     every row done, with a commit that is in the clone (--cwd)
-                  and in HEAD's history
-  unit            outside the build: a "Tests near the change" entry under
-                  plan.md's Checks
+the evidence its end line gives (--done), and the checks listed by the step:
+  work-breakdown  plan.md's work breakdown with test, status and commit columns
+  scenario-plan   scenario.md's numbered steps and their expected results
+  commits         every done row has a commit in the clone and in HEAD's history
+  focused-tests   a "Tests near the change" entry under plan.md's Checks
   smoke           a "Smoke" entry under plan.md's Checks
-  handoff         handoff.md with its sections
-  a role's step   the role's latest answer in reviews/, run to the end, with
-                  a Verdict
-The other default skills (simplify) have only the evidence line. It prints
-one JSON object, and exits 0 when every record is there, 6 when one is not.
+  scenario-run    scenario.md's Agent outputs and closing verdict
+  handoff         handoff.md with its required sections
+  a role's step   the role's latest completed answer in reviews/ and its verdict
+It prints one JSON object. Exit 0 means every record is present. Exit 6
+reports missing evidence.
 
 A gate file:
   {"repo": "owner/name", "pr": 12, "checks": [{"check": "<name>", ...}, ...]}
@@ -454,17 +446,41 @@ def base_script(cwd, sha, path):
     return shown.stdout, None
 
 
+def _legacy_step_records(skills):
+    """Resolve the record requirements in a task saved before explicit checks."""
+    in_build = "tdd" in skills or "commit" in skills
+    checks = {
+        "work-breakdown": "work-breakdown",
+        "cross-check": "scenario-plan" if "work-breakdown" in skills else "scenario-run",
+        "tdd": "commits",
+        "commit": "commits",
+        "smoke": "smoke",
+        "handoff": "handoff",
+    }
+    if not in_build:
+        checks["unit"] = "focused-tests"
+    return [(checks[skill], skill) for skill in skills if skill in checks], [
+        skill for skill in skills if skill not in checks and skill != "unit"
+    ]
+
+
 def record_checks(task_loop, step_id, task_dir, cwd=None):
-    """What one step left behind: its `end` line's evidence and the record of
-    each of its default skills. Returns the report; "ok" is False when a
-    record is missing or wrong."""
+    """Check a step's completion evidence and required records."""
     import loop as loops
     steps = [s for w in ("work", "check") for s in task_loop.get(w, [])]
     step = next((s for s in steps if s["id"] == step_id), None)
     if step is None:
         raise ValueError(f"step {step_id!r} is not in this task's loop; its steps are "
                          f"{', '.join(s['id'] for s in steps)}")
-    defaults = loops.recorded_defaults(step.get("skills", []))
+    defaults = []
+    unchecked = []
+    records = step.get("records", [])
+    valid_records = isinstance(records, list) and all(record in loops.RECORDS for record in records)
+    if "records" not in step:
+        defaults = loops.recorded_defaults(step.get("skills", []))
+        requirements, unchecked = _legacy_step_records(defaults)
+    else:
+        requirements = [(record, record) for record in records] if valid_records else []
     ctx = {"task_dir": task_dir, "cwd": cwd}
     ended = [r for r in _jsonl_rows(os.path.join(task_dir, "status.jsonl"))
              if r.get("event") == "end" and r.get("step") == step_id]
@@ -472,7 +488,8 @@ def record_checks(task_loop, step_id, task_dir, cwd=None):
     checks = [{"check": "evidence", "ok": bool(evidence.strip()),
                "evidence": evidence or f"no end line with evidence for {step_id}"}]
     roles = task_loop.get("roles", {})
-    unchecked = []
+    if not valid_records:
+        checks.append({"check": "records", "ok": False, "evidence": "unknown or invalid record checks"})
     if step["actor"] in roles:
         answers = latest_answers(task_dir, step["actor"])
         good = [(agent, meta) for agent, meta, text in answers if meta.get("ok") is True and last_verdict(text)]
@@ -480,32 +497,26 @@ def record_checks(task_loop, step_id, task_dir, cwd=None):
                        "evidence": ", ".join(
                            f"{agent} {str(meta.get('head') or '?')[:7]} {meta.get('verdict') or ''}".strip()
                            for agent, meta in good) or f"no finished answer of {step['actor']} with a verdict"})
-        return {"step": step_id, "skills": defaults, "checks": checks, "unchecked": [],
-                "ok": all(c["ok"] for c in checks)}
+        if "records" not in step:
+            requirements, unchecked = [], []
     plan_text = read_task_file(ctx, "plan.md")
-    in_build = bool({"tdd", "commit"} & set(defaults))
-    for skill in defaults:
-        problems = None
-        if skill == "work-breakdown":
+    for record, name in requirements:
+        if record == "work-breakdown":
             problems = _breakdown_problems(plan_text)
-        elif skill == "cross-check" and "work-breakdown" in defaults:
+        elif record == "scenario-plan":
             scenario = read_task_file(ctx, "scenario.md")
             problems = [] if task_loop.get("trivial") else _scenario_plan_problems(scenario)
-        elif skill == "cross-check":
+        elif record == "scenario-run":
             problems = [] if task_loop.get("trivial") else _scenario_run_problems(read_task_file(ctx, "scenario.md"))
-        elif skill in ("tdd", "commit"):
+        elif record == "commits":
             problems = _commit_problems(plan_text, cwd)
-        elif skill == "unit" and not in_build:
+        elif record == "focused-tests":
             problems = _checks_entry_problems(plan_text, "Tests near the change")
-        elif skill == "smoke":
+        elif record == "smoke":
             problems = _checks_entry_problems(plan_text, "Smoke")
-        elif skill == "handoff":
+        else:
             problems = _handoff_problems(read_task_file(ctx, "handoff.md"))
-        if problems is None:
-            if skill != "unit":
-                unchecked.append(skill)
-            continue
-        checks.append({"check": f"record:{skill}", "ok": not problems,
+        checks.append({"check": f"record:{name}", "ok": not problems,
                        "evidence": "; ".join(problems) or "in order"})
     return {"step": step_id, "skills": defaults, "checks": checks, "unchecked": unchecked,
             "ok": all(c["ok"] for c in checks)}

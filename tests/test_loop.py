@@ -33,10 +33,11 @@ class Validate(unittest.TestCase):
         self.assertEqual(loop.stage_ids(std, "check"), ["test"])
         self.assertEqual(loop.stage_ids(std, "manage"), loop.step_ids(std, "manage"))  # a step without a stage is one
 
-    def test_every_default_skill_is_used(self):
+    def test_defaults_have_no_skill_bindings(self):
         std = config.standard()["loop"]
         used = {n for w in loop.LOOPS for s in std.get(w, []) for n in s.get("skills", [])}
-        self.assertEqual(used, set(loop.KIT))
+        self.assertEqual(used, set())
+        self.assertEqual(std["work"][0]["records"], ["work-breakdown", "scenario-plan"])
 
     def test_check_steps_may_send_the_task_back_to_a_work_step(self):
         base = {"roles": {"r": {"mode": "prompt"}}, "prompts": {}, "work": [stage("build")]}
@@ -160,28 +161,17 @@ class Skills(unittest.TestCase):
         self.assertIn("pstack:how", loop.resolve_skill("how", [], self.LOCAL)[1])
         self.assertEqual(loop.resolve_skill("ghost", [], self.LOCAL)[0], "missing")
 
-    def test_default_skill_unless_replaced(self):
-        self.assertEqual(loop.resolve("review", [], self.LOCAL), ("kit", "review"))
-        self.assertEqual(loop.resolve("simplify", [], self.LOCAL, {"simplify": "tidy"}), ("bundle", "local-skills:tidy"))
-        self.assertEqual(loop.resolve("cross-check", ["scenario"], self.LOCAL, {"cross-check": "scenario"}),
-                         ("project", "scenario"))
-        self.assertEqual(loop.resolve("smoke", [], self.LOCAL, {"smoke": "ghost"})[0], "missing")
-        self.assertEqual(loop.resolve("tidy", [], self.LOCAL), ("bundle", "local-skills:tidy"))  # not a default skill
-
     def test_a_plugin_dir_skill_goes_with_its_plugin(self):
         local = {**self.LOCAL, "flow:impl": "/p/skills/impl", "flow:pr": "/p/skills/pr"}
         self.assertEqual(loop.resolve_skill("impl", [], local, whole={"flow"}), ("plugin", "flow:impl"))
         self.assertEqual(loop.resolve_skill("impl", [], local), ("bundle", "flow:impl"))  # not loaded whole: copied
         self.assertEqual(loop.resolve_skill("impl", ["impl"], local, whole={"flow"}), ("project", "impl"))
         self.assertEqual(loop.resolve_skill("tidy", [], local, whole={"flow"}), ("bundle", "local-skills:tidy"))
-        resolved = loop.resolve_all({"work": [{"skills": ["handoff", "impl"]}]}, [], local, overrides={"handoff": "pr"},
+        resolved = loop.resolve_all({"work": [{"skills": ["pr", "impl"]}]}, [], local,
                                     whole={"flow"})
-        self.assertEqual(resolved, {"handoff": ("plugin", "flow:pr"), "impl": ("plugin", "flow:impl")})
+        self.assertEqual(resolved, {"pr": ("plugin", "flow:pr"), "impl": ("plugin", "flow:impl")})
         name = lambda src, v: v if src in ("project", "plugin") else "foreman-kit:" + v
-        self.assertEqual(loop.shown("handoff", resolved, name, {"handoff": "pr"}),
-                         "flow:pr (flow and record: foreman-kit:handoff)")
-        self.assertEqual(loop.shown("impl", resolved, name, {"handoff": "pr"}), "flow:impl")
-        self.assertEqual(loop.shown("review", {"review": ("kit", "review")}, name, {}), "foreman-kit:review")
+        self.assertEqual(loop.shown_skills({"skills": ["pr", "impl"]}, resolved, name), ["flow:pr", "flow:impl"])
 
     def test_project_skill_names_local(self):
         home = TempHome()
@@ -245,9 +235,8 @@ class Render(unittest.TestCase):
     def setUp(self):
         self.home = TempHome()
         self.cfg = copy.deepcopy(config.load("o/r"))
-        self.resolved = {n: ("kit", n) for n in loop.KIT}
-        self.resolved["simplify"] = ("bundle", "local-skills:tidy")
-        self.cfg["skills"] = {"simplify": "tidy"}
+        self.resolved = {"tidy": ("bundle", "local-skills:tidy")}
+        next(s for s in self.cfg["loop"]["work"] if s["id"] == "simplify")["skills"] = ["tidy"]
         self.profiles = {"pair": ["sonnet", "opus"], "redteam": ["opus", "sonnet"], "qa": ["opus"]}
 
     def tearDown(self):
@@ -260,10 +249,9 @@ class Render(unittest.TestCase):
     def test_mid_task(self):
         out = self.render("mid")
         self.assertIn("| 1 | plan | `634 plan` | plan | lead |", out)
-        self.assertIn("| foreman-kit:work-breakdown, foreman-kit:cross-check | done → build (build) |", out)
+        self.assertIn("| - | done → build (build) |", out)
         self.assertIn("| 4 | review | `634 review <N>` | review | pair |", out)
-        # a replaced default skill, with the default whose flow and record still apply
-        self.assertIn("| foreman-kit:tidy (flow and record: foreman-kit:simplify) | done → fix |", out)
+        self.assertIn("| foreman-kit:tidy | done → fix |", out)
         self.assertIn("changes → fix; approved → finalize (finalize)", out)
         self.assertIn("| pair | prompt | sonnet | opus |", out)
         self.assertIn("`loop.py prompt --step <step>`", out)
@@ -285,14 +273,16 @@ class Render(unittest.TestCase):
         self.assertIn("script → verify (build session)", out)
         self.assertIn("| qa | prompt | opus |", out)
 
-    def test_a_missing_replacement_keeps_the_default(self):
-        self.cfg["skills"]["handoff"] = "pr-gone"
-        self.resolved["handoff"] = ("missing", "pr-gone is neither a project skill there nor a skill on this machine")
+    def test_a_missing_skill_keeps_the_step_prompt_and_records(self):
+        self.cfg["loop"]["work"][-1]["skills"] = ["pr-gone"]
+        self.cfg["loop"]["work"][-1]["does"] = "Use the release checklist before opening the draft."
+        self.resolved["pr-gone"] = ("missing", "pr-gone is neither a project skill there nor a skill on this machine")
         data = loop.as_data(self.cfg, "634", "mid", False, self.resolved, kit_name, "o/r", "main", "sonnet",
                             self.profiles)
-        self.assertEqual(next(s for s in data["work"] if s["id"] == "finalize")["skills"], ["foreman-kit:handoff"])
+        finalize = next(s for s in data["work"] if s["id"] == "finalize")
+        self.assertEqual((finalize["skills"], finalize["records"]), ([], ["handoff"]))
         out = self.render("mid")
-        self.assertIn("| foreman-kit:handoff | conflict → build", out)
+        self.assertIn("Use the release checklist before opening the draft.", out)
         self.assertIn("- pr-gone is neither a project skill", out)  # still named as missing
 
     def test_as_data_carries_the_project_gate_and_the_contracts(self):
@@ -301,7 +291,7 @@ class Render(unittest.TestCase):
                             self.profiles)
         self.assertEqual(data["gate"], [{"check": "command", "name": "pr-body", "run": "x"}])
         simplify = next(s for s in data["work"] if s["id"] == "simplify")
-        self.assertEqual(simplify["skills"], ["foreman-kit:tidy (flow and record: foreman-kit:simplify)"])
+        self.assertEqual(simplify["skills"], ["foreman-kit:tidy"])
         del self.cfg["gate"]
         self.assertEqual(loop.as_data(self.cfg, "634", "mid", False, self.resolved, kit_name, "o/r", "main", "sonnet",
                                       self.profiles)["gate"], [])
@@ -314,7 +304,7 @@ class Render(unittest.TestCase):
         self.assertEqual((data["repo"], data["base"], data["lead_profile"], data["max_lines"]), ("o/r", "main", "sonnet", 400))
         recheck = next(s for s in data["work"] if s["id"] == "recheck")
         self.assertEqual((recheck["stage"], recheck["label"], recheck["actor"], recheck["skills"], recheck["next"]),
-                         ("review", "634 review <N>", "pair", ["foreman-kit:review"],
+                         ("review", "634 review <N>", "pair", [],
                           {"changes": "fix", "approved": "finalize"}))
         self.assertTrue(all(s["does"] for s in data["work"] + data["check"]))
         self.assertEqual(set(data["roles"]), {"pair", "redteam", "qa"})
@@ -341,7 +331,7 @@ class Cli(unittest.TestCase):
         self.assertIn("if-not-trivial | if-not-trivial | if-not-trivial", r.stdout)
         import config
         for s in config.standard()["loop"]["work"]:
-            self.assertIn(s["does"].replace("|", "/"), r.stdout)  # each step whole, never cut
+            self.assertIn(s["does"].replace("|", r"\|"), r.stdout)
         r = run("loop.py", "show", "--loop", "check")
         self.assertIn("| test | test | qa |", r.stdout)
         self.assertEqual(run("loop.py", "render").returncode, 2)
@@ -351,11 +341,12 @@ class Cli(unittest.TestCase):
         repo = os.path.join(self.home.root, "repo")
         self.home.write("repo/.claude/skills/scenario/SKILL.md", "x")
         self.home.write("state/agent-foreman/projects/o-r/project.json",
-                        {"repo": "o/r", "machines": {"local": repo}, "skills": {"cross-check": "scenario"}})
+                        {"repo": "o/r", "machines": {"local": repo}, "skills": {"cross-check": "scenario"},
+                         "loop": {"work": [{"id": "build", "does": "Run make focused | tee report.txt."}]}})
         r = run("loop.py", "render", "--project", "o/r", "--task", "9", "--difficulty", "high", "--machine", "local")
         self.assertEqual(r.returncode, 0, r.stderr)
-        # the project's skill replaces cross-check; cross-check's flow and record still apply
-        self.assertIn("| foreman-kit:work-breakdown, scenario (flow and record: foreman-kit:cross-check) |", r.stdout)
+        self.assertIn("| scenario |", r.stdout)
+        self.assertIn(r"Run make focused \| tee report.txt.", r.stdout)
         self.assertIn("| pair | prompt | sonnet | - |", r.stdout)  # high: never the lead's opus
         self.assertNotIn("opus |", r.stdout.split("| Role |")[1])
         r = run("loop.py", "render", "--project", "o/r", "--task", "9", "--difficulty", "high", "--machine", "local",
@@ -367,9 +358,47 @@ class Cli(unittest.TestCase):
         data = json.loads(run(*args, "--base", "main", "--trivial").stdout)
         self.assertEqual(([s["id"] for s in data["check"]], data["trivial"], data["base"], data["lead_profile"]),
                          (CHECK, True, "main", "haiku"))
+        plan, build = data["work"][:2]
+        self.assertEqual((plan["skills"], plan["records"]), (["scenario"], ["work-breakdown", "scenario-plan"]))
+        self.assertEqual((build["skills"], build["does"], build["records"]),
+                         ([], "Run make focused | tee report.txt.", ["commits"]))
         self.assertEqual(run(*args, "--base", "main", "--lead", "ghost").returncode, 2)
         r = run("loop.py", "render", "--project", "o/r", "--task", "9", "--difficulty", "low", "--machine", "ghost")
         self.assertEqual(r.returncode, 3)
+
+    def test_rebrief_uses_saved_prompts_for_newly_enabled_steps(self):
+        project = "state/agent-foreman/projects/o-r/project.json"
+        repo_path = os.path.join(self.home.root, "repo")
+        os.makedirs(repo_path)
+        settings = {"repo": "o/r", "machines": {"local": repo_path}, "loop": {"work": [
+            {"id": "plan-check", "does": "Check the approved release conditions."}]}}
+        self.home.write(project, settings)
+        args = ["loop.py", "render", "--project", "o/r", "--task", "9", "--machine", "local", "--json"]
+        r = run(*args, "--difficulty", "mid", "--base", "main", "--trivial")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        original = json.loads(r.stdout)
+        self.assertNotIn("plan-check", [s["id"] for s in original["work"]])
+        snapshot = self.home.write("task/loop.json", original)
+        settings["loop"]["work"][0]["does"] = "Check the new release conditions."
+        settings["machines"] = {"renamed": repo_path}
+        self.home.write(project, settings)
+        self.home.write("config/agent-foreman/providers.json",
+                        {"providers": [{"id": "anthropic", "models": [{"id": "new-profile"}]}]})
+        r = run(*args, "--from-task", snapshot, "--difficulty", "high", "--lead", "sonnet")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        revised = json.loads(r.stdout)
+        step = next(s for s in revised["work"] if s["id"] == "plan-check")
+        self.assertEqual(step["does"], "Check the approved release conditions.")
+        self.assertEqual((revised["base"], revised["trivial"], revised["lead_profile"]), ("main", True, "sonnet"))
+        self.assertEqual(revised["roles"]["qa"]["profiles"], ["opus"])
+        r = run(*args, "--from-task", snapshot, "--difficulty", "high", "--lead", "new-profile")
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("is not a profile", r.stderr)
+        del original["workflow"]
+        self.home.write("task/loop.json", original)
+        r = run(*args, "--from-task", snapshot, "--difficulty", "high")
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("use the release that started it", r.stderr)
 
 
 def git_clone(home, name="clone"):
@@ -484,6 +513,8 @@ class Prompt(unittest.TestCase):
     def test_a_role_reads_skill_names_without_the_lead_s_notation(self):
         data = task_loop(difficulty="mid", lead="sonnet")
         review = next(s for s in data["work"] if s["id"] == "review")
+        del review["records"]
+        data["roles"]["pair"]["prompt"] = "Review as the skill <skill> says."
         review["skills"] = ["code-check (flow and record: foreman-kit:review)"]
         found = loop.role_run(data, self.task, "review", None, self.head, "launch.py")
         self.assertIn("the skill code-check says", found["text"])
@@ -499,7 +530,7 @@ class Prompt(unittest.TestCase):
         with open(out["prompt"]) as f:
             text = f.read()
         self.assertNotRegex(text, r"<[a-z ]+>")  # every placeholder is filled in
-        for words in ("task 7 of o/r", "skill foreman-kit:review", f"Your clone is at {self.head}",
+        for words in ("task 7 of o/r", "Step instructions:", f"Your clone is at {self.head}",
                       f"The task folder is {self.task}", "Review the diff from origin/main to HEAD"):
             self.assertIn(words, text)
         launch = os.path.join(SCRIPTS, "launch.py")
@@ -548,7 +579,7 @@ class Prompt(unittest.TestCase):
                       filled)
         self.home.write("task/loop.json", task_loop(difficulty="mid", lead="sonnet"))
         self.assertIn("Trivial task: no.", text)
-        self.assertIn("skills foreman-kit:full, foreman-kit:cross-check say", text)
+        self.assertIn("Step instructions: Run the project's full test command", text)
         self.assertIn("and the base branch is main.", text)  # the full skill compares failures with the base
         self.assertNotIn("<", text.split("Verdict:")[0].replace("<head>", ""))  # every placeholder filled
         self.home.write("task/loop.json", task_loop(difficulty="low"))  # redteam and qa: sonnet, then opus

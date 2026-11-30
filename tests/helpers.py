@@ -40,15 +40,14 @@ class TempHome:
 
 
 def task_loop(cfg=None, difficulty="mid", trivial=False, lead=None, repo="o/r", task="7", base="main"):
-    """A task's loop.json data, as `loop.py render --json` makes it, with every
-    default skill from the kit."""
+    """A task snapshot like the one produced by `loop.py render --json`."""
     import config
     import loop
     cfg = cfg or config.load()
     lead = lead or config.lead_profile(cfg, difficulty)
-    resolved = {n: ("kit", n) for n in loop.KIT}
+    resolved = {ref: ("bundle", ref) for ref in config.project_skills(cfg)}
     profiles = {r: config.role_candidates(cfg, difficulty, r, lead=lead) for r in cfg["loop"]["roles"]}
-    return loop.as_data(cfg, task, difficulty, trivial, resolved, lambda src, v: "foreman-kit:" + v, repo, base,
+    return loop.as_data(cfg, task, difficulty, trivial, resolved, lambda src, v: "foreman-kit:" + v.split(":")[-1], repo, base,
                         lead, profiles)
 
 

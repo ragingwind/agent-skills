@@ -29,11 +29,15 @@ The first time you use the foreman with a project, enter this prompt in the fore
 /agent-foreman setup
 ```
 
-The foreman reads your project guides, skills, and test commands. You confirm the models, machines, and full test command, then review the proposed workflow.
+The foreman reads your project guides, skills, and test commands. You confirm the models, machines, and full test command, then review the proposed workflow. You can save it, ask the foreman to revise it, or keep your current settings.
+
+```text
+Use our review skill for code review. For verification, draft a short prompt using the test commands in our project guide. Show me the workflow before saving.
+```
 
 ### Default task stages
 
-A **stage** groups related steps under one name in status reports. Setup shows who performs each step and which skills or commands fit it. You choose which to use. A step keeps its default skill when no match is selected. For example, your team's review skill can guide the pair reviewer during both the initial review and the recheck.
+A **stage** groups related steps under one name in status reports. Setup shows who performs each step and suggests matching skills or commands from your project and your own collection. When nothing fits, the foreman drafts a short prompt using your project guides and confirmed commands. The step's required evidence stays the same.
 
 The **foreman** starts a **lead agent** in its own clone and checks the evidence it submits. When the pull request is ready, the foreman starts the verification steps enabled for that task.
 

@@ -1,5 +1,5 @@
 {
-  "form": "Straddles: one skill does the work of two default skills (the plan and the scenario).",
+  "form": "Straddles: one project skill covers planning and the user scenario.",
   "settings": {
     "tests": {
       "full": "sh test.sh"
@@ -11,29 +11,12 @@
   },
   "expect": {
     "sources": {
-      "work-breakdown": [
-        "project",
-        "plan-and-proof"
-      ],
-      "cross-check": [
-        "project",
-        "plan-and-proof"
-      ]
+      "plan-and-proof": ["project", "plan-and-proof"]
     },
     "steps": {
-      "plan": [
-        "plan-and-proof (flow and record: foreman-kit:work-breakdown)",
-        "plan-and-proof (flow and record: foreman-kit:cross-check)"
-      ],
-      "verify": [
-        "foreman-kit:unit",
-        "foreman-kit:smoke",
-        "plan-and-proof (flow and record: foreman-kit:cross-check)"
-      ],
-      "test": [
-        "foreman-kit:full",
-        "plan-and-proof (flow and record: foreman-kit:cross-check)"
-      ]
+      "plan": ["plan-and-proof"],
+      "verify": ["plan-and-proof"],
+      "test": ["plan-and-proof"]
     },
     "gate": {
       "ok": []

@@ -27,22 +27,11 @@
   },
   "expect": {
     "sources": {
-      "carry": [
-        "plugin",
-        "flowkit:carry"
-      ],
-      "commit": [
-        "plugin",
-        "flowkit:commit"
-      ]
+      "carry": ["plugin", "flowkit:carry"],
+      "flowkit:commit": ["plugin", "flowkit:commit"]
     },
     "steps": {
-      "build": [
-        "flowkit:carry",
-        "foreman-kit:tdd",
-        "foreman-kit:unit",
-        "flowkit:commit (flow and record: foreman-kit:commit)"
-      ]
+      "build": ["flowkit:carry", "flowkit:commit"]
     },
     "unbound": [
       "ship-it"

@@ -112,7 +112,6 @@
   "bundle": {
     "skills": []
   },
-  "skills": {},
   "loop": {
     "roles": {
       "pair": {
@@ -156,9 +155,9 @@
       }
     },
     "prompts": {
-      "review": "You are the pair in the build session of task <task> of <repo>. You did not write this change. Review it the way the skill <skill> says. Your clone is at <head>. The task folder is <task folder>: read task.md and plan.md there. Review the diff <diff>. Do not edit, commit or push, and do not start other agents. Delete nothing you did not make, also to free disk space: when the disk is full, say so and end. Put each finding in its own list item, starting with `- must-fix:`, `- should-fix:` or `- could:`, with one line of evidence. End with a blank line and one plain line that is not a list item, `Verdict: approved` or `Verdict: changes`; changes only when a must-fix or should-fix finding exists.",
-      "redteam": "You are the red team in the verification session of task <task> of <repo>. You did not build this change; try to break it. Review it the way the skill <skill> says. Your clone is at <head>. The task folder is <task folder>: read task.md (its done-when), the test records (plan.md's Checks, scenario.md, and handoff.md's Tests and Not touched) and the project's guides (CLAUDE.md, rules); do not read the Decisions in plan.md or handoff.md. Review the diff <diff>. Do not edit, commit or push, and do not start other agents. Delete nothing you did not make, also to free disk space: when the disk is full, say so and end. Put each finding in its own list item, starting with `- must-fix:`, `- should-fix:` or `- could:`, with one line of evidence. End with a blank line and one plain line that is not a list item, `Verdict: approved` or `Verdict: changes`; changes only when a must-fix or should-fix finding exists.",
-      "qa": "You are QA in the verification session of task <task> of <repo>. Test it the way the skills <skills> say. Your clone is at <head>, and the base branch is <base>. The task folder is <task folder>. First run the project's full tests: <full test command>. Trivial task: <trivial>. A trivial task has no scenario: run the full tests only. Otherwise run the user scenario test: check that scenario.md covers every done-when in task.md, then follow scenario.md as a user would, step by step, without reading the diff, and compare each step's output with its Agent block. Do not edit, commit or push, and do not start other agents. Delete nothing you did not make, also to free disk space: when the disk is full, say so and end. Put each failing test in its own list item with its output, and each mismatch in its own list item as `- mismatch (script|environment|product): step N — what differed`, with the output that differed. End with a blank line and one plain line that is not a list item, `Verdict: pass` or `Verdict: fail`."
+      "review": "You are the pair in the build session of task <task> of <repo>. You did not write this change. Your clone is at <head>. The task folder is <task folder>: read task.md and plan.md there. Review the diff <diff>. Read and apply the project's comment rules, such as a comment-rule.md named in its guides. If the code can express what a comment says, report it as a must-fix and name the code change. Comments may record a public API contract, an external constraint, a lint or formatter marker, a legal header, or a decision link. Do not edit, commit or push, and do not start other agents. Delete nothing you did not make, also to free disk space: when the disk is full, say so and end. Put each finding in its own list item, starting with `- must-fix:`, `- should-fix:` or `- could:`, with one line of evidence. End with a blank line and one plain line that is not a list item, `Verdict: approved` or `Verdict: changes`; changes only when a must-fix or should-fix finding exists.",
+      "redteam": "You are the red team in the verification session of task <task> of <repo>. You did not build this change; try to break it. Your clone is at <head>. The task folder is <task folder>: read task.md (its done-when), the test records (plan.md's Checks, scenario.md, and handoff.md's Tests and Not touched) and the project's guides (CLAUDE.md, rules); do not read the Decisions in plan.md or handoff.md. Review the diff <diff>. Do not edit, commit or push, and do not start other agents. Delete nothing you did not make, also to free disk space: when the disk is full, say so and end. Put each finding in its own list item, starting with `- must-fix:`, `- should-fix:` or `- could:`, with one line of evidence. End with a blank line and one plain line that is not a list item, `Verdict: approved` or `Verdict: changes`; changes only when a must-fix or should-fix finding exists.",
+      "qa": "You are QA in the verification session of task <task> of <repo>. Your clone is at <head>, and the base branch is <base>. The task folder is <task folder>. First run the project's full tests: <full test command>. Compare failures with the base before calling them new. For an unavailable command, write a not run line naming the command and reason. If fulltest.py exits 75, include the fulltest.py: not run line and end without a verdict so the foreman can retry. Trivial task: <trivial>. A trivial task has no scenario: run the full tests only. Otherwise run the user scenario test: check that scenario.md covers every done-when in task.md, then follow scenario.md as a user would, step by step, without reading the diff, and compare each step's output with its Agent block. Do not edit, commit or push, and do not start other agents. Delete nothing you did not make, also to free disk space: when the disk is full, say so and end. Put each failing test in its own list item with its output, and each mismatch in its own list item as `- mismatch (script|environment|product): step N — what differed`, with the output that differed. End with a blank line and one plain line that is not a list item, `Verdict: pass` or `Verdict: fail`."
     },
     "work": [
       {
@@ -166,13 +165,14 @@
         "stage": "plan",
         "actor": "lead",
         "does": "Read task.md, the code and the project's guides. Write plan.md (the work breakdown) and scenario.md (the scenario script; for a bug, reproduce it first). A trivial task has no scenario.",
-        "skills": [
-          "work-breakdown",
-          "cross-check"
-        ],
+        "skills": [],
         "next": {
           "done": "plan-check"
-        }
+        },
+        "records": [
+          "work-breakdown",
+          "scenario-plan"
+        ]
       },
       {
         "id": "plan-check",
@@ -188,45 +188,44 @@
           "low": "never",
           "mid": "never",
           "high": "always"
-        }
+        },
+        "records": []
       },
       {
         "id": "build",
         "stage": "build",
         "actor": "lead",
         "does": "For each work item in plan.md that is not done: build it the way its test column says (test-first or test-after), run its tests, commit it once, and mark it done. Work sent back to build is a new row. Do not start the next item while a test of this item fails.",
-        "skills": [
-          "tdd",
-          "unit",
-          "commit"
-        ],
+        "skills": [],
         "next": {
           "done": "verify"
-        }
+        },
+        "records": [
+          "commits"
+        ]
       },
       {
         "id": "verify",
         "stage": "verify",
         "actor": "lead",
         "does": "Run the tests near the change and the smoke test, and run scenario.md in a fresh clone (not for a trivial task). Write the results in plan.md's Checks and in scenario.md's Agent blocks.",
-        "skills": [
-          "unit",
-          "smoke",
-          "cross-check"
-        ],
+        "skills": [],
         "next": {
           "fail": "build",
           "done": "review"
-        }
+        },
+        "records": [
+          "focused-tests",
+          "smoke",
+          "scenario-run"
+        ]
       },
       {
         "id": "review",
         "stage": "review",
         "actor": "pair",
-        "does": "The pair, on another model, reviews the whole diff against task.md and plan.md. Start it with loop.py prompt --step review, as loop.md says.",
-        "skills": [
-          "review"
-        ],
+        "does": "Review the whole diff against task.md, plan.md and the project guides. Check correctness, tests, readability and scope. Report findings with evidence.",
+        "skills": [],
         "next": {
           "done": "simplify"
         },
@@ -234,16 +233,15 @@
           "low": "if-not-trivial",
           "mid": "if-not-trivial",
           "high": "if-not-trivial"
-        }
+        },
+        "records": []
       },
       {
         "id": "simplify",
         "stage": "review",
         "actor": "lead",
         "does": "Clean up the code in this task's diff without changing its behavior. Existing tests stay unchanged. Commit the clean-up apart from the feature commits.",
-        "skills": [
-          "simplify"
-        ],
+        "skills": [],
         "next": {
           "done": "fix"
         },
@@ -251,7 +249,8 @@
           "low": "if-not-trivial",
           "mid": "if-not-trivial",
           "high": "if-not-trivial"
-        }
+        },
+        "records": []
       },
       {
         "id": "fix",
@@ -267,16 +266,15 @@
           "low": "if-not-trivial",
           "mid": "if-not-trivial",
           "high": "if-not-trivial"
-        }
+        },
+        "records": []
       },
       {
         "id": "recheck",
         "stage": "review",
         "actor": "pair",
-        "does": "The pair checks only the fixes and the clean-up. Start it with loop.py prompt --step recheck, as loop.md says.",
-        "skills": [
-          "review"
-        ],
+        "does": "Review the fixes and cleanup since your earlier answer. Check whether the findings were addressed and whether cleanup preserved behavior.",
+        "skills": [],
         "next": {
           "changes": "fix",
           "approved": "finalize"
@@ -285,20 +283,22 @@
           "low": "if-not-trivial",
           "mid": "if-not-trivial",
           "high": "if-not-trivial"
-        }
+        },
+        "records": []
       },
       {
         "id": "finalize",
         "stage": "finalize",
         "actor": "lead",
         "does": "Rebase onto the base (back to build if you had to fix a conflict). Write handoff.md. Push and open a draft pull request whose body is handoff.md, run the gate with --before-ready, and when it passes mark the pull request ready.",
-        "skills": [
-          "handoff"
-        ],
+        "skills": [],
         "next": {
           "conflict": "build",
           "done": "stop"
-        }
+        },
+        "records": [
+          "handoff"
+        ]
       }
     ],
     "manage": [
@@ -446,31 +446,29 @@
         "id": "redteam-review",
         "stage": "test",
         "actor": "redteam",
-        "does": "The red team reviews the change and tries to break it.",
-        "skills": [
-          "redteam-review"
-        ],
+        "does": "Check the finished change against each condition in task.md. Verify the test evidence and look for cases where the change fails or weakens existing checks.",
+        "skills": [],
         "next": {
           "changes": "build",
           "approved": "stop"
-        }
+        },
+        "records": []
       },
       {
         "id": "test",
         "stage": "test",
         "actor": "qa",
-        "does": "QA runs the full tests and the user scenario test.",
-        "skills": [
-          "full",
-          "cross-check"
-        ],
+        "does": "Run the project's full test command when configured. For a nontrivial task, run the user scenario and report any differences from its expected results.",
+        "skills": [],
         "next": {
           "fail": "build",
           "script": "verify",
           "pass": "stop"
-        }
+        },
+        "records": []
       }
-    ]
+    ],
+    "version": 2
   },
   "labels": {
     "default": "{task} {stage}",

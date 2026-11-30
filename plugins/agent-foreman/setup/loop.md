@@ -6,18 +6,11 @@ uses, and how the loops change with a task's difficulty. Also the foreman's
 management loop, the epic loop, and the project's own gate checks. They are
 saved at the person's level (every project) or at a project's level.
 
-Each step's action is a default skill (`kit/skills/<name>`). A project's skill
-or the person's skill can take a step at one of three levels:
-
-| Level | What it does | Saved as |
-| --- | --- | --- |
-| Replace the action | Does the default skill's work its own way. The default skill's flow (the outcome to end with) and record (what to write in the task folder) still apply. The brief shows both, as `cross-e2e (flow and record: foreman-kit:cross-check)` | `skills`: `{"cross-check": "cross-e2e"}` |
-| Add to the step | Runs beside the default skill, such as the project's review criteria for the pair | the step's `skills` |
-| Run the step | An orchestrator that does several things itself, such as a project skill that implements an issue up to a pull request, in `build` | the step's `does` and `skills`. The `does` says: run the skill up to its stop before merge, with its non-interactive options. Then do what the skill does not: mark each `plan.md` row done with its commit, and write `progress` lines while the skill's own agents work |
-
-No skill takes over a whole loop or stage. The gate needs every step's `end`
-line and the task folder's records, and the verdicts before ready come from
-other models.
+A step can use a project or personal skill. Bind the skill to the step
+when it fits the work. It can do the main action, add a check, or run
+several actions within that step. The step still has its own outcome and
+required records. For a step with no matching skill, draft a short prompt
+from the project's guides and confirmed commands.
 
 A loop is a list of steps: who acts, what it does, the skills it uses, and
 where each outcome goes. Consecutive steps with the same `stage` form a
@@ -51,6 +44,13 @@ stage; tab labels, status lines and reports follow the stages.
   the tests to run, how and by whom a pull request merges, which changes the
   person approves.
 
+For existing settings, use `config.py paths --project <repo>` to locate
+the saved files. If they have a top-level `skills` map, compare its entries
+with `loop.py show` for work and check and read the warnings from
+`config.py show --project <repo>`. Show the migrated step bindings in
+the preview. If an entry has no clear target in the current loop, surface it
+and let the person choose where it belongs before saving.
+
 ## 2. Fit each step
 
 Do this always, also when no one asked for it. For each step of `work` and
@@ -61,7 +61,7 @@ in order:
    work): a candidate, at the level that fits.
 2. **The project has none**: ask with AskUserQuestion whether to look in the
    person's own skills. The options are `Search my skills` (recommended) and
-   `Keep the default`. On search, ask which skills the person mostly uses for
+   `Draft a prompt`. On search, ask which skills the person mostly uses for
    this kind of work. Offer a multi-select of the person's skills found in
    "1. Detect" that come closest, closest first. Read the chosen skills, and
    fit them the same way.
@@ -71,7 +71,13 @@ in order:
    `memory.md`. The classes of change the person approves become
    `difficulty` patterns, so those tasks are high and the person merges
    them.
-4. **Nothing**: the default skill.
+4. **No matching skill**. Draft one paragraph for each unmatched step
+   using the project guides, test commands and settings you confirmed.
+   Address the agent doing the step. Say what to do and what result it
+   should produce. Use only commands you found in the project or confirmed
+   with the person. Save project-specific drafts at the project scope in
+   that step's `does` field. For a user-level setup, use the general step
+   description. Keep the step's required records and outcomes.
 
 Check each candidate against this list, and show the person what you found:
 
@@ -87,9 +93,7 @@ Check each candidate against this list, and show the person what you found:
 
 Then ask with AskUserQuestion: one question per step that has a candidate, up
 to four per call. Offer `Keep: <what it uses now>` first, then each candidate
-with its level and where it comes from. When the step still has a default that
-nobody chose, recommend the candidate that fits with no conflict. Otherwise,
-recommend `Keep`.
+with its level and where it comes from. Recommend a good match when the step has no chosen skill. Otherwise, recommend `Keep`.
 
 ## 3. Overlaps
 
@@ -153,8 +157,7 @@ ones that a guide or CI requires first.
 
 Show the work loop's table. Ask with AskUserQuestion (multi-select): `Keep:
 the loop as shown` (recommended); stages and steps (names, which steps a
-stage holds, add or remove a step); skills a step uses besides its default
-one; what each difficulty runs and the roles (mode, prompt). When the person
+stage holds, add or remove a step); skills or instructions a step uses; what each difficulty runs and the roles (mode, prompt). When the person
 changes anything here, ask the scope too: this project only (recommended when
 this setup has a project), or the standard for every project.
 
@@ -173,10 +176,7 @@ Go into the chosen parts only.
   steps' `stage`. A stage's steps stay together, and a stage may not take the
   name of a step in another stage; step ids stay as they are. Labels per
   stage (`labels.events`) move to the new names.
-- **Replace a default skill** (step 2): save the choice in `skills`
-  (`"<default name>": "<skill>"`). Remove the entry to go back to the
-  default.
-- **Skills per step**: an extra skill a step uses besides its default one.
+- **Skills per step**. Save the selected references in that step's `skills`.
   For each step the person picks, `Keep: <its skills now>` first, then the
   project's skills, then the person's. Save the bare name (`cross-e2e`).
   Where it comes from is decided per machine when a task starts. Save the full
@@ -186,10 +186,11 @@ Go into the chosen parts only.
   this setup has a project. The bundle carries that plugin whole, so no
   machine needs the plugin installed. Prefer a directory that stays the same
   across the plugin's versions to a cache path.
-- **Run the step**: the step's `does` names the skill, its non-interactive
-  options, its stop before merge, and what the lead does after it. The step's
-  `skills` hold that skill and the step's default skills, whose flow and
-  record still apply.
+- **Step instructions**. Put the person's approved paragraph in `does`.
+  If a selected skill runs several actions, state how to use it and where
+  to stop. Describe the action so the agent can still perform it if the
+  skill is unavailable. Keep required record checks in the step's `records`, independent
+  of the chosen skill and prompt.
 - **Steps**: a new step needs an `id`, its `stage`, an `actor` (`lead`,
   `foreman`, `person`, or a role), what it `does`, its `skills`, and `next`
   (each outcome to a step id or `stop`; the last outcome is the success
@@ -201,7 +202,8 @@ Go into the chosen parts only.
   `if-not-trivial`). A stage whose steps all do not run is skipped.
 - **Roles**: `mode` (`prompt` or `pane`), `step` (tiers above the lead's),
   `no_edit` (`true`: the agent edits no file, whatever its kind), and the
-  fixed prompt. `loop.py prompt` fills in `<task>`, `<repo>`, `<base>`,
+  fixed prompt for the role. `loop.py prompt` appends the step's approved
+  `does` paragraph and its skills, then fills in `<task>`, `<repo>`, `<base>`,
   `<head>`, `<diff>`, `<task folder>`, `<skill>`, `<skills>`, `<full test
   command>` and `<trivial>`; write no other `<...>` in a prompt. A judging
   prompt must keep its `Verdict:` line, and each verdict word must be an
@@ -225,9 +227,21 @@ Go into the chosen parts only.
 
 ## 7. Save and share
 
-Save at the scope from steps 2 and 5 (`setup.md` "4. Save"). `written` shows
-each changed step by its `id`. Then show `loop.py show` again and one task's
-loop: `python3 <skill>/scripts/loop.py render --project <repo> --task <N>
+Show the validated draft and its scope. For each changed step, show what
+it would do and which skill or command it would use. Show the full text of
+new or edited prompts. Include changes to the checks and to when steps run.
+
+Ask with AskUserQuestion, "Does this workflow match how you want tasks to run?"
+
+- **Save this workflow** (recommended when the draft matches the person's
+  choices). Save the shown draft to the selected scope.
+- **Revise the draft**. Ask what to change, update the draft, and run the dry
+  run again. Show the revised draft and ask for confirmation again.
+- **Keep the current workflow**. Discard the draft and continue setup with
+  the current settings.
+
+After saving the accepted draft, show `loop.py show` again and one task's
+loop with `loop.py render --project <repo> --task <N>
 --difficulty mid --machine <label>`. For each skill it lists as missing:
 
 - a person's skill that the machine lacks is installed with the bundle: offer
@@ -236,8 +250,9 @@ loop: `python3 <skill>/scripts/loop.py render --project <repo> --task <N>
 
 Not every step fits at once. Show one table: each step, what it uses now,
 where that comes from, its level, and its state. The state is bound, the
-default, or open (a gap, or a question left for later). Go on with what is
-saved. The open steps keep the default. Log the open steps, so the retro
+prompt, or open (a gap, or a question left for later). Use the approved
+step prompt for an unmatched step and the general description when no
+project prompt has been saved. Log the open steps, so the retro
 comes back to them (`SKILL.md` "Retro"):
 
 ```bash

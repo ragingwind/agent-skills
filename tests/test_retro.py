@@ -72,7 +72,7 @@ class Facts(unittest.TestCase):
         self.assertEqual(t["events"], {"stall": 2})
         self.assertEqual(f["steps"]["build"]["back_to"], 2)
         self.assertEqual(f["steps"]["build"]["back_from"], {"from verify (fail)": 1, "from test (fail)": 1})
-        self.assertEqual(f["steps"]["build"]["skills"], ["foreman-kit:commit", "foreman-kit:tdd", "foreman-kit:unit"])
+        self.assertEqual(f["steps"]["build"]["skills"], [])
         self.assertEqual(f["roles"]["qa"]["findings"], {"mismatch": 1})
         self.assertEqual(f["roles"]["pair"]["lines"], ["12: must-fix: the parser drops a field", "12: should-fix: a name"])
         self.assertEqual(f["gate"], {"docs": {"blocked": 1, "warned": 0}, "pr-body": {"blocked": 1, "warned": 0},

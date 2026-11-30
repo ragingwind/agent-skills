@@ -14,24 +14,12 @@
   },
   "expect": {
     "sources": {
-      "commit": [
-        "project",
-        "commit"
-      ],
-      "handoff": [
-        "plugin",
-        "flowkit:pr-draft"
-      ]
+      "commit": ["project", "commit"],
+      "pr-draft": ["plugin", "flowkit:pr-draft"]
     },
     "steps": {
-      "build": [
-        "foreman-kit:tdd",
-        "foreman-kit:unit",
-        "commit (flow and record: foreman-kit:commit)"
-      ],
-      "finalize": [
-        "flowkit:pr-draft (flow and record: foreman-kit:handoff)"
-      ]
+      "build": ["commit"],
+      "finalize": ["flowkit:pr-draft"]
     },
     "gate": {
       "ok": []

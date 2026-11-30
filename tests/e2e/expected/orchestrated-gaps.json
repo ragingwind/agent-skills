@@ -28,25 +28,12 @@
   },
   "expect": {
     "sources": {
-      "patch-and-pr": [
-        "project",
-        "patch-and-pr"
-      ],
-      "release-notes": [
-        "missing",
-        "release-notes"
-      ]
+      "patch-and-pr": ["project", "patch-and-pr"],
+      "release-notes": ["missing", "release-notes"]
     },
     "steps": {
-      "build": [
-        "patch-and-pr",
-        "foreman-kit:tdd",
-        "foreman-kit:unit",
-        "foreman-kit:commit"
-      ],
-      "finalize": [
-        "foreman-kit:handoff"
-      ]
+      "build": ["patch-and-pr"],
+      "finalize": []
     },
     "missing": [
       "release-notes"

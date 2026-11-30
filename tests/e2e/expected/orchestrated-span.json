@@ -40,32 +40,13 @@
   },
   "expect": {
     "sources": {
-      "carry-issue": [
-        "project",
-        "carry-issue"
-      ],
-      "commit-style": [
-        "project",
-        "commit-style"
-      ],
-      "try-it": [
-        "project",
-        "try-it"
-      ]
+      "carry-issue": ["project", "carry-issue"],
+      "commit-style": ["project", "commit-style"],
+      "try-it": ["project", "try-it"]
     },
     "steps": {
-      "build": [
-        "carry-issue",
-        "foreman-kit:tdd",
-        "foreman-kit:unit",
-        "foreman-kit:commit",
-        "commit-style"
-      ],
-      "test": [
-        "foreman-kit:full",
-        "foreman-kit:cross-check",
-        "try-it"
-      ]
+      "build": ["carry-issue", "commit-style"],
+      "test": ["try-it"]
     },
     "unbound": [
       "proof-reader"

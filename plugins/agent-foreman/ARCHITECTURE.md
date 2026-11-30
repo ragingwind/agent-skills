@@ -12,16 +12,13 @@ text; a loop is drawn as a sequence, with its outcomes listed under it.
 > that a step is done. Every agent hands in evidence when it ends a step.
 > The foreman checks that evidence before the task goes on:
 >
-> - **The lead**, at the end of each step: its `end` line names the skills
->   that the step ran and where their record is (`status.py note --done`).
+> - **The lead**, at the end of each step: its `end` line names the step's
+>   result and where to find the evidence (`status.py note --done`).
 >   The script refuses an `end` line without `--done`. `gate.py record
->   --step <step>` checks the record of each default skill.
+>   --step <step>` checks the records required by the step.
 > - **The pair, the red team and QA**: their answer, with the evidence of
 >   each finding and a `Verdict:` line. `launch.py --role` saves the answer
 >   at the commit that the agent judged.
-> - **A project's own skill** in a step: the record of the default skill
->   that it replaces, and its own result (commits, a pull request) in the
->   lead's evidence line.
 > - **Before ready and before merge**: the gate checks the same records, as
 >   code, at the head commit.
 >
@@ -247,10 +244,10 @@ hash.
 - The stages are plan (plan, and plan-check at high), build, verify, review
   (review, simplify, fix, recheck) and finalize.
 - **Every step ends with evidence, and the foreman checks it.** The lead's
-  `end` line names the skills that the step ran and where their record is
+  `end` line names the step's result and where to find the evidence
   (`status.py note --done`). The script refuses an `end` line without
   `--done`. The foreman reads the line and runs `gate.py record --step
-  <step>`, which checks each default skill's record (section 8). When a
+  <step>`, which checks the step's required records (section 8). When a
   record is missing or the evidence does not match, the foreman goes back to
   the lead. The foreman asks a question, or sends the step back with what is
   missing.
@@ -391,25 +388,16 @@ the person approves.
 
 ## 7. Skills
 
-A step names its skills (`loop.py show`).
-
-1. A **default skill** (`kit/skills/<name>`, one per loop action) ships in
-   every bundle as `foreman-kit:<name>`. The settings' `skills` map may
-   replace one with a project or local skill; the replacement changes how the
-   action is done, never the flow or the record. The brief and `loop.json`
-   show such a skill as `<skill> (flow and record: foreman-kit:<name>)`, so
-   the agent knows both skills.
-2. Any other skill, and a replacement, is looked up for the lead's machine:
-   a project skill or command (`<checkout>/.claude/skills/<name>`,
-   `<checkout>/.claude/commands/<name>.md`) first. Then a skill of a plugin in
-   the settings' `plugin_dirs`. The bundle carries that plugin's whole
-   directory (`plugins/<name>/`), and `launch.py` loads it with its own
-   `--plugin-dir`. So the skill keeps its plugin's agents, scripts and hooks,
-   and no machine needs the plugin installed. Otherwise, a user skill from
-   the person's machine, which goes into the bundle (cached by content hash
-   on that machine). `loop.py skills --project <repo> --machine <machine>`
-   prints where each skill comes from. A missing skill is named to the person
-   with its fix (setup, loop).
+1. Each step has approved instructions in `does` and optional skill names
+   (`loop.py show`). Setup fits a skill or drafts a short project prompt
+   for the user to review. Recorded completion checks in `records` apply
+   to either choice.
+2. A bound skill resolves on the task's machine: a project skill or
+   command from `.claude/` first, then a local skill. The bundle copies
+   individual local skills as `foreman-kit:<name>` and carries plugins in
+   `plugin_dirs` whole under `plugins/<name>/`.
+   `loop.py skills --project <repo> --machine <machine>` shows the source.
+   Missing optional bindings use the step's approved instructions.
 3. A project's own orchestration is used one step at a time (`setup/loop.md`).
    A skill replaces a step's action, adds to a step, or runs a whole step. An
    example of a whole step is a skill that implements an issue up to a pull
@@ -462,11 +450,9 @@ Pass conditions are code, not prose (`scripts/gate.py`).
   agent sets itself is only a warning.
 - **Each step's evidence** (`gate.py record --step <step> --task-dir <task
   folder> --cwd <lead's clone>`), when the step ends. The check reads the
-  `end` line's evidence and the record of each default skill that the step
-  runs. A replaced skill is checked by the default that its brief names. The
-  records are the work breakdown, the scenario, a commit in the clone's
-  history for every done row, the Checks entries, `handoff.md`'s sections,
-  or a role's finished answer with a verdict. Exit 6 names what is missing.
+  `end` line's evidence and the step's required records. These include the
+  work breakdown, the scenario, a commit in the clone's history for each
+  completed item, test results, the handoff, and role verdicts. Exit 6 names what is missing.
   The foreman sends the step back with that list.
 - `gate.py template --loop <loop.json>` writes a task's gate file: `pr-open`,
   `loop-file`, `steps`, `docs`, `ci`, `base-fresh`, a verdict check per role
@@ -633,7 +619,6 @@ into `~/.claude/skills/agent-foreman` as a user skill.
 | `SKILL.md` | The foreman, and the entry to setup |
 | `setup/` | Setup: `setup.md` runs the parts in order; `models.md`, `project.md`, `loop.md`, `other.md` |
 | `loop.md` | The lead's guide to its loop; every bundle carries it |
-| `kit/skills/` | The default skills, one per loop action; every bundle carries them as `foreman-kit:<name>` |
 | `scripts/`, `terminals/`, `adapters/`, `defaults.json` | The scripts, the terminal layer, the agent kinds, the standard settings |
 | `providers.json.sample` | The standard models by provider; setup copies it to `~/.config/agent-foreman/providers.json` for the person to edit |
 | `agents/agent-foreman.md` | `claude --agent agent-foreman`; only with the plugin installed |

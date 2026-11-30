@@ -505,12 +505,69 @@ def _without_models(settings):
     return {k: v for k, v in settings.items() if k not in MODEL_KEYS}
 
 
-def load(repo=None):
+def _workflow_settings(*layers, warnings=None, explicit=None):
+    """Resolve legacy kit slots after merging both settings scopes."""
+    cfg = standard()
+    for group, steps in loops.LEGACY_STEP_SKILLS.items():
+        for step in cfg["loop"][group]:
+            step["skills"] = [(name,) for name in steps.get(step["id"], [])]
+    for layer in layers:
+        layer = copy.deepcopy(layer)
+        workflow = layer.get("loop", {})
+        if isinstance(workflow, dict):
+            legacy = workflow.get("version") != loops.SETTINGS_VERSION
+            for group in loops.LOOPS:
+                if not isinstance(workflow.get(group), list):
+                    continue
+                for step in workflow[group]:
+                    if not isinstance(step, dict):
+                        continue
+                    direct = step.pop("skills_version", None) == loops.SETTINGS_VERSION
+                    if legacy and not direct and isinstance(step.get("skills"), list):
+                        step["skills"] = [(name,) if name in loops.LEGACY_SKILLS else name for name in step["skills"]]
+        cfg = merge(cfg, layer)
+    overrides = cfg.get("skills", {})
+    if not isinstance(overrides, dict):
+        overrides = {}
+    elif all(k in loops.LEGACY_SKILLS and isinstance(v, str) and v.strip() for k, v in overrides.items()):
+        cfg.pop("skills", None)
+    local_overrides = layers[-1].get("skills", {})
+    if not isinstance(local_overrides, dict):
+        local_overrides = {}
+    mapped = set()
+    if isinstance(cfg["loop"], dict):
+        for group in loops.LOOPS:
+            if not isinstance(cfg["loop"].get(group), list):
+                continue
+            for step in cfg["loop"][group]:
+                if isinstance(step, dict) and isinstance(step.get("skills"), list):
+                    skills = []
+                    for ref in step["skills"]:
+                        if isinstance(ref, tuple):
+                            slot = ref[0]
+                            if slot not in overrides:
+                                continue
+                            mapped.add(slot)
+                            if explicit is not None and slot in local_overrides and isinstance(step.get("id"), str):
+                                explicit.add((group, step["id"]))
+                            ref = overrides[slot]
+                        if ref not in skills:
+                            skills.append(ref)
+                    step["skills"] = skills
+    if warnings is not None:
+        warnings.extend(f"legacy skill {slot!r} has no step binding; review it during setup"
+                        for slot in local_overrides if slot in overrides and slot not in mapped)
+    return cfg
+
+
+def load(repo=None, *, warnings=None):
     """Settings in effect: standard, then user, then the project's when `repo`
     is given; the models from providers.json."""
-    cfg = with_providers(merge(standard(), _without_models(read_settings(user_path()))))
+    layers = [_without_models(read_settings(user_path()))]
     if repo:
-        cfg = merge(cfg, _without_models(read_settings(project_path(repo))))
+        layers.append(_without_models(read_settings(project_path(repo))))
+    cfg = with_providers(_workflow_settings(*layers, warnings=warnings))
+    if repo:
         cfg.setdefault("repo", repo)
         cfg.setdefault("workspace", repo.split("/", 1)[1])
     return cfg
@@ -618,8 +675,8 @@ def validate(cfg, saved=None, skills=None, project=False):
         problems.append("skills must map a default skill's name to the skill that replaces it")
     else:
         for name, ref in overrides.items():
-            if name not in loops.KIT:
-                problems.append(f"skills: {name!r} is not a default skill ({', '.join(loops.KIT)})")
+            if name not in loops.LEGACY_SKILLS:
+                problems.append(f"skills: {name!r} is not a default skill ({', '.join(loops.LEGACY_SKILLS)})")
             elif not (isinstance(ref, str) and ref.strip()):
                 problems.append(f"skills: {name} must name the skill that replaces it")
     if isinstance(cfg.get("loop"), dict) and isinstance(cfg.get("tiers"), dict) and not loops.validate_loop(cfg["loop"]):
@@ -990,19 +1047,102 @@ def label(cfg, event, **values):
     return " ".join(fmt.format(**fields).split())
 
 
+def _steps_by_id(workflow, group):
+    steps = workflow.get(group)
+    return {s["id"]: s for s in steps} if _id_list(steps) else {}
+
+
+def _step_patch(written, group, step_id):
+    steps = written.setdefault("loop", {}).setdefault(group, [])
+    for step in steps:
+        if step["id"] == step_id:
+            return step
+    step = {"id": step_id}
+    steps.append(step)
+    return step
+
+
+def _keep_legacy_user_bindings(previous, full, written):
+    """Keep unchanged legacy user slots available to older projects."""
+    old_loop = previous.get("loop", {})
+    if "skills" in full or not isinstance(old_loop, dict):
+        return False
+    if not previous.get("skills") and (not old_loop or old_loop.get("version") == loops.SETTINGS_VERSION):
+        return False
+    old_settings = _workflow_settings(previous)
+    if "skills" in old_settings:
+        return False
+    before = old_settings["loop"]
+    desired = full.get("loop", {})
+    if not isinstance(before, dict) or not isinstance(desired, dict):
+        return False
+    for group in loops.LOOPS:
+        old_steps = _steps_by_id(old_loop, group)
+        effective = _steps_by_id(before, group)
+        patches = _steps_by_id(written.get("loop", {}), group)
+        for step_id, step in _steps_by_id(desired, group).items():
+            raw = old_steps.get(step_id, {})
+            refs = step.get("skills", [])
+            if refs != effective.get(step_id, {}).get("skills", []):
+                patch = _step_patch(written, group, step_id)
+                patch.update(skills=refs, skills_version=loops.SETTINGS_VERSION)
+            elif "skills" in raw:
+                patch = _step_patch(written, group, step_id)
+                patch.update({k: raw[k] for k in ("skills", "skills_version") if k in raw})
+            elif step_id in patches:
+                patches[step_id].pop("skills", None)
+        if group in written.get("loop", {}) and patches:
+            steps = [s for s in written["loop"][group] if len(s) > 1]
+            if steps:
+                written["loop"][group] = steps
+            else:
+                del written["loop"][group]
+    if written.get("loop") == {}:
+        del written["loop"]
+    if old_loop.get("version") == loops.SETTINGS_VERSION and "loop" in written:
+        written["loop"]["version"] = loops.SETTINGS_VERSION
+    if "skills" in previous:
+        written["skills"] = previous["skills"]
+    return True
+
+
+def _keep_explicit_project_bindings(inherited, previous, full, written):
+    """Keep project choices even when they equal the current user settings."""
+    stored = previous.get("loop", {})
+    desired = full.get("loop", {})
+    if not isinstance(stored, dict) or not isinstance(desired, dict):
+        return
+    explicit = {(group, s["id"]) for group in loops.LOOPS for s in _steps_by_id(stored, group).values()
+                if "skills" in s}
+    if previous.get("skills"):
+        _workflow_settings(inherited, previous, explicit=explicit)
+    for group, step_id in sorted(explicit):
+        step = _steps_by_id(desired, group).get(step_id, {})
+        if "skills" in step:
+            _step_patch(written, group, step_id)["skills"] = step["skills"]
+
+
 def save(level, full, repo=None, saved=None, skills=None, dry_run=False):
     """Write the part of `full` (settings as they should be in effect at that
     level) that differs from the level below. Returns (path, written, problems).
     The models are never written here: they live in providers.json."""
-    base = standard()
+    inherited = {}
     if level == "project":
-        base = merge(base, _without_models(read_settings(user_path())))
+        inherited = _without_models(read_settings(user_path()))
         path = project_path(repo)
     else:
         path = user_path()
-    base = with_providers(base)
+    base = with_providers(_workflow_settings(inherited))
     written = diff(base, full)
-    effective = merge(base, written)  # what loading the saved file gives, so the check sees what is stored
+    previous = read_settings(path)
+    keeping_legacy = level == "user" and _keep_legacy_user_bindings(previous, full, written)
+    if level == "project":
+        _keep_explicit_project_bindings(inherited, previous, full, written)
+    if not keeping_legacy and isinstance(written.get("loop"), dict):
+        written["loop"]["version"] = loops.SETTINGS_VERSION
+    effective = merge(base, written)
+    if keeping_legacy:
+        effective = with_providers(_workflow_settings(written))
     if level == "project":
         effective.setdefault("repo", repo)
         effective.setdefault("workspace", repo.split("/", 1)[1])
@@ -1067,7 +1207,10 @@ def _cli(argv):
         if problems:
             return EXIT_SETUP_NEEDED
     elif args.command == "show":
-        print(json.dumps(load(args.project), indent=2, ensure_ascii=False))
+        warnings = []
+        print(json.dumps(load(args.project, warnings=warnings), indent=2, ensure_ascii=False))
+        for warning in warnings:
+            print(f"config.py: {warning}", file=sys.stderr)
     elif args.command == "check":
         cfg = load(args.project)
         problems = settings_problems(cfg, repo=args.project, saved=herdr_machines(), project=bool(args.project),

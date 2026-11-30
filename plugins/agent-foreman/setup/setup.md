@@ -23,7 +23,7 @@ scripts with `python3`.
 | --- | --- | --- |
 | Models | `models.md` | Providers, their models and the low, mid and high tiers, in `providers.json`, which the person edits |
 | Project | `project.md` | The repository, the machines, the checkout path on each, the full test command |
-| Loop | `loop.md` | The skill each step uses (the project's and the person's skills fitted to each step), stages, steps, what a difficulty runs, the project's own gate checks |
+| Loop | `loop.md` | Skills and prompts for each step, stages, steps by difficulty, and project gate checks |
 | Other | `other.md` | Launch, permissions, tab labels, the report, check and stall times, disk, merge steps, difficulty thresholds, bundled skills |
 
 **`setup`, and a failed check, run every part**, in this order: models,
@@ -41,8 +41,8 @@ Every question about a setting that already has a value offers that value
 first, as `Keep: <value>`, marked recommended. A person who wants nothing
 changed answers each part with its first options. A part whose answers keep
 every value saves nothing. There is one exception, in the loop part. When a
-project's skill or the person's skill fits a step, recommend it over a default
-skill that nobody chose for that step (`loop.md` "2. Fit each step").
+project or personal skill fits an unbound step, recommend it (`loop.md`
+"2. Fit each step").
 
 ## 3. Do each part
 
@@ -62,7 +62,10 @@ python3 <skill>/scripts/config.py save project --project <repo> --dry-run < <fil
 ```
 
 On a non-zero exit, fix the printed problems with the person and run it
-again. On exit 0, `written` is exactly what will be stored. Then run it
+again. On exit 0, `written` is exactly what will be stored. For the loop
+part, review the draft with the person as described in `loop.md`
+"7. Save and share". Save that draft only after the person accepts it.
+For the other parts, save the validated settings. To save, run the command
 without `--dry-run`.
 
 ## 5. Finish

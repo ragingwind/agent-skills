@@ -35,25 +35,12 @@
   },
   "expect": {
     "sources": {
-      "build-piece": [
-        "project",
-        "build-piece"
-      ],
-      "handoff": [
-        "project",
-        "pr-open"
-      ]
+      "build-piece": ["project", "build-piece"],
+      "pr-open": ["project", "pr-open"]
     },
     "steps": {
-      "build": [
-        "foreman-kit:tdd",
-        "foreman-kit:unit",
-        "foreman-kit:commit",
-        "build-piece"
-      ],
-      "finalize": [
-        "pr-open (flow and record: foreman-kit:handoff)"
-      ]
+      "build": ["build-piece"],
+      "finalize": ["pr-open"]
     },
     "unbound": [
       "land-issue",

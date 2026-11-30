@@ -1,5 +1,5 @@
 {
-  "form": "Similar: skills whose names or descriptions look like default skills but do other work, and one name two plugins share.",
+  "form": "Similar: skills with similar names, and one name two plugins share.",
   "needs": [
     "node"
   ],
@@ -37,34 +37,14 @@
   },
   "expect": {
     "sources": {
-      "smoke": [
-        "project",
-        "smoke-run"
-      ],
-      "commit-rules": [
-        "project",
-        "commit-rules"
-      ],
-      "changelog": [
-        "missing",
-        "matches flowkit:changelog, otherkit:changelog"
-      ]
+      "smoke-run": ["project", "smoke-run"],
+      "commit-rules": ["project", "commit-rules"],
+      "changelog": ["missing", "matches flowkit:changelog, otherkit:changelog"]
     },
     "steps": {
-      "build": [
-        "foreman-kit:tdd",
-        "foreman-kit:unit",
-        "foreman-kit:commit",
-        "commit-rules"
-      ],
-      "verify": [
-        "foreman-kit:unit",
-        "smoke-run (flow and record: foreman-kit:smoke)",
-        "foreman-kit:cross-check"
-      ],
-      "finalize": [
-        "foreman-kit:handoff"
-      ]
+      "build": ["commit-rules"],
+      "verify": ["smoke-run"],
+      "finalize": []
     },
     "unbound": [
       "review-and-patch"
