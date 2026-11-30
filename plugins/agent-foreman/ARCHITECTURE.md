@@ -43,24 +43,33 @@ text; a loop is drawn as a sequence, with its outcomes listed under it.
 | Person | Decisions that need approval, high-difficulty merges, blocked removals, permission prompts, findings no script can settle | — | — |
 
 ```text
- PERSON           FOREMAN                            LEAD                 ROLE AGENTS
-   │                │                                 │
-   │ task           │                                 │
-   ├───────────────▶│ register   task.md              │
-   │                │ brief      loop.json            │
-   │                │            gate.json + sha256   │
-   │                │ launch ────────────────────────▶│ work loop, round 1
-   │                │ watch      ◀── evidence ───────│ each step's end line
-   │                │            gate.py record       │
-   │                │ coordinate                      │ review, recheck ─▶ PAIR
-   │                │◀────────────────── REPORT ready │
-   │                │ verify-session ─────────────────────────────────────▶ RED TEAM ∥ QA
-   │                │◀──────────────────────────────────────────── verdicts
-   │                │ sent back? ── findings-r<N>.md ▶│ round N+1
-   │                │ merge-gate  gate.py run --sha   │
-   │                │ merge                           │
-   │                │ cleanup    archive, remove      │
-   │◀─────── report │ ■ STOP                          │
+ PERSON gives the foreman a task
+   │
+   ▼
+ FOREMAN  register the task and brief the lead
+   │      launch the lead, watch its evidence, coordinate related tasks
+   ▼
+ LEAD     plan ── high difficulty ──► FOREMAN checks the plan
+   │                                  and approves or returns it to the lead
+   ▼
+ LEAD     build, then verify
+   │
+   ▼
+ LEAD     starts PAIR for code review ──► LEAD fixes findings ──► PAIR rechecks
+   │
+   ▼
+ LEAD     finalize the pull request and report it ready
+   │
+   ▼
+ FOREMAN  verify-session: start enabled checks in the test stage
+   ├──► REVIEWER runs Redteam review ► verdict ┐
+   └──► QA runs tests ───────────────► verdict ┤
+                                               │
+ FOREMAN  check returned verdicts ◀────────────┘
+   ├── defect ──► LEAD revises the change
+   ├── decision needed ──► PERSON
+   └── checks pass ──► merge-gate, then merge and cleanup
+                       FOREMAN reports the result to the PERSON
 ```
 
 The foreman manages leads, not the pair. A lead moves from step to step on
@@ -272,7 +281,7 @@ again without reading the diff.
 ### Check loop: the verification session (foreman)
 
 ```text
- CHECK LOOP · the verification session, both steps at once
+ CHECK LOOP · test stage, enabled steps run in parallel
  FOREMAN                                  RED TEAM       QA     status.py note --file
   │                                           │           │           │
   │ gate --before-ready on the lead's claim   │           │           │
@@ -290,11 +299,11 @@ again without reading the diff.
 ```
 
 - On `REPORT: ready` the foreman runs the gate with `--before-ready` on the
-  lead's claim, then starts both steps at once, each in its own clone at the
+  lead's claim, then starts the enabled check steps in parallel, each in its own clone at the
   lead's head, through `loop.py prompt` (models other than the lead's).
 - The answer's verdict is the outcome, except when QA's `fail` comes only
   from `mismatch (script)` lines: then it is `script`.
-- When both steps end in `stop`: the merge gate. When one names a work step:
+- When all enabled steps end in `stop` or none are enabled: the merge gate. When one names a work step:
   the foreman copies the findings to `reviews/findings-r<round>.md` and sends
   the lead back to that step with the next round (two different steps: the
   earlier one). After the lead is ready again, only the roles whose verdict

@@ -350,7 +350,7 @@
       {
         "id": "verify-session",
         "actor": "foreman",
-        "does": "When the lead is ready, start the verification session: the red team and QA, each in its own clone at the head, on a model other than the lead's (loop.py prompt). Write each step's end line with its outcome (status.py note); it names the step the lead goes back to. After 3 rounds, ask the person.",
+        "does": "When the lead is ready, start the enabled verification steps from the task's loop in parallel. The default test stage runs QA and red-team review, each in its own clone at the head, on a model other than the lead's (loop.py prompt). Write each step's end line with its outcome (status.py note); it names the step the lead goes back to. After 3 rounds, ask the person.",
         "skills": [],
         "next": {
           "done": "merge-gate"
@@ -444,7 +444,7 @@
     "check": [
       {
         "id": "redteam-review",
-        "stage": "redteam-review",
+        "stage": "test",
         "actor": "redteam",
         "does": "The red team reviews the change and tries to break it.",
         "skills": [

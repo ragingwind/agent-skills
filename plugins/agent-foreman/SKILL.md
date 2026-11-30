@@ -126,7 +126,8 @@ foreman session. This session keeps the old path.
   step: the **pair** (the lead starts it in the build session), the **red
   team** and **QA** (the foreman starts them in the verification session).
 - **Build session** (`loop.work`): plan, build, verify, review, finalize.
-  **Verification session** (`loop.check`): redteam-review, test. Each stage
+  **Verification session** (`loop.check`): the default `test` stage groups the
+  red team's `redteam-review` step and QA's `test` step. Each stage
   is a run of steps; `loop.py show [--loop check]` lists them.
 - **Task folder**: `status.py dir --project <repo> --task <task>` on the
   task's machine: `task.md`, `brief.md`, `loop.json`, `gate.json`, `plan.md`,
@@ -299,8 +300,8 @@ Write the task's files into its task folder on the lead's machine
   profiles: `status.py note`, `loop.py prompt` and the gate read it, so the
   task keeps the settings it started with.
 - `gate.json`: `gate.py template --loop <loop.json>`. It holds the steps the
-  lead must end, the pair's verdict for the lead's finalize and the red
-  team's and QA's for the merge, each refusing the lead's profile, the
+  lead must end, the verdicts required by roles in the task's
+  work and check steps, each refusing the lead's profile, the
   project's own checks (`gate` in its settings), and the hash of
   `loop.json`. Add a `command` check for what must pass that the gate
   does not know, and an `allow` on `tests-weakened` only for what the task
@@ -409,11 +410,12 @@ value.
 
 On `REPORT: ready`, check the claim first: run the gate with `--before-ready`
 as the lead did (the command in "Merge gate", plus `--before-ready`). When it
-blocks, send the lead what it lists. When it passes, read the free disk of
+blocks, send the lead what it lists. When it passes and the task's
+`loop.json` has no check steps, proceed to the merge gate. Otherwise read the free disk of
 the task's machine (`status.py read`, `disk`). When it is `low`, free space
 first, as for a `low` machine in "Watch", and start the roles after it is
-above the floor. Then, for each step of the check loop in `loop.json`
-(`redteam-review` by the red team, `test` by QA), both at once:
+above the floor. Start the steps in the task's `check` list in parallel. Use each entry's `stage` for `<stage>` and its `id` for `<step>`
+when recording status. By default both steps belong to the `test` stage.
 
 1. A clone at the lead's head, whose agent-instruction files come from the
    base: `clone.py make --project <repo> --task <task> --agent <role>-1
@@ -426,7 +428,7 @@ above the floor. Then, for each step of the check loop in `loop.json`
    `python3 <bundle>/scripts/loop.py prompt --step <step> --task-dir <task
    folder>`. It writes the filled prompt into `reviews/` and prints the launch
    commands, never on the lead's profile.
-3. `status.py note --file <task folder>/status.jsonl --stage <step> --event
+3. `status.py note --file <task folder>/status.jsonl --stage <stage> --step <step> --event
    start` on the task's machine (`remote.py <machine> -- python3
    <bundle>/scripts/status.py note ...` for a remote), then run the first
    command in the clone in
@@ -439,7 +441,7 @@ above the floor. Then, for each step of the check loop in `loop.json`
    round. Otherwise the answer goes to the person ("no verdict" below).
 4. The summary's `verdict` is the outcome, except when QA's `fail` comes
    only from `mismatch (script)` lines: then the outcome is `script`. Write
-   `status.py note --file <task folder>/status.jsonl --stage <step> --event
+   `status.py note --file <task folder>/status.jsonl --stage <stage> --step <step> --event
    end --outcome <outcome> --done "<agent>: Verdict <verdict>, <its answer
    file>"`. The `--done` text is the step's evidence. The command prints the
    step the task goes to next. Then run `gate.py record --step <step>`
@@ -450,7 +452,8 @@ above the floor. Then, for each step of the check loop in `loop.json`
    answer whole, once. The merge gate counts the role's verdict only when
    that comment is there. On exit 1, tell the person what it printed.
 
-When both print `stop`: the merge gate. When one names a work step: copy the
+When all enabled steps print `stop`, run the merge gate. If a step sends the
+task back, copy the
 findings (the `must-fix`, `should-fix` and `mismatch` lines with their
 evidence) to `<task folder>/reviews/findings-r<round>.md` and send the lead
 one line: "Read <that file> and go back to <step> with --round <next round>."

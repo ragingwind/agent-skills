@@ -158,6 +158,11 @@ one; what each difficulty runs and the roles (mode, prompt). When the person
 changes anything here, ask the scope too: this project only (recommended when
 this setup has a project), or the standard for every project.
 
+Describe the two checks in the default `test` stage. **Redteam review**
+(`redteam-review`) looks for cases where the finished change fails to meet
+the issue's requirements. **QA** (`test`) runs the tests. Explain that
+enabled checks run in parallel and show which difficulties enable each step.
+
 Go into the chosen parts only.
 
 ## 6. Change

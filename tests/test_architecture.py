@@ -86,10 +86,11 @@ class WhoDoesWhat(unittest.TestCase):
         self.assertEqual(block(" PERSON ", README), block(" PERSON "))
 
     def test_prompt_roles(self):
-        text = block(" PERSON ").replace(" ", "")
+        text = block(" PERSON ").upper().replace(" ", "")
         for name, role in config.standard()["loop"]["roles"].items():
             if role.get("mode") == "prompt":
-                self.assertIn(name.upper().replace("-", ""), text, name)
+                label = "Redteam review" if name == "redteam" else name
+                self.assertIn(label.upper().replace("-", "").replace(" ", ""), text, name)
 
 
 class StepPicture(unittest.TestCase):

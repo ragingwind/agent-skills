@@ -30,7 +30,7 @@ class Validate(unittest.TestCase):
         self.assertEqual(loop.step_ids(std), WORK)
         self.assertEqual(loop.stage_ids(std), STAGES)
         self.assertEqual(loop.step_ids(std, "check"), CHECK)
-        self.assertEqual(loop.stage_ids(std, "check"), CHECK)
+        self.assertEqual(loop.stage_ids(std, "check"), ["test"])
         self.assertEqual(loop.stage_ids(std, "manage"), loop.step_ids(std, "manage"))  # a step without a stage is one
 
     def test_every_default_skill_is_used(self):
@@ -279,7 +279,8 @@ class Render(unittest.TestCase):
     def test_check_loop_for_the_foreman(self):
         out = self.render("high", which="check")
         self.assertIn("# Verification session for 634", out)
-        self.assertIn("| 1 | redteam-review | `634 redteam-review` | redteam-review | redteam |", out)
+        self.assertIn("| 1 | test | `634 test` | redteam-review | redteam |", out)
+        self.assertIn("| 2 |  |  | test | qa |", out)
         self.assertIn("changes → build (build session); approved → stop", out)
         self.assertIn("script → verify (build session)", out)
         self.assertIn("| qa | prompt | opus |", out)

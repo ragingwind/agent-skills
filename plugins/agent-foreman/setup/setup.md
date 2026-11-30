@@ -69,6 +69,8 @@ without `--dry-run`.
 
 Run `python3 <skill>/scripts/config.py check [--project <repo>]` and show the
 result. Tell the person what changed, and that agents already running keep
-the settings and bundle they started with. When a project was just set up,
-the next step is the foreman: `claude --agent agent-foreman`, then name the
-work (for example: "Run issues #12 and #15 of acme/api").
+the settings and bundle they started with. After first-time project setup
+in a foreman session, ask the person for a task in this session (for example,
+"Work on issue #42 in this repository."). If setup ran in an ordinary Claude
+Code session, tell the person to start `claude --agent agent-foreman` from
+the project checkout and give it the task there.
