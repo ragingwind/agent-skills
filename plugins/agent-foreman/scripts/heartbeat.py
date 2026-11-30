@@ -1,23 +1,32 @@
 #!/usr/bin/env python3
-"""Hook command: append a heartbeat to the agent's status file.
+"""Record agent lifecycle events in the task's status journal.
 
-The bundle's hooks run it after every tool call (`post`) and at the end of
-every turn (`stop`). It writes only when launch.py gave the agent a status
-file (AF_STATUS_FILE): at most one `heartbeat` line a minute, and a
-`turn-end` line at every turn's end. It never fails the agent's turn: any
-error is swallowed and nothing is printed.
+The bundle's hooks write when launch.py supplied AF_STATUS_FILE. Tool
+heartbeats are limited to one per minute. Session, turn, and input events
+are recorded as the agent reports them. The hook returns without stdout
+and logging errors never stop the agent's turn.
 """
 import json
 import os
 import sys
 import time
 
+from events import append
+
 QUIET_SECONDS = 60
+EVENTS = {"post": "heartbeat", "stop": "turn-end", "start": "session-start",
+          "prompt": "turn-start", "permission": "permission-requested", "input": "input-needed"}
 
 
 def line(event, data):
-    return json.dumps({"time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "event": event,
-                       "agent": os.environ.get("AF_AGENT", ""), "tool": data.get("tool_name")}) + "\n"
+    entry = {"time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "event": event,
+             "agent": os.environ.get("AF_AGENT", ""), "tool": data.get("tool_name")}
+    for key in ("session_id", "turn_id"):
+        if isinstance(data.get(key), str):
+            entry[key] = data[key]
+    if launch_id := os.environ.get("AF_LAUNCH_ID"):
+        entry["launch_id"] = launch_id
+    return entry
 
 
 def main(argv):
@@ -31,9 +40,8 @@ def main(argv):
     kind = argv[0] if argv else "post"
     if kind == "post" and os.path.exists(path) and time.time() - os.path.getmtime(path) < QUIET_SECONDS:
         return 0
-    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
-    with open(path, "a", encoding="utf-8") as f:
-        f.write(line("turn-end" if kind == "stop" else "heartbeat", data))
+    if kind in EVENTS:
+        append(path, line(EVENTS[kind], data))
     return 0
 
 

@@ -3,7 +3,7 @@
 
 Usage:
   python3 launch.py PROFILE [--name NAME] [--session-id UUID | --resume UUID] [--project OWNER/REPO]
-                    [--task-dir DIR] [--status FILE] [--no-edit] [--dry-run]
+                    [--task-dir DIR] [--status FILE] [--initial-prompt TEXT] [--no-edit] [--dry-run]
   python3 launch.py PROFILE --print --prompt-file FILE --out FILE [--role ROLE] [--name NAME]
                     [--session-id UUID] [--task-dir DIR] [--status FILE] [--no-edit] [--dry-run]
 
@@ -65,6 +65,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import uuid
 
 import adapters
 from config import (EXIT_AGENT_ERROR, EXIT_SETUP_NEEDED, EXIT_TOKEN_MISSING, REPO, load, read_json, user_path,
@@ -72,7 +73,7 @@ from config import (EXIT_AGENT_ERROR, EXIT_SETUP_NEEDED, EXIT_TOKEN_MISSING, REP
 from gate import last_verdict
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-STATUS_VARS = ("AF_STATUS_FILE", "AF_AGENT", "AF_TASK_DIR")
+STATUS_VARS = ("AF_STATUS_FILE", "AF_AGENT", "AF_TASK_DIR", "AF_LAUNCH_ID")
 
 
 def fail(code, message):
@@ -99,6 +100,7 @@ def main():
     parser.add_argument("--print", dest="print_mode", action="store_true",
                         help="answer one prompt and exit (prompt mode)")
     parser.add_argument("--prompt-file", help="with --print: the prompt")
+    parser.add_argument("--initial-prompt", help="brief instruction submitted when a new interactive agent starts")
     parser.add_argument("--out", help="with --print: where the agent's JSON result goes")
     parser.add_argument("--no-edit", action="store_true", help="the agent edits no file (a judging role)")
     parser.add_argument("--status", metavar="FILE", help="the task's status file, for heartbeats and stage notes")
@@ -106,6 +108,8 @@ def main():
     parser.add_argument("--role", help="with --print: the loop role this agent plays, recorded for the gate")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
+    if args.initial_prompt is not None and (args.print_mode or args.resume or not args.initial_prompt.strip()):
+        fail(2, "--initial-prompt needs nonempty text and starts a new interactive session")
     if args.resume and (args.print_mode or args.session_id):
         fail(2, "--resume continues a pane agent's session; it goes with neither --print nor --session-id")
     if args.print_mode and not (args.prompt_file and args.out):
@@ -160,8 +164,9 @@ def main():
     status = args.status or (os.path.join(task_dir, "status.jsonl") if task_dir else None)
     clear = set(clear) | set(STATUS_VARS)
     if status:
-        env.update(AF_STATUS_FILE=os.path.abspath(os.path.expanduser(status)), AF_AGENT=args.name or profile_name)
-        clear -= {"AF_STATUS_FILE", "AF_AGENT"}
+        env.update(AF_STATUS_FILE=os.path.abspath(os.path.expanduser(status)), AF_AGENT=args.name or profile_name,
+                   AF_LAUNCH_ID=uuid.uuid4().hex)
+        clear -= {"AF_STATUS_FILE", "AF_AGENT", "AF_LAUNCH_ID"}
     if task_dir:
         env["AF_TASK_DIR"] = task_dir
         clear.discard("AF_TASK_DIR")
@@ -173,6 +178,8 @@ def main():
         print(f"set:     {' '.join(sorted(env)) or '-'}")
         print(f"clear:   {' '.join(sorted(clear)) or '-'}")
         print("command: " + " ".join(repr(a) if " " in a else a for a in argv))
+        if args.initial_prompt is not None:
+            print("initial prompt: set")
         return 0
     if shutil.which(adapter.EXECUTABLE) is None:
         fail(EXIT_SETUP_NEEDED, f"{adapter.EXECUTABLE} is not on PATH")
@@ -183,6 +190,8 @@ def main():
     child = {k: v for k, v in os.environ.items() if k not in clear}
     child.update(env)
     if not args.print_mode:
+        if args.initial_prompt is not None:
+            argv += ["--", args.initial_prompt]
         os.execvpe(adapter.EXECUTABLE, argv, child)
     meta = {"role": args.role, "agent": args.name or profile_name, "profile": profile_name,
             "gateway": profile["gateway"], "model": profile["model"], "head": head_commit()}

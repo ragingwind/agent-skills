@@ -49,7 +49,7 @@ SKIP_FILES = {".DS_Store"}
 SSH = ["ssh", "-o", "BatchMode=yes"]
 # The scripts an agent runs, and every module they import (config imports loop).
 BUNDLED = ("config.py", "loop.py", "launch.py", "transcript.py", "score.py", "gate.py", "status.py", "heartbeat.py",
-           "hook.py", "clone.py", "fulltest.py")
+           "hook.py", "clone.py", "fulltest.py", "events.py")
 
 
 def fail(code, message):

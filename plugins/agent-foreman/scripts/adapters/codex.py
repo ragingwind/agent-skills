@@ -74,14 +74,17 @@ def _hooks(scripts, no_edit):
     foreman's, the merge and edit guard, and heartbeats."""
     def run(script, *args):
         return shlex.join(["python3", os.path.join(scripts, script), *args])
-    hooks = [("SessionStart", None, run("hook.py", "session")),
-             ("PreToolUse", ".*", run("hook.py", "guard", *(["--no-edit"] if no_edit else []))),
-             ("PostToolUse", ".*", run("heartbeat.py", "post")),
-             ("Stop", None, run("heartbeat.py", "stop"))]
+    hooks = [("SessionStart", None, [run("hook.py", "session"), run("heartbeat.py", "start")]),
+             ("PreToolUse", ".*", [run("hook.py", "guard", *(["--no-edit"] if no_edit else []))]),
+             ("PostToolUse", ".*", [run("heartbeat.py", "post")]),
+             ("Stop", None, [run("heartbeat.py", "stop")]),
+             ("UserPromptSubmit", None, [run("heartbeat.py", "prompt")]),
+             ("PermissionRequest", None, [run("heartbeat.py", "permission")])]
     out = []
-    for event, matcher, command in hooks:
+    for event, matcher, commands in hooks:
         match = f"matcher={_toml(matcher)}," if matcher else ""
-        out += ["-c", f'hooks.{event}=[{{{match}hooks=[{{type="command",command={_toml(command)}}}]}}]']
+        handlers = ",".join(f'{{type="command",command={_toml(command)}}}' for command in commands)
+        out += ["-c", f'hooks.{event}=[{{{match}hooks=[{handlers}]}}]']
     return out + ["--dangerously-bypass-hook-trust"]
 
 

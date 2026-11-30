@@ -56,6 +56,7 @@ import sys
 import time
 
 from config import LOCAL, NAME, REPO
+from events import append
 
 TASKS = "~/.local/state/agent-foreman/tasks"
 EVENTS = ["start", "end", "progress", "stop"]
@@ -254,9 +255,7 @@ def main(argv):
                "event": args.event, "round": args.round, "done": args.done, "blocked": args.blocked}
         if args.outcome:
             row.update(outcome=args.outcome, to=target)
-        os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
-        with open(path, "a", encoding="utf-8") as f:
-            f.write(json.dumps(row, ensure_ascii=False) + "\n")
+        append(path, row)
         if entry is not None:
             if args.event == "start":
                 if not args.file:

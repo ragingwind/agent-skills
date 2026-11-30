@@ -30,6 +30,19 @@ class Launch(unittest.TestCase):
                       "--dangerously-skip-permissions", r.stdout)
         self.assertNotIn("--plugin-dir", r.stdout)
 
+    def test_initial_prompt_is_one_argument_and_only_for_a_new_interactive_agent(self):
+        fake = self.home.write("bin/claude", "#!/usr/bin/env python3\nimport json, sys\nprint(json.dumps(sys.argv[1:]))\n")
+        os.chmod(fake, 0o700)
+        env = {"PATH": os.path.dirname(fake) + os.pathsep + os.environ["PATH"]}
+        message = "- Read the brief with spaces.md"
+        run_result = run("launch.py", "sonnet", f"--initial-prompt={message}", env=env)
+        self.assertEqual(run_result.returncode, 0, run_result.stderr)
+        self.assertEqual(json.loads(run_result.stdout)[-2:], ["--", message])
+        for extra in (["--print"], ["--resume", "old"]):
+            rejected = run("launch.py", "sonnet", f"--initial-prompt={message}", *extra, env=env)
+            self.assertEqual(rejected.returncode, 2)
+            self.assertIn("new interactive session", rejected.stderr)
+
     def test_a_worktree_setting_is_refused(self):
         self.home.write("config/agent-foreman/config.json", {"launch": {"worktree": True}})
         r = run("launch.py", "sonnet", "--name", "issue-1", "--dry-run")

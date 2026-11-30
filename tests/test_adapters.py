@@ -107,7 +107,7 @@ class Codex(unittest.TestCase):
         options = [argv[i + 1] for i, a in enumerate(argv) if a == "-c"]
         self.assertEqual([o.split("=", 1)[0] for o in options],
                          ["allow_login_shell", "hooks.SessionStart", "hooks.PreToolUse", "hooks.PostToolUse",
-                          "hooks.Stop"])
+                          "hooks.Stop", "hooks.UserPromptSubmit", "hooks.PermissionRequest"])
         self.assertEqual(options[0], "allow_login_shell=false")  # the PATH launch.py gave stays in front
         self.assertIn('command="python3 /b/scripts/hook.py session"', options[1])
         self.assertIn('matcher=".*"', options[2])
