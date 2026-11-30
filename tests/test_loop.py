@@ -187,6 +187,12 @@ class Skills(unittest.TestCase):
         finally:
             home.close()
 
+    def test_project_skill_names_includes_codex(self):
+        home = TempHome()
+        self.addCleanup(home.close)
+        home.write("repo/.agents/skills/native/SKILL.md", "---\nname: native\n---\n")
+        self.assertEqual(loop.project_skill_names("local", os.path.join(home.root, "repo")), ["native"])
+
     def test_project_skill_names_remote_under_a_zsh_login_shell(self):
         zsh = shutil.which("zsh")
         if not zsh:

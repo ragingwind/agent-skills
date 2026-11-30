@@ -283,9 +283,10 @@ def project_skill_names(label, path, saved=None):
     (`.claude/skills/*` and `.claude/commands/*.md`)."""
     if label == "local":
         claude_dir = os.path.join(os.path.expanduser(path), ".claude")
-        skills_dir, commands_dir = os.path.join(claude_dir, "skills"), os.path.join(claude_dir, "commands")
-        names = {e for e in (os.listdir(skills_dir) if os.path.isdir(skills_dir) else [])
-                 if os.path.isfile(os.path.join(skills_dir, e, "SKILL.md"))}
+        commands_dir = os.path.join(claude_dir, "commands")
+        roots = [os.path.join(os.path.expanduser(path), root, "skills") for root in (".claude", ".agents")]
+        names = {e for root in roots if os.path.isdir(root) for e in os.listdir(root)
+                 if e != "agent-foreman" and os.path.isfile(os.path.join(root, e, "SKILL.md"))}
         names |= {e[:-3] for e in (os.listdir(commands_dir) if os.path.isdir(commands_dir) else [])
                   if e.endswith(".md") and os.path.isfile(os.path.join(commands_dir, e))}
         return sorted(names)
@@ -715,7 +716,7 @@ def _cli(argv):
             print(f"loop.py: cannot list the project's skills on {args.machine}: {e}", file=sys.stderr)
             return 1
         plugins = plugin_list(plugin_dirs(cfg))
-        local = local_skills(plugins)
+        local = local_skills(plugins, agent=kind)
         resolved = resolve_all(cfg["loop"], project_names, local, whole=whole_plugins(cfg, plugins))
     if args.command == "skills":
         print(json.dumps({"machine": args.machine, "project_skills": project_names,

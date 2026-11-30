@@ -131,10 +131,33 @@ def providers_path():
     return os.path.join(_xdg("XDG_CONFIG_HOME", ".config"), APP, "providers.json")
 
 
-def providers_sample_path():
+def providers_sample_path(agent=adapters.DEFAULT):
     """The models file to start from: the standard's models, by provider."""
-    return os.path.join(SKILL_DIR, "providers.json.sample")
+    filename = "providers.codex.json.sample" if agent == "codex" else "providers.json.sample"
+    return os.path.join(SKILL_DIR, filename)
 
+
+def provider_sample(agent):
+    path = providers_sample_path(agent)
+    with open(path, encoding="utf-8") as sample:
+        text = sample.read()
+    if agent != "codex":
+        return text
+    try:
+        models = json.loads(os.environ.get("AF_FOREMAN_CODEX_MODELS", "[]"))
+    except ValueError:
+        return text
+    if not isinstance(models, list):
+        return text
+    names = list(dict.fromkeys(model for model in models
+                               if isinstance(model, str) and re.fullmatch(r"[a-zA-Z0-9_.-]+", model)))
+    if len(names) < 2:
+        return text
+    lead, alternate = names[:2]
+    draft = {"providers": [{"id": "openai", "agent": "codex",
+                            "models": [{"id": lead}, {"id": alternate}]}],
+             "tiers": {"low": [alternate, lead], "mid": [lead, alternate], "high": [lead, alternate]}}
+    return json.dumps(draft, indent=2) + "\n"
 
 def state_dir():
     return os.path.join(_xdg("XDG_STATE_HOME", os.path.join(".local", "state")), APP)
@@ -800,12 +823,18 @@ def herdr_machines():
     return machines
 
 
+def settings_machines(cfg):
+    """Only settings that refer to a remote need the Herdr machine catalog."""
+    machines = cfg.get("machines")
+    return herdr_machines() if isinstance(machines, dict) and machines.keys() - {LOCAL} else {}
+
+
 # Runs on the machine, in its login shell: argv = path, owner/repo, agent
 # executable, token variable names. Prints what a project machine needs.
 MACHINE_PROBE = """
 import json, os, re, shutil, subprocess, sys
 path, repo, exe, names = os.path.expanduser(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4:]
-out = {"checkout": os.path.isdir(os.path.join(path, ".git")), "origin": "", "origin_matches": False}
+out = {"checkout": os.path.exists(os.path.join(path, ".git")), "origin": "", "origin_matches": False}
 if out["checkout"]:
     r = subprocess.run(["git", "-C", path, "remote", "get-url", "origin"], capture_output=True, text=True)
     out["origin"] = r.stdout.strip()
@@ -907,11 +936,21 @@ def plugin_list(plugin_dirs=()):
     argv = ["claude"]
     for d in plugin_dirs:
         argv += ["--plugin-dir", os.path.expanduser(d)]
-    out = subprocess.run(argv + ["plugin", "list", "--json"], capture_output=True, text=True, check=True)
+    try:
+        out = subprocess.run(argv + ["plugin", "list", "--json"], capture_output=True, text=True, check=True)
+    except FileNotFoundError:
+        plugins = []
+        for directory in plugin_dirs:
+            path = os.path.realpath(os.path.expanduser(directory))
+            manifest = read_settings(os.path.join(path, ".claude-plugin", "plugin.json"))
+            name = manifest.get("name")
+            if isinstance(name, str) and re.fullmatch(r"[a-zA-Z0-9_-]+", name):
+                plugins.append({"id": name, "installPath": path, "enabled": True, "scope": "session"})
+        return plugins
     return json.loads(out.stdout)
 
 
-def local_skills(plugins=None, user_skills_dir=None):
+def local_skills(plugins=None, user_skills_dir=None, agent=None):
     """Skills this machine's Claude Code can load: ref -> skill directory.
 
     A plugin skill is `plugin:skill`; a plugin with `SKILL.md` at its root and
@@ -937,9 +976,15 @@ def local_skills(plugins=None, user_skills_dir=None):
         for entry in sorted(os.listdir(root)):
             if os.path.isfile(os.path.join(root, entry, "SKILL.md")):
                 found[f"{name}:{entry}"] = os.path.join(root, entry)
-    if os.path.isdir(user_skills_dir):
-        for entry in sorted(os.listdir(user_skills_dir)):
-            path = os.path.realpath(os.path.join(user_skills_dir, entry))
+    roots = [user_skills_dir]
+    native = os.path.join(os.path.expanduser("~"), ".agents", "skills")
+    if native != user_skills_dir and (agent == "codex" or os.environ.get("AF_FOREMAN_CHECKOUT")):
+        roots.insert(0, native)
+    for root in reversed(roots):
+        if not os.path.isdir(root):
+            continue
+        for entry in sorted(os.listdir(root)):
+            path = os.path.realpath(os.path.join(root, entry))
             if os.path.isfile(os.path.join(path, "SKILL.md")) and entry != SELF and path != os.path.realpath(SELF_DIR):
                 found[entry] = path
     return found
@@ -1182,6 +1227,7 @@ def _cli(argv):
     ap.add_argument("--task", default="<task>")
     ap.add_argument("--agent", default=adapters.DEFAULT, choices=adapters.KINDS)
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--kind", choices=adapters.KINDS, help="tier: restrict the candidate agents to one runtime")
     ap.add_argument("--models", action="store_true", help="check: ask each provider for its model list")
     args = ap.parse_args(argv)
     if args.project and not REPO.match(args.project):
@@ -1197,13 +1243,22 @@ def _cli(argv):
         print(json.dumps(info, indent=2))
     elif args.command == "providers":
         path, created = providers_path(), False
+        sample = None
         if args.init and not os.path.exists(path):
-            os.makedirs(os.path.dirname(path), exist_ok=True)
-            shutil.copyfile(providers_sample_path(), path)
-            created = True
+            sample = provider_sample(args.agent)
+            if not args.dry_run:
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                try:
+                    with open(path, "x", encoding="utf-8") as output:
+                        output.write(sample)
+                    created = True
+                except FileExistsError:
+                    pass
         problems = providers_problems(read_settings(path)) if os.path.exists(path) else []
-        print(json.dumps({"path": path, "exists": os.path.exists(path), "created": created, "problems": problems},
-                         indent=2, ensure_ascii=False))
+        result = {"path": path, "exists": os.path.exists(path), "created": created, "problems": problems}
+        if args.dry_run and sample is not None:
+            result["proposed"] = json.loads(sample)
+        print(json.dumps(result, indent=2, ensure_ascii=False))
         if problems:
             return EXIT_SETUP_NEEDED
     elif args.command == "show":
@@ -1213,8 +1268,8 @@ def _cli(argv):
             print(f"config.py: {warning}", file=sys.stderr)
     elif args.command == "check":
         cfg = load(args.project)
-        problems = settings_problems(cfg, repo=args.project, saved=herdr_machines(), project=bool(args.project),
-                                     skills=local_skills(plugin_list(plugin_dirs(cfg))))
+        problems = settings_problems(cfg, repo=args.project, saved=settings_machines(cfg), project=bool(args.project),
+                                     skills=local_skills(plugin_list(plugin_dirs(cfg)), agent=args.agent))
         if args.project and not os.path.exists(project_path(args.project)):
             problems.insert(0, f"project {args.project} has no settings yet ({project_path(args.project)})")
         if args.models:
@@ -1233,8 +1288,8 @@ def _cli(argv):
             return 2
         full = json.load(sys.stdin)
         dirs = plugin_dirs(full) if "plugin_dirs" in full else plugin_dirs(load(args.project))
-        path, written, problems = save(level, full, repo=args.project, saved=herdr_machines(),
-                                       skills=local_skills(plugin_list(dirs)), dry_run=args.dry_run)
+        path, written, problems = save(level, full, repo=args.project, saved=settings_machines(full),
+                                       skills=local_skills(plugin_list(dirs), agent=args.agent), dry_run=args.dry_run)
         for p in problems:
             print(p)
         if problems:
@@ -1277,11 +1332,15 @@ def _cli(argv):
         skip = [x for x in args.skip.split(",") if x]
         profiles = (tier_profiles(cfg, tier, skip) if args.role == "lead"
                     else role_candidates(cfg, args.difficulty, args.role, skip, lead=args.lead))
+        if args.kind:
+            profiles = [p for p in profiles if adapters.kind_of(cfg["profiles"][p]) == args.kind]
         print(json.dumps({"tier": tier, "profiles": profiles, "pick": profiles[0] if profiles else None}))
         if not profiles:
             return EXIT_SETUP_NEEDED
     elif args.command == "machines":
-        for name, m in herdr_machines().items():
+        codex_local = args.agent == "codex" or os.environ.get("AF_FOREMAN_CHECKOUT")
+        machines = {} if codex_local and not shutil.which("herdr") else herdr_machines()
+        for name, m in machines.items():
             print(f"{name:24} {m['target']:32} {'enabled' if m['enabled'] else 'disabled'}")
     elif args.command == "plugin-dir-candidates":
         for d in session_plugin_dirs():
@@ -1292,7 +1351,7 @@ def _cli(argv):
                   f"when the plugin updates", file=sys.stderr)
     elif args.command == "skills":
         dirs = plugin_dirs(load(args.project)) + [os.path.abspath(os.path.expanduser(d)) for d in args.plugin_dir]
-        for ref, path in local_skills(plugin_list(dirs)).items():
+        for ref, path in local_skills(plugin_list(dirs), agent=args.agent).items():
             print(f"{ref:44} {path}")
     return 0
 

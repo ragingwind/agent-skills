@@ -69,8 +69,8 @@ python3 <skill>/scripts/status.py note --file <task folder>/status.jsonl --stage
   --done "<what you checked, and what is missing for back>"
 ```
 
-Send the lead one line: "Go on to build." or "Go back to plan: <what is
-missing>." Then log it. The lead can write the status file but not your
+Send the lead one line: "Go on to build." or tell it what must change and
+to start plan again with the next `--round`. Then log it. The lead can write the status file but not your
 log, so you compare the two before the merge ("Merge gate"):
 
 ```bash
@@ -148,6 +148,13 @@ foreman session. This session keeps the old path.
   writes `memory.md`; no script does.
 
 ## When this file is read
+
+When `AF_FOREMAN_CHECKOUT` is set by `scripts/codex_foreman.py`, read
+`terminals/codex.md` first. It supplies the Codex start, setup, local preflight,
+resume, launch and wait instructions. Use those wherever this skill names
+`CronCreate`, Herdr panes, `run_in_background`, `AskUserQuestion` or
+Claude's edit tool. Ask for decisions in chat and wait for the person's reply.
+Use the rest of this skill for shared task stages and evidence.
 
 Read this file, `terminals/herdr.md`, `terminals/prompt.md`, the adapter
 page and each project's ledger and memory at the start, and again after the

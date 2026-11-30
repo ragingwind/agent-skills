@@ -6,11 +6,21 @@ During setup, the foreman suggests which project or personal skills, commands, a
 
 ## Install
 
+### Claude Code
+
 Enter these commands in Claude Code.
 
 ```text
 /plugin marketplace add ragingwind/agent-skills
 /plugin install agent-foreman@ragingwind-agent-skills
+```
+
+### Codex
+
+With Codex CLI and Python 3 installed, clone the skills repository once.
+
+```sh
+git clone https://github.com/ragingwind/agent-skills.git "$HOME/.local/share/agent-skills"
 ```
 
 ## Start the foreman
@@ -21,6 +31,16 @@ After installation, start a foreman session from a shell in your project checkou
 claude --agent agent-foreman
 ```
 
+For Codex, run this from your project checkout.
+
+```sh
+python3 "$HOME/.local/share/agent-skills/plugins/agent-foreman/scripts/codex_foreman.py"
+```
+
+On the first run, Codex can ask you to trust the checkout and review the
+Foreman session hooks. To reopen the same conversation, run the command
+again with `--resume`.
+
 ## Setup
 
 The first time you use the foreman with a project, enter this prompt in the foreman session.
@@ -29,10 +49,22 @@ The first time you use the foreman with a project, enter this prompt in the fore
 /agent-foreman setup
 ```
 
+In Codex, use this prompt.
+
+```text
+Set up Agent Foreman for this checkout. Show me the proposed stages, skills, and full test command before saving.
+```
+
 The foreman reads your project guides, skills, and test commands. You confirm the models, machines, and full test command, then review the proposed workflow. You can save it, ask the foreman to revise it, or keep your current settings.
 
 ```text
 Use our review skill for code review. For verification, draft a short prompt using the test commands in our project guide. Show me the workflow before saving.
+```
+
+After setup, you can ask the Foreman to plan a task and pause for you.
+
+```text
+Plan issue #42. Stop at plan-check and show me the plan before implementation.
 ```
 
 ### Default task stages
