@@ -1,8 +1,8 @@
 """ARCHITECTURE.md's pictures against the code: the work and check loops,
 drawn as sequences with their outcomes listed under them, against the
 standard loop; the picture of who does what against the manage loop and the
-roles, and README.md's copy of it; and the picture of how a step moves
-against what `status.py note` does. Every picture is a ```text block."""
+roles; and the picture of how a step moves against what `status.py note` does.
+The README sequence diagram uses the same default stage order."""
 import json
 import os
 import re
@@ -82,8 +82,11 @@ class WhoDoesWhat(unittest.TestCase):
             self.assertIsNotNone(m, f"manage step {s['id']} is not drawn after the one before it")
             at = m.end()
 
-    def test_readme_shows_the_same_picture(self):
-        self.assertEqual(block(" PERSON ", README), block(" PERSON "))
+    def test_readme_sequence_follows_the_default_stage_order(self):
+        diagram = block("Redteam reviewer", README)
+        stages = re.findall(r"^── ([a-z-]+)\. ", diagram, re.M)
+        std = config.standard()["loop"]
+        self.assertEqual(stages, loop.stage_ids(std, "work") + loop.stage_ids(std, "check"))
 
     def test_prompt_roles(self):
         text = block(" PERSON ").upper().replace(" ", "")

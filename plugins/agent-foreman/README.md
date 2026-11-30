@@ -56,40 +56,52 @@ Run QA on every task. Run Redteam review only on high-difficulty tasks.
 
 The foreman saves the workflow you confirm and uses it when you assign a task.
 
-<details>
-<summary>Default task flow by role</summary>
+### Default task flow by role
 
 ```text
- PERSON gives the foreman a task
-   │
-   ▼
- FOREMAN  register the task and brief the lead
-   │      launch the lead, watch its evidence, coordinate related tasks
-   ▼
- LEAD     plan ── high difficulty ──► FOREMAN checks the plan
-   │                                  and approves or returns it to the lead
-   ▼
- LEAD     build, then verify
-   │
-   ▼
- LEAD     starts PAIR for code review ──► LEAD fixes findings ──► PAIR rechecks
-   │
-   ▼
- LEAD     finalize the pull request and report it ready
-   │
-   ▼
- FOREMAN  verify-session: start enabled checks in the test stage
-   ├──► REVIEWER runs Redteam review ► verdict ┐
-   └──► QA runs tests ───────────────► verdict ┤
-                                               │
- FOREMAN  check returned verdicts ◀────────────┘
-   ├── defect ──► LEAD revises the change
-   ├── decision needed ──► PERSON
-   └── checks pass ──► merge-gate, then merge and cleanup
-                       FOREMAN reports the result to the PERSON
+  User             Foreman              Lead         Pair reviewer   Redteam reviewer      QA
+    │ Delegate issue  │                   │                │                 │              │
+    ├────────────────▶│                   │                │                 │              │
+    │                 │    Start lead     │                │                 │              │
+    │                 ├──────────────────▶│                │                 │              │
+   Foreman checks progress and evidence as the lead works.
+── plan. Lead breaks down the task and writes a user scenario ───────────────────────────────
+   High-difficulty tasks only
+    │                 │    Submit plan    │                │                 │              │
+    │                 │◀┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┤                │                 │              │
+    │                 │   Plan decision   │                │                 │              │
+    │                 ├┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄▶│                │                 │              │
+── build. Lead implements, tests, and commits ───────────────────────────────────────────────
+── verify. Lead runs focused tests and tries the user scenario ──────────────────────────────
+── review. Lead requests a pair review when enabled ─────────────────────────────────────────
+    │                 │                   │  Review diff   │                 │              │
+    │                 │                   ├───────────────▶│                 │              │
+    │                 │                   │    Findings    │                 │              │
+    │                 │                   │◀┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┤                 │              │
+   Lead fixes the findings and asks the same reviewer to recheck.
+    │                 │                   │ Recheck fixes  │                 │              │
+    │                 │                   ├───────────────▶│                 │              │
+    │                 │                   │    Verdict     │                 │              │
+    │                 │                   │◀┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┤                 │              │
+── finalize. Lead prepares the pull request and runs the required checks ────────────────────
+    │                 │     PR ready      │                │                 │              │
+    │                 │◀┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┤                │                 │              │
+── test. Foreman checks readiness and starts the enabled checks in parallel ─────────────────
+    │                 │          Check the change against the issue          │              │
+    │                 ├───────────────────┼────────────────┼────────────────▶│              │
+    │                 │                    Run tests and the user scenario   │              │
+    │                 ├───────────────────┼────────────────┼─────────────────┼─────────────▶│
+    │                 │             Review findings and verdict              │              │
+    │                 │◀┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┼┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┼┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┤              │
+    │                 │                   │  Test results and verdict        │              │
+    │                 │◀┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┼┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┼┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┼┄┄┄┄┄┄┄┄┄┄┄┄┄┄┤
+── Result ───────────────────────────────────────────────────────────────────────────────────
+   If changes are needed
+    │                 │   Send findings   │                │                 │              │
+    │                 ├──────────────────▶│                │                 │              │
+    │  Report status  │                   │                │                 │              │
+    │◀┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┤                   │                │                 │              │
 ```
-
-</details>
 
 ## Run a task
 
