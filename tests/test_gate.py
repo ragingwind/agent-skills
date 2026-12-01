@@ -3,7 +3,10 @@ import os
 import shutil
 import stat
 import subprocess
+import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
 from helpers import TempHome, run, task_loop
 
@@ -131,6 +134,35 @@ class CommandChecks(unittest.TestCase):
         self.assertFalse(gate.evaluate(pr(baseRefName="dev"), g, cwd=os.getcwd(), task_dir="/t")["pass"])
         self.assertEqual(gate.evaluate(pr(), g)["checks"][0]["evidence"], "needs --cwd")
 
+    def test_command_saves_complete_ordered_output_in_a_private_log(self):
+        home = TempHome()
+        self.addCleanup(home.close)
+        spec = {"check": "command", "name": "unit-tests", "run":
+                "for i in 1 2 3 4 5; do echo out-$i; echo err-$i >&2; done; exit 3"}
+        ctx = {"cwd": home.root, "task_dir": home.root}
+        ok, evidence = gate.check_command(pr(), spec, ctx)
+        self.assertFalse(ok)
+        logs = list((Path(home.root) / "gate-logs").glob(f"unit-tests-{HEAD[:8]}-*.log"))
+        self.assertEqual(len(logs), 1)
+        path, = logs
+        self.assertEqual(path.read_text().splitlines(),
+                         [f"{stream}-{i}" for i in range(1, 6) for stream in ("out", "err")])
+        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+        self.assertEqual(evidence, f"exit 3: err-4 | out-5 | err-5 (log: {path})")
+
+    def test_command_without_task_folder_logs_in_the_temp_directory(self):
+        spec = {"check": "command", "run": "echo hello"}
+        with tempfile.TemporaryDirectory() as cwd:
+            for task_dir in (None, os.path.join(cwd, "absent")):
+                with self.subTest(task_dir=task_dir):
+                    ok, evidence = gate.check_command(pr(), spec, {"cwd": cwd, "task_dir": task_dir})
+                    self.assertTrue(ok, evidence)
+                    self.assertTrue(evidence.startswith("exit 0: hello (log: "), evidence)
+                    path = Path(evidence.removeprefix("exit 0: hello (log: ").removesuffix(")"))
+                    self.addCleanup(path.unlink)
+                    self.assertEqual(path.parent, Path(tempfile.gettempdir()))
+                    self.assertEqual(path.read_text(), "hello\n")
+
     def test_the_full_tests_run_one_at_a_time_and_not_under_the_disk_floor(self):
         home = TempHome()
         self.addCleanup(home.close)
@@ -241,6 +273,25 @@ class FromBase(unittest.TestCase):
             self.assertIn(words, evidence)
         ok, evidence = self.command(pr(baseRefOid=self.base), self.repo, {**self.spec, "from_base": "gone.sh"})
         self.assertEqual((ok, evidence.startswith("no gone.sh at the base")), (False, True))
+
+    def test_missing_base_script_creates_no_log(self):
+        spec = {**self.spec, "from_base": "missing.sh"}
+        ok, evidence = gate.check_command(pr(baseRefOid=self.base), spec,
+                                          {"cwd": self.repo, "task_dir": self.home.root})
+        self.assertFalse(ok)
+        self.assertIn("no missing.sh at the base", evidence)
+        self.assertFalse((Path(self.home.root) / "gate-logs").exists())
+
+    def test_log_allocation_failure_removes_the_temporary_base_script(self):
+        with tempfile.TemporaryDirectory(dir=self.home.root) as tempdir:
+            def fail_log(*args):
+                self.assertEqual(len(list(Path(tempdir).glob("*.script"))), 1)
+                raise PermissionError("cannot open command log")
+
+            with patch.object(tempfile, "tempdir", tempdir), patch.object(gate, "command_log", fail_log):
+                with self.assertRaisesRegex(PermissionError, "cannot open command log"):
+                    self.run_check()
+            self.assertEqual(list(Path(tempdir).iterdir()), [])
 
     def test_fetched_when_the_clone_lacks_the_commit(self):
         clone = os.path.join(self.home.root, "clone")
