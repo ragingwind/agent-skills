@@ -1,7 +1,7 @@
 {
   "name": "agent-foreman",
   "version": "0.1.0",
-  "description": "A foreman session that manages coding agents across herdr machines: it sizes each task, hands it to a lead agent in its own clone, gates it in code, and merges or hands the merge to you.",
+  "description": "A coordinating agent for coding tasks, using your project's tools and workflow.",
   "author": {
     "name": "Jimmy Moon",
     "url": "https://github.com/ragingwind"

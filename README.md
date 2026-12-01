@@ -1,31 +1,14 @@
 # agent-skills
 
-Agent skills and Claude Code plugins for [herdr](https://herdr.dev), the
-terminal workspace manager for coding agents. This repository is a Claude
-Code plugin marketplace: add it once, then install the plugins you want.
+> A collection of agent skills and plugins.
 
-| Plugin | What it does |
-| --- | --- |
-| [agent-foreman](plugins/agent-foreman) | Turns one Claude Code session into the foreman of your coding agents across herdr machines: it sizes each task, hands it to a lead agent in its own clone, checks the result in code, and merges it or hands the merge to you |
+## Plugins
 
-## Install
+- [Agent Foreman](plugins/agent-foreman/README.md) coordinates coding agents
+  using your project's tools and workflow. Its README covers installation
+  and first use in Codex and Claude Code.
 
-In Claude Code:
-
-```
-/plugin marketplace add ragingwind/agent-skills
-/plugin install agent-foreman@ragingwind-agent-skills
-```
-
-From a shell:
-
-```bash
-claude plugin marketplace add ragingwind/agent-skills
-claude plugin install agent-foreman@ragingwind-agent-skills
-```
-
-Each plugin's README lists its requirements, first-run steps and what it
-runs on your machines.
+This repository is also a Claude Code plugin marketplace.
 
 ## Development
 

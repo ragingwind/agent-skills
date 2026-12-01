@@ -1,6 +1,6 @@
 # agent-foreman
 
-> Delegate coding tasks to the foreman. It coordinates agents, reviews, and tests using the tools and skills you already use.
+> A coordinating agent for coding tasks, using your project's tools and workflow.
 
 During setup, the foreman suggests which project or personal skills, commands, and workflows fit each step. For each task, it follows the workflow you confirmed, tracks progress, and asks you when it needs a decision.
 
@@ -12,13 +12,13 @@ Have Python 3 and the CLI for each harness you want to use. Clone this repositor
 git clone https://github.com/ragingwind/agent-skills.git "$HOME/.local/share/agent-skills"
 ```
 
-## Start the foreman
-
 Run the installer once and choose Codex, Claude Code, or both. It installs the selected commands in `~/.local/bin/` for your user.
 
 ```sh
 python3 "$HOME/.local/share/agent-skills/plugins/agent-foreman/install.py"
 ```
+
+## Start the foreman
 
 From your project checkout, run the command for your harness. If `~/.local/bin` is outside your `PATH`, use the full path printed by the installer.
 
@@ -36,6 +36,17 @@ To start a lead, run `codex-foreman` from a Herdr pane. Foreman opens a separate
 ```sh
 claude-foreman
 ```
+
+### Claude Code marketplace
+
+You can also install the Foreman plugin directly in Claude Code.
+
+```text
+/plugin marketplace add ragingwind/agent-skills
+/plugin install agent-foreman@ragingwind-agent-skills
+```
+
+From your project checkout, start the agent with `claude --agent agent-foreman`.
 
 ## Setup
 
