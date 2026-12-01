@@ -448,9 +448,9 @@ when recording status. By default both steps belong to the `test` stage.
 2. In that clone (`remote.py <machine> --cwd <clone> --` for a remote):
    `python3 <bundle>/scripts/loop.py prompt --step <step> --task-dir <task
    folder>`. It writes the filled prompt into `reviews/` and prints the launch
-   commands, never on the lead's profile. Follow-up Redteam prompts can use
-   verified changes since that agent's previous review and carry any open
-   must-fix findings.
+   commands, never on the lead's profile. A follow-up Redteam prompt can
+   use verified changes since that agent's previous review. The reviewer
+   checks earlier findings as the saved prompt directs.
 3. `status.py note --file <task folder>/status.jsonl --stage <stage> --step <step> --event
    start` on the task's machine (`remote.py <machine> -- python3
    <bundle>/scripts/status.py note ...` for a remote), then run the first
@@ -475,14 +475,25 @@ when recording status. By default both steps belong to the `test` stage.
    answer whole, once. The merge gate counts the role's verdict only when
    that comment is there. On exit 1, tell the person what it printed.
 
-When all enabled steps print `stop`, run the merge gate. If a step sends the
-task back, copy the
-findings (the `must-fix`, `should-fix` and `mismatch` lines with their
-evidence) to `<task folder>/reviews/findings-r<round>.md` and send the lead
-one line: "Read <that file> and go back to <step> with --round <next round>."
-When the two name different steps, send the earlier one in the build
-session. After the lead is ready again, start only the roles whose verdict
-check the merge gate lists as blocked.
+Under the default review policy, ask the person about any proposed
+Redteam `should-fix` deferral as described in "Defer a should-fix" in
+`loop.md`. When the person approves, record the decision on the task
+machine. If the deferrals cover all Redteam blockers and the pull request
+head is unchanged, rerun the same Redteam agent on that head using the
+steps above. Use the new verdict as evidence and keep any QA pass at
+that head. Add approved deferrals that Redteam confirms are still open to
+the same follow-up issue the lead uses for the pair.
+
+When all enabled steps print `stop`, run the merge gate. When a step sends
+the task back, copy the blocking findings with their evidence to
+`<task folder>/reviews/findings-r<round>.md`. Under the default policy,
+send Redteam `must-fix` findings, `should-fix` findings without approved
+deferrals, and QA failures or mismatches that require another pass. For
+older snapshots and custom checks, follow the saved prompts and outcomes.
+Tell the lead which file to read, which step to return to, and the next
+`--round`. When two checks name different steps, send the earlier one in
+the build session. After the lead is ready again, start only the roles
+whose verdict check remains blocked.
 
 A `not run` full test because the disk was under the floor (`fulltest.py:
 not run`) is not QA's finding: free space on the machine and start QA
@@ -492,10 +503,13 @@ These go to the person instead, with the answer's lines: no verdict, an
 `environment` mismatch, any other `not run` test (other than `no full test
 command`), or a failure that also fails on the base. When the person says
 to merge anyway, run the merge gate with `--skip verdict:<role>` for that
-role only and log the person's words. After 3 rounds that still find
-something, stop and ask the person, with the open findings.
+role only and log the person's words. After 3 rounds that still have
+blocking findings, stop and ask the person about those findings.
 
 ### Merge gate
+
+When a review cites an approved deferral, confirm that the decision in
+`reviews/deferred.md` matches your decision log before accepting the verdict.
 
 Run the gate again, every check included, in the lead's clone on its
 machine:
@@ -635,9 +649,9 @@ AskUserQuestion tool. A review request or a question on GitHub is the record
 of a decision, never the way to ask for it.
 
 1. **Gather**: collect the pending decisions from the tasks' `REPORT:
-   decision` lines and the issues they name: an ADR's review points, a
-   value a spec leaves open, an approval, a choice between fixes. Read each
-   issue or comment yourself; never ask the person to go and read it.
+   decision` lines and any `should-fix` deferrals proposed during
+   verification. Read the saved finding or issue so the person can decide
+   from the question.
 2. **Write**: one question per decision, up to four per call. Each question
    stands on its own: what is decided, for which issue, and the facts the
    choice rests on. The recommended option comes first, marked
@@ -645,7 +659,9 @@ of a decision, never the way to ask for it.
 3. **Before asking**: handle every waiting event and start every waiter,
    because an open question holds the checks until the person answers.
 4. **Relay**: send each answer to its lead in the person's own words and
-   scope, and log it. The lead records it on the issue.
+   scope, and log it. For an approved `should-fix` deferral, write the
+   decision in `reviews/deferred.md` on the task machine as `loop.md`
+   describes. The lead records other decisions on the issue.
 
 ## Change a setting
 

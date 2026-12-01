@@ -192,6 +192,27 @@ class Walk(unittest.TestCase):
         self.assertIn(("redteam-review", "changes", "build"), edges)
         self.assertEqual([r["step"] for r in rows if r["event"] == "start" and r["round"] == 2][0], "build")
 
+    def test_deferral_needs_a_fresh_redteam_approval_at_the_same_head(self):
+        self.brief("--lead", "sonnet")
+        self.records()
+        self.walk("plan", ["approved", "approved"])
+
+        self.note("test", "start", lead=False)
+        self.note("test", "end", self.role("test", "pass", lead=False), lead=False)
+        self.note("redteam-review", "start", lead=False)
+        self.assertEqual(self.note("redteam-review", "end", self.role("redteam-review", "changes", lead=False),
+                                   lead=False), "build")
+        self.assertEqual(self.gate(), (6, ["verdict:redteam"]))
+
+        with open(os.path.join(self.task, "reviews", "deferred.md"), "w", encoding="utf-8") as f:
+            f.write("- reviews/redteam-1-1.json, should-fix: x. The person approved deferral to the next issue.\n")
+        self.assertEqual(self.gate(), (6, ["verdict:redteam"]))
+
+        self.note("redteam-review", "start", lead=False)
+        self.assertEqual(self.note("redteam-review", "end", self.role("redteam-review", "approved", lead=False),
+                                   lead=False), "stop")
+        self.assertEqual(self.gate(), (0, []))
+
     def test_high_waits_for_the_foreman_after_plan(self):
         self.brief("--lead", "opus", difficulty="high")
         self.records()

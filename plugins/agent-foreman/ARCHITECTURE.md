@@ -220,7 +220,7 @@ hash.
   │◀──────────────────────────── answer, Verdict ─│                   │
   │           ───────────────────────────────────────────────────────▶│ end done
   │ simplify  clean-up commits ──────────────────────────────────────▶│ end done
-  │ fix       must-fix, should-fix ──────────────────────────────────▶│ end done | large
+  │ fix       address required findings ────────────────────────────▶│ end done | large
   │ recheck   only the fixes, loop.py prompt ────▶│                   │
   │◀──────────────────────────── answer, Verdict ─│                   │
   │           ───────────────────────────────────────────────────────▶│ end approved | changes
@@ -255,9 +255,12 @@ hash.
   after plan and reports `waiting`. The foreman judges whether `plan.md` and
   `scenario.md` cover every done-when of `task.md`. The foreman writes `go`
   or `back`, and tells the lead where to go on.
-- The pair's `review` always ends with `done`: its findings go to simplify
-  and fix. In `recheck` the pair's verdict is the outcome. The lead starts
-  the pair: a clone at its head (`clone.py make --no-push`), then `loop.py
+- The pair's `review` always ends with `done`. In `recheck` the pair's
+  verdict is the outcome. The default prompt requests changes for an open
+  `must-fix` or a `should-fix` without an approved deferral. A `should-fix`
+  requires evidence of a specific regression risk or substantial maintenance
+  cost from the pull request. A `could` finding is optional. The lead starts
+  the pair in a clone at the lead's head (`clone.py make --no-push`), then runs `loop.py
   prompt --step <step>` there, which writes the filled prompt into `reviews/`
   and prints the launch commands.
 - finalize: rebase, `handoff.md`, a draft pull request whose body is
@@ -300,11 +303,16 @@ again without reading the diff.
   lead's head, through `loop.py prompt` (models other than the lead's).
 - The answer's verdict is the outcome, except when QA's `fail` comes only
   from `mismatch (script)` lines: then it is `script`.
-- When all enabled steps end in `stop` or none are enabled: the merge gate. When one names a work step:
-  the foreman copies the findings to `reviews/findings-r<round>.md` and sends
-  the lead back to that step with the next round (two different steps: the
-  earlier one). After the lead is ready again, only the roles whose verdict
-  check still blocks run again.
+- The person can agree to defer a `should-fix`. The foreman records the
+  decision and the reviewer confirms it in a fresh verdict. The lead and
+  foreman track approved deferrals that remain open in one follow-up issue
+  per pull request.
+- When all enabled steps end in `stop` or none are enabled, the foreman runs
+  the merge gate. When a check names a work step, the foreman records the
+  blocking findings in `reviews/findings-r<round>.md` and sends the lead
+  back with the next round. When checks name different steps, the lead
+  returns to the earlier step. After the lead is ready again, only the
+  roles whose verdict check still blocks run again.
 - To the person instead: no verdict, an `environment` mismatch, a `not run`
   test, a failure that also fails on the base, or 3 rounds that still find
   something. When the person says to merge anyway, the merge gate runs with

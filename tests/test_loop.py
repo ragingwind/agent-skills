@@ -714,6 +714,7 @@ class Prompt(unittest.TestCase):
     def test_custom_qa_and_saved_whole_pair_step_remain_unscoped(self):
         data = task_loop(difficulty="mid", lead="sonnet")
         data["roles"]["qa"]["prompt"] = "Review the diff <diff>."
+        data["roles"]["pair"]["prompt"] = "Review <diff>. Request changes only for a must-fix."
         review_step = next(step for step in data["work"] if step["id"] == "review")
         review_step["does"] = "Review the whole diff against task.md."
         self.home.write("task/loop.json", data)
@@ -726,6 +727,43 @@ class Prompt(unittest.TestCase):
                 text = self.filled_prompt(step)
                 self.assertIn("from origin/main to HEAD", text)
                 self.assertNotIn(f"git diff {reviewed}..{head}", text)
+        self.assertIn("Request changes only for a must-fix.", text)
+        self.assertNotIn("approved deferral", text)
+
+    def test_default_review_policy_requires_fixes_or_approved_deferrals(self):
+        for step in ("review", "redteam-review"):
+            with self.subTest(step=step):
+                prompt = self.filled_prompt(step)
+                for criterion in (
+                    "done-when", "behavior bug", "isolation hole", "lost data",
+                    "weakened test", "explicit project rule", "`outside the goal:`",
+                    "specific regression risk or a substantial maintenance cost introduced by the pull request",
+                    "State what is affected and how",
+                    "Use could for optional improvements",
+                    "`reviews/deferred.md`",
+                    "A deferral applies only to a should-fix",
+                    "the person's approval and reason",
+                    "Give `Verdict: changes` for any open must-fix or should-fix without an approved deferral",
+                ):
+                    self.assertIn(criterion, prompt)
+
+    def test_default_review_policy_keeps_should_fix_outside_the_incremental_diff(self):
+        reviewed = self.commit("feature.txt", "implementation without regression coverage\n")
+        prior = "- should-fix: no coverage for the failure response in feature.txt\n\nVerdict: changes"
+        head = self.commit("other.txt", "unrelated cleanup\n")
+
+        for role, step in (("pair", "recheck"), ("redteam", "redteam-review")):
+            with self.subTest(step=step):
+                answer = self.answer(role, f"{role}-1", 1, reviewed, prior)
+                prompt = self.filled_prompt(step)
+                self.assertIn(f"git diff {reviewed}..{head}", prompt)
+                self.assert_carries_findings(prompt, answer)
+                self.assertIn("check earlier unresolved should-fix findings at the current head "
+                              "even outside the selected diff", prompt)
+                self.assertIn("Repeat each still-open finding and cite its original saved answer", prompt)
+                self.assertIn("Cite the matching decision for any deferred finding", prompt)
+                if role == "pair":
+                    self.assertIn("Check that cleanup preserved behavior", prompt)
 
     def test_check_roles_and_a_second_agent(self):
         out = json.loads(self.prompt("--step", "test", "--task-dir", self.task).stdout)
