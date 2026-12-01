@@ -85,11 +85,16 @@ model reviews your diff. You start it; you never review your own work in
 its place, and you never use your own subagents for it. The gate reads the
 pair's answer from `reviews/` and refuses an answer from your own model.
 
-The default pair review gives `changes` only for must-fix findings. Record
-each scheduled step. For a default recheck in a clean clone at the same
-head, reuse the latest successful pair answer if it already approved
-that head. Cite its file in the `approved` end record. Follow the saved
-loop's instructions for a custom recheck.
+The default pair review gives `changes` for an open `must-fix` or a
+`should-fix` without an approved deferral. Fix both in this pull request
+unless the person agrees to defer a `should-fix`. A `could` finding is
+optional.
+
+Record each scheduled step. For a default recheck in a clean clone at the
+same head, reuse the latest successful pair answer if it approved that
+head and the deferral decisions it relied on still apply. Cite its file
+in the `approved` end record. Follow the saved loop's instructions for a
+custom recheck.
 
 For a new review or a recheck after changes, including simplify edits:
 
@@ -110,7 +115,8 @@ For a new review or a recheck after changes, including simplify edits:
    writes the pair's prompt into `reviews/` from `loop.json` and prints JSON
    with `commands`. The prompt selects the review scope. It can use an
    earlier approval or, for a recheck, the same pair's previous answer.
-   Check any earlier unresolved must-fix findings at the current head.
+   Check any earlier unresolved findings that the saved policy requires
+   you to recheck, even outside the selected diff.
 3. Run the first command there and wait. Exit 5 (a usage limit or a gateway
    error): run the next one. None is ever on your own profile.
 4. The last line it prints has `verdict`. In `review`, end the step with
@@ -118,9 +124,8 @@ For a new review or a recheck after changes, including simplify edits:
    outcome (`approved` or `changes`). No verdict: run it once more; then stop
    as blocked.
 
-List any unresolved should-fix or could items under the follow-up
-procedure below. They do not start another fix/recheck round. After the
-third `recheck` that still says `changes`, stop at a decision point.
+After the third `recheck` that still says `changes`, stop at a decision
+point.
 
 ## Finalize and the gate
 
@@ -129,8 +134,8 @@ open a draft pull request. On later passes, update the existing pull request.
 Use handoff.md for the body unless the project provides its own format.
 For an issue-based task, include `Closes #N` in the body using the task's
 issue number and the project's closing-keyword convention. Once the pull
-request has its number, record any open pair findings under "Follow-up
-issue" below.
+request has its number, record approved pair deferrals that are still
+open under "Follow-up issue" below.
 If the rebase needs a conflict fix, end the step with `conflict` so the
 task returns to build and tests the fix. Once CI finishes, run the gate:
 
@@ -151,12 +156,26 @@ next `--round`. Start that step with that round. In build, each finding you
 fix is a new row in `plan.md`. Then go through the steps after it again, up
 to finalize. The gate's verdicts must all be for your new head commit.
 
+## Defer a should-fix
+
+If you propose deferring a `should-fix`, use the decision stop below.
+Give the foreman the original saved review answer, the finding's
+description and location if available, and the costs of fixing it now
+and deferring it. The foreman asks the person and records their approval
+and reason in `reviews/deferred.md` on the task machine. Each entry
+identifies the original answer and finding.
+
+A deferral applies while the same `should-fix` and its impact still
+match that decision. The reviewer cites the decision when the finding
+remains open. Without approval, fix the finding and have it rechecked.
+
 ## Follow-up issue
 
-Keep open should-fix and could findings in one issue per pull request,
-titled `Follow-ups from #<PR>`. The lead records pair findings in finalize.
-After Redteam reports, the foreman records its outstanding findings in the
-same issue, including when the review approves.
+Keep approved `should-fix` deferrals that remain open in one issue per
+pull request titled `Follow-ups from #<PR>`. The lead records the pair's
+deferrals in finalize. The foreman adds Redteam deferrals to the same
+issue once the reviewer confirms them. A `could` finding stays in the
+review answer.
 
 1. Check the follow-up issue linked in the pull request body or
    `handoff.md`. Confirm that it belongs to this repository and has the
@@ -164,10 +183,10 @@ same issue, including when the review approves.
    issues in all states. When there are open findings and no matching issue,
    create one with the follow-up labels specified by the project, if any.
    On a retry, look up the issue before creating one.
-2. Add the finding, its file and line when available, and the path of the
-   saved answer under `reviews/`. Keep one entry for the same finding at
-   the same location and retain its source references. Apply the record's
-   usual rules for redacting secrets. Update the issue on later rounds.
+2. Add the finding, its location when available, its original saved
+   answer, and the agreed reason for deferring it. Keep one entry per
+   finding and retain its source references. Apply the record's usual
+   rules for redacting secrets. Update the issue on later rounds.
 3. Keep the issue link under `## Follow-ups` in `handoff.md` and in the
    pull request body. When the project has its own body format, put the
    link in its follow-up section. Preserve the other content and existing
@@ -179,9 +198,9 @@ Stop only at these, and report:
 
 1. **Ready**: finalize passed the gate and the pull request is marked ready.
    The finalize `end` line is the stop line.
-2. **A decision for the person**: a choice that changes what a user or
-   caller sees, an interface, a schema or file format, or a core module, and
-   that the task does not settle. Write the question with your recommended
+2. **A decision for the person**: a proposed `should-fix` deferral, or a
+   choice that the task leaves open about behavior, an interface, a schema
+   or file format, or a core module. Write the question with your recommended
    option and its reason, keep working on everything that does not depend on
    it, and stop when nothing else is left. Put each decision in your
    `REPORT: decision` (or a file it names): what is decided, the options,
@@ -219,8 +238,8 @@ REPORT: <ready | decision | blocked | waiting> — <one line: the pull request, 
 
 - Everything about the task goes in the task folder. A project skill in the
   table may also write its own records, such as labels and issue or pull
-  request comments. Put review follow-ups in the follow-up issue and
-  handoff material in the pull request body.
+  request comments. Record approved deferrals that remain open in the
+  follow-up issue. Put handoff material in the pull request body.
 - No secrets: no token, key, password or environment value in any record;
   redact raw output.
 - No AI attribution in any git or GitHub text.

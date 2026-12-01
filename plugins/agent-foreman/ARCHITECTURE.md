@@ -220,7 +220,7 @@ hash.
   │◀──────────────────────────── answer, Verdict ─│                   │
   │           ───────────────────────────────────────────────────────▶│ end done
   │ simplify  clean-up commits ──────────────────────────────────────▶│ end done
-  │ fix       must-fix findings ────────────────────────────────────▶│ end done | large
+  │ fix       address required findings ────────────────────────────▶│ end done | large
   │ recheck   only the fixes, loop.py prompt ────▶│                   │
   │◀──────────────────────────── answer, Verdict ─│                   │
   │           ───────────────────────────────────────────────────────▶│ end approved | changes
@@ -256,10 +256,11 @@ hash.
   `scenario.md` cover every done-when of `task.md`. The foreman writes `go`
   or `back`, and tells the lead where to go on.
 - The pair's `review` always ends with `done`. In `recheck` the pair's
-  verdict is the outcome. The default prompt requests changes only for a
-  must-fix. The lead tracks remaining should-fix and could findings in the
-  pull request's follow-up issue. The lead starts
-  the pair: a clone at its head (`clone.py make --no-push`), then `loop.py
+  verdict is the outcome. The default prompt requests changes for an open
+  `must-fix` or a `should-fix` without an approved deferral. A `should-fix`
+  requires evidence of a specific regression risk or substantial maintenance
+  cost from the pull request. A `could` finding is optional. The lead starts
+  the pair in a clone at the lead's head (`clone.py make --no-push`), then runs `loop.py
   prompt --step <step>` there, which writes the filled prompt into `reviews/`
   and prints the launch commands.
 - finalize: rebase, `handoff.md`, a draft pull request whose body is
@@ -302,8 +303,10 @@ again without reading the diff.
   lead's head, through `loop.py prompt` (models other than the lead's).
 - The answer's verdict is the outcome, except when QA's `fail` comes only
   from `mismatch (script)` lines: then it is `script`.
-- The foreman adds any open default Redteam should-fix and could findings
-  to the pull request's follow-up issue, including on approval.
+- The person can agree to defer a `should-fix`. The foreman records the
+  decision and the reviewer confirms it in a fresh verdict. The lead and
+  foreman track approved deferrals that remain open in one follow-up issue
+  per pull request.
 - When all enabled steps end in `stop` or none are enabled, the foreman runs
   the merge gate. When a check names a work step, the foreman records the
   blocking findings in `reviews/findings-r<round>.md` and sends the lead

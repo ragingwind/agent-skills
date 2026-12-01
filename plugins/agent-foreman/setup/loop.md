@@ -165,9 +165,11 @@ Describe the two checks in the default `test` stage. **Redteam review**
 (`redteam-review`) looks for cases where the finished change fails to meet
 the issue's requirements. **QA** (`test`) runs the tests. Explain that
 enabled checks run in parallel and show which difficulties enable each step.
-The default pair and Redteam prompts request changes only for must-fix
-findings. Their unresolved should-fix and could findings go in one
-follow-up issue for the pull request.
+The default pair and Redteam prompts request changes for open
+`must-fix` and `should-fix` findings. A `should-fix` needs evidence of a
+specific regression risk or substantial maintenance cost from this pull
+request. The person can agree to defer it to a follow-up. A `could`
+finding is optional.
 
 Go into the chosen parts only.
 
