@@ -160,12 +160,14 @@ def command(cfg, profile_name, name=None, session_id=None, bundle=None, environ=
         git_dir = _toml(os.path.join(os.getcwd(), ".git"))
         evidence = _toml(managed_dir)
         network = "true" if cfg["launch"]["permission"] == "bypass" else "false"
-        profile = ('{extends=":workspace",filesystem={'
-                   f'{git_dir}="write",{evidence}="write"'
-                   f'}},network={{enabled={network}}}}}')
+        permissions_profile = (
+            '{extends=":workspace",filesystem={'
+            f'{git_dir}="write",{evidence}="write"'
+            f'}},network={{enabled={network}}}}}'
+        )
         approval = "never" if print_mode else "on-request"
         argv += ["-c", 'default_permissions="agent-foreman-lead"', "-c", f'approval_policy="{approval}"',
-                 "-c", f"permissions.agent-foreman-lead={profile}"]
+                 "-c", f"permissions.agent-foreman-lead={permissions_profile}"]
     elif cfg["launch"]["permission"] == "bypass":
         argv.append("--dangerously-bypass-approvals-and-sandbox")
     argv += ["-c", "allow_login_shell=false"] + _hooks(scripts, no_edit)

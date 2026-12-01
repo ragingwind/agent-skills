@@ -24,7 +24,8 @@ def select_harnesses():
         print(f"  {number}. {LABELS[harness]}")
     answer = input("Enter numbers separated by commas (for example, 1,2): ").strip()
     try:
-        return list(dict.fromkeys(choices[int(part)] for part in answer.split(",")))
+        selected = [choices[int(part)] for part in answer.split(",")]
+        return list(dict.fromkeys(selected))
     except (KeyError, ValueError):
         raise ValueError("choose 1 for Codex, 2 for Claude Code, or 1,2 for both") from None
 
@@ -85,11 +86,11 @@ def install_claude():
     marketplace = json.loads((repository / ".claude-plugin" / "marketplace.json").read_text())["name"]
     configured = subprocess.run(["claude", "plugin", "marketplace", "list", "--json"],
                                 capture_output=True, text=True, check=True)
-    if any(source["name"] == marketplace for source in json.loads(configured.stdout)):
-        source = [f"agent-foreman@{marketplace}"]
+    if any(entry["name"] == marketplace for entry in json.loads(configured.stdout)):
+        plugin_args = [f"agent-foreman@{marketplace}"]
     else:
-        source = ["agent-foreman", "--marketplace", str(repository)]
-    subprocess.run(["claude", "plugin", "install", *source, "--scope", "user"], check=True)
+        plugin_args = ["agent-foreman", "--marketplace", str(repository)]
+    subprocess.run(["claude", "plugin", "install", *plugin_args, "--scope", "user"], check=True)
 
 
 def main(argv=None):
