@@ -170,6 +170,13 @@ The foreman's report shows the current stage, the pull request, and any decision
 What stage is issue #42 in? Does it need anything from me?
 ```
 
+### Inspect the project workflow
+
+Use `/agent-foreman config` to see each stage's work, assigned skills or
+prompts, and expected results. Use `/agent-foreman config plan` for one
+stage or `/agent-foreman config prompt redteam-review` for a step's
+prompt template.
+
 ## Documentation
 
 - [Configure stages and skills](setup/loop.md), [machine setup](setup/project.md), and [permissions](setup/other.md)

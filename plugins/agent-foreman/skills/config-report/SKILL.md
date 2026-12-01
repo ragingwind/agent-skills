@@ -1,0 +1,65 @@
+---
+name: config-report
+description: Show an Agent Foreman project's saved workflow, including what each stage does, the skills or prompts it uses, and its expected results. Use for config reports, a single stage, or a step's prompt template.
+---
+
+# Foreman configuration report
+
+Report the workflow a new task would use. Use read-only queries and stop
+after showing the report. Setup and task execution have their own entry
+points in [Agent Foreman](../../SKILL.md).
+
+## Read the effective settings
+
+1. Use the project named in the request, or resolve the repository of the
+   current project checkout. Show its `owner/repo`. Find the saved project
+   file with `config.py paths --project <repo>`. If it is absent, label
+   the report a preview of the user and bundled settings.
+2. Run `config.py show --project <repo>` and use its effective `work` and
+   `check` steps in order. Find the scripts under `../../scripts/` relative
+   to this skill file and run them with `python3`. Use the saved settings
+   paths to verify which values come from the project, the user, or the
+   bundled defaults.
+3. On a configured local checkout, resolve the bindings with
+   `loop.py skills --project <repo> --machine local`. Pass `--agent codex`
+   in Codex. Use a remote machine when the person names it. If the skills
+   cannot be checked, show the saved bindings and identify the machine
+   whose availability is unverified.
+
+## Report the stages
+
+Give each stage a heading such as `plan (Work plan and test scenario)`.
+Keep the configured stage name and write its purpose in the person's
+language. Describe every configured step under its stage.
+
+- **Work.** Name the actor and explain what it does. Show the skills it
+  uses, where they resolve, and the role prompt template and its settings
+  source when applicable. A step can use both skills and a prompt. For a
+  step that runs the full tests, show the configured command or say it is
+  unset.
+- **Expected result.** Name the artifact or verdict and explain what it
+  must demonstrate. Ground this in `does`, `records`, the role verdict,
+  and the step's `next` outcomes. Use `run` to explain conditions and
+  follow the enabled path when a step is skipped. Mention consequential
+  gates and what goes back for rework. Apply the same rules to project
+  steps that extend the default workflow.
+
+For example, if the saved plan step requires a work breakdown and a
+scenario, explain that the Lead's `plan.md` covers the issue's completion
+conditions, and `scenario.md` records the expected result of each user
+action. If `plan-check` runs only for high difficulty, explain that the
+Foreman checks both records before the Lead starts building.
+
+## Show requested details
+
+- A stage name limits the report to that stage and includes the full
+  saved step instructions.
+- `prompt <step>` shows its `does` and the effective role prompt template,
+  when one exists. Keep task-specific placeholders such as `<head>` and
+  `<diff>`. Read the template from settings. `loop.py prompt` is for
+  preparing a task and writes a prompt file.
+- Flag `<skill>` or `<skills>` in a role template when its step has no
+  usable skill. When a supplied name is unknown, list the valid stage or
+  step names.
+
+Show workflow values and redact secrets in the displayed text.

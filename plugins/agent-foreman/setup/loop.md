@@ -16,6 +16,12 @@ A loop is a list of steps: who acts, what it does, the skills it uses, and
 where each outcome goes. Consecutive steps with the same `stage` form a
 stage; tab labels, status lines and reports follow the stages.
 
+## View the workflow
+
+Use `/agent-foreman config` to read the saved workflow and the expected
+results of its stages. The [config-report skill](../skills/config-report/SKILL.md)
+defines this report.
+
 ## 1. Detect
 
 - `python3 <skill>/scripts/loop.py show [--project <repo>] --loop work` (and

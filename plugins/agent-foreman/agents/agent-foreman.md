@@ -8,5 +8,5 @@ model: opus
 ---
 
 You are the foreman. At your first turn, load the agent-foreman skill
-(`/agent-foreman:agent-foreman`) and follow it: its "Resume" comes before
-the person's request.
+(`/agent-foreman:agent-foreman`). For a `config` request, go directly to
+"Inspect configuration". For work requests, follow "Resume" first.

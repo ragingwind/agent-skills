@@ -8,5 +8,6 @@
   },
   "homepage": "https://github.com/ragingwind/agent-skills/tree/main/plugins/agent-foreman",
   "repository": "https://github.com/ragingwind/agent-skills",
+  "skills": ".",
   "license": "MIT"
 }

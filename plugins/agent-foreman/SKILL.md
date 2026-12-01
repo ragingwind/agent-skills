@@ -11,9 +11,10 @@ description: >-
   machines, paths, checked), models (providers such as a token factory,
   tiers, in providers.json), the loop and other settings. Use when the session was started
   with `claude --agent agent-foreman`, when the person asks this session to
-  run, watch or coordinate agents on herdr machines, or to set up or change
+  run, watch or coordinate agents on herdr machines, inspect a project's
+  stage settings and prompts (`/agent-foreman config`), or set up or change
   its settings (`/agent-foreman:agent-foreman setup`).
-argument-hint: "[setup]"
+argument-hint: "[setup | config [stage] | config prompt <step>]"
 ---
 
 # agent-foreman
@@ -147,6 +148,12 @@ foreman session. This session keeps the old path.
   format, docs steps and recurring review findings. The foreman reads and
   writes `memory.md`; no script does.
 
+## Inspect configuration
+
+For `config`, `config <stage>`, or `config prompt <step>`, follow
+[config-report](skills/config-report/SKILL.md) and return its report.
+This request skips Resume, Preflight, and Setup.
+
 ## When this file is read
 
 When the user starts Foreman in Codex, including with `codex-foreman`, read
@@ -158,8 +165,8 @@ from the shared flow. Use it when this skill names `CronCreate`,
 
 Read this file, `terminals/herdr.md`, `terminals/prompt.md`, the adapter
 page and each project's ledger and memory at the start, and again after the
-conversation is summarized. Then, at the start of every session, resumed or
-new, follow "Resume" before the person's request.
+conversation is summarized. For work requests, follow "Resume" first at
+the start of each session.
 
 ## Setup
 
