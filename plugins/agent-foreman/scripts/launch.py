@@ -115,10 +115,10 @@ def main():
         fail(2, "--initial-prompt needs nonempty text and starts a new interactive session")
     if args.resume and ((args.print_mode and not args.managed_turn) or args.session_id):
         fail(2, "--resume continues a pane agent's session; it goes with neither --print nor --session-id")
-    if args.managed_turn and not (args.print_mode and args.task_dir and not args.role):
-        fail(2, "--managed-turn needs --print and --task-dir and runs only a lead")
-    if args.lock_fd is not None and not args.managed_turn:
-        fail(2, "--lock-fd is only for a managed turn")
+    if args.managed_turn and not (args.task_dir and not args.role):
+        fail(2, "--managed-turn needs --task-dir and runs only a lead")
+    if args.lock_fd is not None and not (args.managed_turn and args.print_mode):
+        fail(2, "--lock-fd is only for a managed turn in print mode")
     if args.print_mode and not (args.prompt_file and args.out):
         fail(2, "--print needs --prompt-file and --out")
     if args.print_mode:

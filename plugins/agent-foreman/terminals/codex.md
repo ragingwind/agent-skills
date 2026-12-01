@@ -1,116 +1,97 @@
 # Foreman in Codex
 
-This applies to sessions started by `scripts/codex_foreman.py`. Its launcher
-provides `AF_FOREMAN_CHECKOUT`. Use the checkout it names and the Foreman skill
-directory for the commands below. Use local Codex lead turns. The pair,
-Redteam reviewer, and QA use the existing prompt and result files and can
-use any configured provider other than the lead's.
+Use this guide when the person starts Foreman in Codex, including with
+`codex-foreman`. Use the shared task stages and `terminals/herdr.md` to
+start each Codex lead in a dedicated checkout in a separate terminal.
+Reopen the Foreman conversation with Codex's `/resume` or `codex resume`.
 
-## Start and resume
-
-On startup, check the project's saved settings, ledger, and memory. For each
-local task, read its saved brief, loop and gate. A ledger row for a local
-Codex lead records the task folder and submitted turn UUID. Use
-`codex_worker.py inspect` with those values. Attach to a live turn with
-`wait`. Read a completed turn's result and consume its stop or evidence from
-`status.jsonl`. Ask again if the latest turn still needs the user's decision.
-When no tasks exist, wait for the user's request.
-
-Use the setup section below for a setup request or when `config.py check`
-reports missing settings. Skip the Herdr preflight, workspace, pane and timer
-instructions in the main skill for this local path. Use its task registration,
-difficulty, evidence, reviews, verification and reporting instructions.
-Check only the configured local machine before building its bundle.
-Never choose a different conversation because an exact session cannot resume.
+Use the checkout named by `AF_FOREMAN_CHECKOUT` when it is set. Otherwise
+resolve it with `git rev-parse --show-toplevel`. Set it for each Foreman shell
+call that runs the skill's scripts so those calls use the same state, cache
+and skill discovery paths.
 
 ## Setup
 
-Read the setup pages for what to configure. Ask in chat and end the turn
-when an answer is needed. A selection in chat is sufficient. Do not invoke
-Claude-specific tools. Read project guides, native skills, and the full test
-command. If the provider file is absent, show the proposal from
-`config.py providers --agent codex --init --dry-run`. The launcher supplies
-the visible models from the user's Codex installation. Include the providers,
-local checkout, full test command, workflow stages, each step's actor and
-the proposed skills and prompts. Show the current choices first when editing
-existing settings. Recommend a short project-specific prompt when no skill fits.
+Read the setup pages and ask for decisions in chat. Read the project guides
+and inventory of skills, including Codex-native skills. If the provider file
+is absent, show the proposal from
+`config.py providers --agent codex --init --dry-run` and check the models
+available in the user's Codex installation.
 
-Ask the user to save, revise an item, or keep the current settings. On revision,
-adjust the proposal and ask again. Before the user approves, keep proposals
-in the conversation or scratch files. After approval, initialize the proposed
-Codex provider sample if needed with `config.py providers --agent codex --init`.
-Start the saved draft from `config.py show --project` so it uses the approved
-provider file. Apply the approved project settings, dry-run the save, then
-save on a passing result. If validation would change the approved choices,
-show the change and ask again. Run `config.py check --project` and summarize
-what the user approved. Use the normal setup test-command check if the user
-agreed to run it.
+Use `config.py machines --agent codex` and the project settings to propose
+the local checkout and any enabled remote machines with their checkout paths.
+Check each proposed machine with `config.py check-machine`. From a Herdr
+pane, verify the terminal connection on that machine. Show which machines can run Codex leads and which
+need attention. Include the providers, full test command, stages, actors, and
+proposed skills and prompts. When editing, show existing settings first.
 
-## Start a task
+Ask the person to save, revise, or keep the current settings. Keep proposals
+in chat or scratch files until approval. After approval, initialize the
+approved provider sample if needed with
+`config.py providers --agent codex --init`. Apply the approved project
+settings to a draft from `config.py show --project`, dry-run the save, then
+save on a passing result. Ask again if validation changes an approved
+choice. Run `config.py check --project` and the setup test-command check
+when approved.
 
-1. Get the first eligible Codex lead with `config.py tier --project "$repo"
-   --difficulty "$difficulty" --role lead --kind codex`. If it returns no
-   candidate, ask the user to add a Codex profile to this tier. Preserve the
-   full candidate lists for the pair, Redteam reviewer, and QA.
-2. Build the local bundle with `bundle.py push local --project "$repo"`.
-   Use `status.py dir --project "$repo" --task "$task" --machine local` for
-   the evidence folder. Expand a leading tilde using the local user home.
-   Write the task files as in Brief. Pass `--agent codex --lead "$profile"` to
-   `loop.py render` so the brief uses Codex skill names and the roles exclude
-   the actual lead profile. Use both the task's `loop.json` and its gate.
-3. Make a dedicated lead clone with `clone.py make --project "$repo" --task
-   "$task" --agent lead --ref "origin/$base" --machine local`. Use the
-   returned checkout. Put a prompt in the task folder asking the lead to
-   read and follow the absolute path of its `brief.md`. If the user asked
-   for a specific stop point, include it in this prompt.
-4. Record a stable UUID in the ledger **before** submission. Submit the
-   turn through the shell tool's normal approval path when it runs in a
-   sandbox that cannot initialize another Codex. Request approval for the
-   specific worker submission, with the task and checkout in the question.
-   The approved submission starts a lead with its own scoped sandbox.
+## Start a lead
 
-   ```sh
-   python3 "$skill/scripts/codex_worker.py" start --task-dir "$task_dir" \
-     --turn "$turn" --cwd "$lead_clone" --launcher "$bundle/scripts/launch.py" \
-     --profile "$profile" --prompt-file "$prompt_file"
-   ```
+1. Run the controller from a Herdr pane (`HERDR_ENV=1`). If the Foreman
+   started outside Herdr, ask the person to resume it from a Herdr pane.
+   Use **Place** in the main skill. Honor the person's chosen machine.
+   Otherwise use the approved placement policy. Use `herdr` for local and
+   `herdr --machine <label>` for a saved remote machine. Confirm the selected
+   machine and Herdr connection in preflight. Report an unavailable machine
+   and wait for the person's decision on placement.
+2. Pick a lead with `config.py tier --project "$repo" --difficulty "$difficulty"
+   --role lead --kind codex`. If there is no candidate, ask the person to add
+   a Codex profile to the tier. Keep the eligible profiles for pair review,
+   Redteam review, and QA.
+3. Follow **Brief** in the main skill with the selected machine throughout.
+   Run `bundle.py push <machine>` and use its returned path for the agent.
+   Get the evidence path with `status.py dir --machine <machine>`. Pass
+   `--agent codex --lead <profile>` to both forms of `loop.py render`.
+   Write the brief, task, loop, and gate on that machine before prompting.
+   Resolve the leading tilde of a remote task folder on the remote machine.
+4. Follow **Open a task tab** in `terminals/herdr.md` for that machine.
+   Start the Codex lead in the task's dedicated checkout and pane with
+   `python3 <bundle>/scripts/launch.py <profile> --name <task> --session-id <alias>
+   --task-dir <task-folder> --managed-turn`. Use a UUID for the alias. Follow
+   the Codex adapter's trust step, then confirm readiness with
+   `H agent get <pane>`. Use the pane ID as the target.
+5. Before the first work prompt, record the machine, tab, pane, alias,
+   profile, clone, task folder, and gate hash in the ledger. Log the launch.
+   The session hook can record Codex's native conversation ID after the
+   first prompt. Send the brief with `H agent prompt <pane> "<prompt>"
+   --wait --timeout 3600000` using the same machine prefix.
 
-   The command returns after it queues the turn. If the response gets lost,
-   reuse that UUID. To send a new prompt use a fresh UUID, record it first,
-   and run `codex_worker.py send --task-dir "$task_dir" --turn "$turn"
-   --prompt-file "$prompt_file"`. The worker resumes in the same checkout
-   and conversation. Do not start a second turn while the first runs.
+## Wait and resume
 
-## Wait and act
+Use the Codex shell tool for `H agent prompt --wait`, `H agent wait`, and
+long-running verification commands. Let the call yield and keep its
+execution session handle. Continue reading that same handle for its result.
+Use event-driven terminal waits for lead turns. Start a standalone wait
+when an existing turn is working. Use the task journal and transcript to
+confirm the result of the intended prompt. A timeout or lost connection
+calls for inspecting the same machine and pane, and reconciling the journal
+and transcript before any retry.
 
-```sh
-python3 "$skill/scripts/codex_worker.py" wait --task-dir "$task_dir" --turn "$turn"
-```
+Follow **Watch** and **Resume** in the main skill for pane tasks. Use the
+saved machine, pane, and bundle for each task. Reattach to working panes.
+If a pane's agent exited, get the person's approval to resume the recorded
+alias in the same checkout on that machine. Use the original launch
+options with `--resume <alias>` in place of `--session-id`. Ask the person
+in chat for decisions. Relay native approval prompts with the machine and
+pane where they appear. Substitute these shell waits for Claude's background
+tool and run reconciliation on startup, on terminal results, and when the
+person asks for status.
 
-Run the waiter using the Codex shell tool. If it yields an execution session,
-continue waiting on that same execution session. On timeout the lead remains
-active. If the Foreman session closes, wait again using the saved UUID when
-it reopens. Use `inspect` for a one-time snapshot. The journal handles both
-events that already happened and new events.
+A legacy task may record a local worker request UUID and a `worker.json`
+instead of a pane. Read its saved turn with `codex_worker.py inspect` and
+attach with `wait` if it is still active. Consume its existing evidence.
+If it needs another turn, report that its saved bundle predates the
+interactive lead path. Preserve the task and its recorded conversation.
 
-- `completed`: read the answer and the evidence written to `status.jsonl`.
-  Check the plan at `plan-check` when the loop requires it. Its decision uses
-  the plan end's round. When the user asked to stop there, show the evidence
-  and wait for the user's next message. Otherwise follow the configured loop.
-- `decision` or `blocked`: read the report. Ask the user in chat if a person
-  must decide. Resume with a new turn after the answer. The headless lead
-  reports a decision or block in its final `REPORT:`. The lead can write in
-  its clone, Git directory and task folder. The project's launch permission
-  controls whether the lead has network access. Codex's native
-  confirmation dialogs are handled in the interactive Foreman window.
-- `failed` or `interrupted`: show the error and task evidence. Check existing
-  artifacts before submitting a new turn. An app-server initialization
-  permission error means the child did not start. With the user's approval,
-  submit a fresh UUID through the shell tool's approval path. A completed turn is never resubmitted
-  on reconnect.
-
-When the lead reports ready, follow Verification session and the gate with
-the task's saved bundle and loop. Launch reviewers and QA from separate clones
-using `loop.py prompt` and the resulting one-shot commands. Use the normal
-shell approval path for commands that start another Codex process. Report the pull
-request and its evidence for the user.
+After a lead reports ready, follow **Verification session** with the saved
+bundle, machine, and loop. The pair review, Redteam review, and QA use their
+existing prompt and result files.

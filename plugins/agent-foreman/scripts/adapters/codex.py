@@ -163,14 +163,15 @@ def command(cfg, profile_name, name=None, session_id=None, bundle=None, environ=
         profile = ('{extends=":workspace",filesystem={'
                    f'{git_dir}="write",{evidence}="write"'
                    f'}},network={{enabled={network}}}}}')
-        argv += ["-c", 'default_permissions="agent-foreman-lead"', "-c", 'approval_policy="never"',
+        approval = "never" if print_mode else "on-request"
+        argv += ["-c", 'default_permissions="agent-foreman-lead"', "-c", f'approval_policy="{approval}"',
                  "-c", f"permissions.agent-foreman-lead={profile}"]
     elif cfg["launch"]["permission"] == "bypass":
         argv.append("--dangerously-bypass-approvals-and-sandbox")
     argv += ["-c", "allow_login_shell=false"] + _hooks(scripts, no_edit)
     if resume:
         argv.append(resume_id(resume, cwd=os.getcwd()))
-    if managed_dir:
+    if managed_dir and print_mode:
         argv.append("-")  # read the prompt from stdin for both a new and resumed turn
     alias = None if print_mode and not managed_dir else (resume or session_id)
     env = {"AF_SESSION_ALIAS": alias} if alias else {}

@@ -6,18 +6,7 @@ During setup, the foreman suggests which project or personal skills, commands, a
 
 ## Install
 
-### Claude Code
-
-Enter these commands in Claude Code.
-
-```text
-/plugin marketplace add ragingwind/agent-skills
-/plugin install agent-foreman@ragingwind-agent-skills
-```
-
-### Codex
-
-With Codex CLI and Python 3 installed, clone the skills repository once.
+Have Python 3 and the CLI for each harness you want to use. Clone this repository once.
 
 ```sh
 git clone https://github.com/ragingwind/agent-skills.git "$HOME/.local/share/agent-skills"
@@ -25,21 +14,28 @@ git clone https://github.com/ragingwind/agent-skills.git "$HOME/.local/share/age
 
 ## Start the foreman
 
-After installation, start a foreman session from a shell in your project checkout.
+Run the installer once and choose Codex, Claude Code, or both. It installs the selected commands in `~/.local/bin/` for your user.
 
 ```sh
-claude --agent agent-foreman
+python3 "$HOME/.local/share/agent-skills/plugins/agent-foreman/install.py"
 ```
 
-For Codex, run this from your project checkout.
+From your project checkout, run the command for your harness. If `~/.local/bin` is outside your `PATH`, use the full path printed by the installer.
+
+**Codex**
 
 ```sh
-python3 "$HOME/.local/share/agent-skills/plugins/agent-foreman/scripts/codex_foreman.py"
+codex-foreman
 ```
 
-On the first run, Codex can ask you to trust the checkout and review the
-Foreman session hooks. To reopen the same conversation, run the command
-again with `--resume`.
+`codex-foreman` loads `$agent-foreman` with `--yolo`, which disables approval prompts and sandboxing. Pass Codex options directly, such as `codex-foreman -C "$PWD"`. On first launch, Codex may ask you to trust the checkout. Use `/resume` to reopen a conversation.
+To start a lead, run `codex-foreman` from a Herdr pane. Foreman opens a separate task tab on the local or remote machine you choose.
+
+**Claude Code**
+
+```sh
+claude-foreman
+```
 
 ## Setup
 
@@ -65,6 +61,12 @@ After setup, you can ask the Foreman to plan a task and pause for you.
 
 ```text
 Plan issue #42. Stop at plan-check and show me the plan before implementation.
+```
+
+To choose where a Codex lead runs, name the machine in your request.
+
+```text
+Use the local machine. Open a separate tab for the Codex lead, plan issue #42, and stop at plan-check.
 ```
 
 ### Default task stages

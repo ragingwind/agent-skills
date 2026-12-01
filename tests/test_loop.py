@@ -219,6 +219,9 @@ class Skills(unittest.TestCase):
             home.write("a b/.claude/skills/notes/SKILL.md", "x")
             home.write("a b/.claude/commands/impl.md", "x")
             home.write("a b/.claude/commands/notes.md", "x")
+            home.write("native repo/.agents/skills/native/SKILL.md", "x")
+            home.write("native repo/.agents/skills/agent-foreman/SKILL.md", "x")
+            home.write("native repo/.agents/skills/empty/README.md", "x")
             real = subprocess.run
 
             def over_ssh(argv, **kw):  # the remote shell, played by sh with HOME at the temporary folder
@@ -229,6 +232,7 @@ class Skills(unittest.TestCase):
                 for path, want in [("~/repo", ["scenario"]), ("~/a b", ["impl", "notes"]),
                                    (os.path.join(home.root, "repo"), ["scenario"]), ("~/none", [])]:
                     self.assertEqual(loop.project_skill_names("m", path, saved), want, path)
+                self.assertEqual(loop.project_skill_names("m", "~/native repo", saved), ["native"])
         finally:
             home.close()
 

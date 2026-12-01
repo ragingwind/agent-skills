@@ -280,7 +280,7 @@ def shell_path(path):
 
 def project_skill_names(label, path, saved=None):
     """Skills and commands the project's own checkout has on a machine
-    (`.claude/skills/*` and `.claude/commands/*.md`)."""
+    (`.claude/skills/*`, `.agents/skills/*`, and `.claude/commands/*.md`)."""
     if label == "local":
         claude_dir = os.path.join(os.path.expanduser(path), ".claude")
         commands_dir = os.path.join(claude_dir, "commands")
@@ -295,9 +295,11 @@ def project_skill_names(label, path, saved=None):
         saved = herdr_machines()
     if label not in saved:
         raise ValueError(f"{label} is not a saved herdr machine")
-    probe = (f"cd {shell_path(path)}/.claude 2>/dev/null && "
-             f"{{ for d in skills/*/; do test -f \"$d/SKILL.md\" && basename \"$d\"; done; "
-             f"for f in commands/*.md; do test -f \"$f\" && basename \"$f\" .md; done; }}; true")
+    probe = (f'cd {shell_path(path)} 2>/dev/null || exit 0; '
+             'for d in .claude/skills/*/ .agents/skills/*/; do '
+             'test -f "$d/SKILL.md" || continue; name=$(basename "$d"); '
+             'test "$name" = agent-foreman || printf "%s\\n" "$name"; done; '
+             'for f in .claude/commands/*.md; do test -f "$f" && basename "$f" .md; done; true')
     # Under sh, whatever the login shell is: zsh stops at a pattern that matches nothing.
     out = subprocess.run(["ssh", "-o", "BatchMode=yes", saved[label]["target"], "sh -c " + shlex.quote(probe)],
                          capture_output=True, text=True)
