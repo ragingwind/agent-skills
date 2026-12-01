@@ -644,6 +644,120 @@ class SameChange(unittest.TestCase):
         finally:
             home.close()
 
+    def test_a_stack_layer_keeps_its_verdict_when_the_layer_below_was_rebased(self):
+        home = TempHome()
+        try:
+            work, sh = git_repo(home)
+
+            def commit(name, text):
+                with open(os.path.join(work, name), "w") as f:
+                    f.write(text)
+                sh("add", "-A")
+                sh("commit", "-q", "-m", name)
+
+            sh("checkout", "-q", "-b", "lower")
+            commit("l.txt", "l\n")
+            commit("second-lower.txt", "another lower patch\n")
+            old_lower = sh("rev-parse", "HEAD")
+            sh("checkout", "-q", "-b", "upper")
+            commit("u.txt", "u\n")
+            reviewed = sh("rev-parse", "HEAD")
+            sh("checkout", "-q", "main")
+            commit("m.txt", "m\n")
+            sh("push", "-q", "origin", "HEAD:main")
+            sh("checkout", "-q", "lower")
+            sh("rebase", "-q", "main")
+            sh("push", "-q", "origin", "HEAD:lower")
+            sh("checkout", "-q", "upper")
+            sh("rebase", "-q", "--onto", "lower", old_lower)
+            head = sh("rev-parse", "HEAD")
+            sh("fetch", "-q")
+            sh("remote", "set-head", "origin", "--auto")
+            self.assertTrue(gate.same_change(work, "lower", reviewed, head),
+                            f"upper {reviewed[:7]} -> {head[:7]} after lower was rebased onto main")
+
+            with self.subTest(cached_default="missing"):
+                sh("remote", "set-head", "origin", "--delete")
+                self.assertTrue(gate.same_change(work, "lower", reviewed, head),
+                                "the remote's default is usable without a cached origin/HEAD")
+            with self.subTest(cached_default="lower"):
+                sh("remote", "set-head", "origin", "lower")
+                self.assertTrue(gate.same_change(work, "lower", reviewed, head),
+                                "the local origin/HEAD can still name the source clone's branch")
+            sh("remote", "set-head", "origin", "--auto")
+
+            origin = sh("remote", "get-url", "origin")
+            for remote_default in ("lower", "missing"):
+                with self.subTest(remote_default=remote_default):
+                    subprocess.run(["git", "-C", origin, "symbolic-ref", "HEAD", f"refs/heads/{remote_default}"],
+                                   check=True)
+                    self.assertTrue(gate.same_change(work, "lower", head, head),
+                                    "the squashed comparison does not need remote HEAD")
+                    self.assertFalse(gate.same_change(work, "lower", reviewed, head),
+                                     "the remote must advertise a usable default distinct from the base")
+            subprocess.run(["git", "-C", origin, "symbolic-ref", "HEAD", "refs/heads/main"], check=True)
+
+            with open(os.path.join(work, "u.txt"), "w") as f:
+                f.write("u changed in a merge\n")
+            sh("add", "u.txt")
+            merged = sh("commit-tree", sh("write-tree"), "-p", head, "-p", sh("rev-parse", "origin/lower"),
+                        "-m", "merge changes the upper layer")
+            sh("reset", "-q", "--hard", head)
+            for a, b in ((reviewed, merged), (merged, reviewed)):
+                with self.subTest(reviewed=a, head=b):
+                    self.assertFalse(gate.same_change(work, "lower", a, b),
+                                     "an unreviewed resolution is not in the ordinary commit patch list")
+
+            commit("u.txt", "u changed\n")
+            self.assertFalse(gate.same_change(work, "lower", reviewed, sh("rev-parse", "HEAD")),
+                             "a layer with a new commit on top is not the same change")
+            sh("reset", "-q", "--hard", head)
+            sh("checkout", "-q", "lower")
+            rebased_lower = sh("rev-parse", "HEAD")
+            sh("checkout", "-q", "-b", "extended-lower")
+            commit("late-lower.txt", "unreviewed lower change\n")
+            sh("push", "-q", "origin", "HEAD:lower")
+            sh("checkout", "-q", "-b", "extended-upper", head)
+            sh("rebase", "-q", "--onto", "extended-lower", rebased_lower)
+            sh("fetch", "-q")
+            self.assertFalse(gate.same_change(work, "lower", reviewed, sh("rev-parse", "HEAD")),
+                             "a lower-layer patch match earlier in history does not cover a later change")
+
+            sh("checkout", "-q", "-b", "prefixed-lower", "main")
+            commit("early-lower.txt", "unreviewed lower change\n")
+            sh("cherry-pick", f"{rebased_lower}~1", rebased_lower)
+            sh("push", "-q", "-f", "origin", "HEAD:lower")
+            sh("checkout", "-q", "-b", "prefixed-upper", head)
+            sh("rebase", "-q", "--onto", "prefixed-lower", rebased_lower)
+            sh("fetch", "-q")
+            self.assertFalse(gate.same_change(work, "lower", reviewed, sh("rev-parse", "HEAD")),
+                             "an unreviewed commit before the matching lower-layer patches also needs review")
+
+            sh("checkout", "-q", "-b", "whitespace-lower", "main")
+            commit("l.txt", "  l\n")
+            sh("cherry-pick", rebased_lower)
+            sh("push", "-q", "-f", "origin", "HEAD:lower")
+            sh("checkout", "-q", "-b", "whitespace-upper", head)
+            sh("rebase", "-q", "--onto", "whitespace-lower", rebased_lower)
+            sh("fetch", "-q")
+            self.assertFalse(gate.same_change(work, "lower", reviewed, sh("rev-parse", "HEAD")),
+                             "whitespace changes in the lower layer need review")
+
+            sh("checkout", "-q", "lower")
+            with open(os.path.join(work, "l.txt"), "w") as f:
+                f.write("l changed\n")
+            sh("add", "-A")
+            sh("commit", "-q", "--amend", "-m", "l.txt")
+            sh("push", "-q", "-f", "origin", "HEAD:lower")
+            sh("checkout", "-q", "upper")
+            sh("rebase", "-q", "--onto", "lower", rebased_lower)
+            sh("fetch", "-q")
+            # Kept on the safe side: the old layer's own commits now hold the lower one's old commit.
+            self.assertFalse(gate.same_change(work, "lower", reviewed, sh("rev-parse", "HEAD")),
+                             "a lower layer whose commit was amended leaves the old commit's own commits different")
+        finally:
+            home.close()
+
 
 FAKE_GH = """#!/usr/bin/env python3
 import json, os, sys
