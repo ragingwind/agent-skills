@@ -65,6 +65,9 @@ Checks (each may say "severity": "warn" to report without blocking):
   command         "run" exits 0 in the clone (--cwd); it gets AF_REPO, AF_PR,
                   AF_TASK, AF_TASK_DIR, AF_BASE, AF_BASE_SHA (the base
                   branch's head on GitHub) and AF_HEAD in its environment.
+                  The log captures stdout and stderr in order. The evidence
+                  gives the last three lines and the log path. Logs go to
+                  gate-logs/ in the task folder or to the temporary directory.
                   With "from_base": PATH instead of "run", the gate takes the
                   script at PATH from AF_BASE_SHA itself (fetched from origin
                   when the clone lacks it) and runs that: the lead's own
@@ -98,6 +101,8 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
+import time
 
 EXIT_GATE_FAILED = 6
 TEST_PATHS = ["**/tests/**", "**/test/**", "**/__tests__/**", "**/*_test.*", "**/test_*.*", "**/*.test.*",
@@ -201,24 +206,97 @@ def same_sha(a, b):
 
 
 def same_change(cwd, base, a, b):
-    """Whether two commits carry the same change against the base (`git
-    patch-id` of each squashed diff), as after a clean rebase."""
-    def run(*args, stdin=None):
-        return subprocess.run(["git", "-C", cwd, *args], capture_output=True, text=True, input=stdin)
+    """Whether two commits carry the same change against the base, as after
+    a clean rebase: the `git patch-id` of each one's squashed diff from its
+    merge base with the base branch, or else the ordered verbatim patch-ids
+    of each one's own commits. On a stacked rebase, the old lower-layer commits
+    must form a prefix that matches the current base's first-parent tip
+    commits in order. Both lower layers must start from the default branch
+    advertised by origin. The fallback also rejects merges outside the base
+    because a merge can introduce its own edits."""
+    base_ref = f"refs/remotes/origin/{base}"
 
-    ids = []
+    def run(*args, stdin=None, timeout=None):
+        return subprocess.run(["git", "-C", cwd, *args], capture_output=True, text=True, input=stdin, timeout=timeout)
+
+    def patch_id(diff, mode):
+        pid = run("patch-id", mode, stdin=diff.stdout)
+        if diff.returncode != 0 or pid.returncode != 0 or not pid.stdout.strip():
+            return None
+        return pid.stdout.split()[0]
+
+    def patch_ids(revisions):
+        ids = []
+        for revision in revisions:
+            current = patch_id(run("show", "--pretty=format:", "--patch", revision), "--verbatim")
+            if current is None:
+                return None
+            ids.append(current)
+        return ids
+
+    def squashed(sha):
+        mb = run("merge-base", base_commit, sha)
+        return patch_id(run("diff", mb.stdout.strip(), sha), "--stable") if mb.returncode == 0 else None
+
+    def own_commits(sha):
+        comparison = f"{base_commit}...{sha}"
+        merges = run("rev-list", "--right-only", "--merges", comparison)
+        if merges.returncode != 0 or merges.stdout.strip():
+            return None
+        history = run("rev-list", "--right-only", "--reverse", comparison)
+        revs = run("rev-list", "--cherry-pick", "--right-only", "--no-merges", "--reverse", comparison)
+        if history.returncode != 0 or revs.returncode != 0:
+            return None
+        commits, layer = history.stdout.split(), revs.stdout.split()
+        if not layer or commits[-len(layer):] != layer:
+            return None
+        lower_layer = commits[:-len(layer)]
+        if lower_layer:
+            base_tip = run("rev-list", "--first-parent", "--parents", "--max-count", str(len(lower_layer)),
+                           base_commit)
+            rebased_history = [line.split() for line in reversed(base_tip.stdout.splitlines())]
+            if base_tip.returncode != 0 or len(rebased_history) != len(lower_layer):
+                return None
+            if any(len(commit_and_parents) != 2 for commit_and_parents in rebased_history):
+                return None
+            for parent in (f"{lower_layer[0]}^1", rebased_history[0][1]):
+                if run("merge-base", "--is-ancestor", parent, default_commit).returncode != 0:
+                    return None
+            old_lower_ids = patch_ids(lower_layer)
+            if old_lower_ids is None or old_lower_ids != patch_ids(commit for commit, _ in rebased_history):
+                return None
+        return patch_ids(layer)
+
     for sha in (a, b):
         if run("cat-file", "-e", f"{sha}^{{commit}}").returncode != 0:
             run("fetch", "--quiet", "origin", sha)
-        mb = run("merge-base", f"origin/{base}", sha)
-        if mb.returncode != 0:
-            return False
-        diff = run("diff", mb.stdout.strip(), sha)
-        pid = run("patch-id", "--stable", stdin=diff.stdout)
-        if diff.returncode != 0 or pid.returncode != 0 or not pid.stdout.strip():
-            return False
-        ids.append(pid.stdout.split()[0])
-    return ids[0] == ids[1]
+    resolved_base = run("rev-parse", "--verify", f"{base_ref}^{{commit}}")
+    if resolved_base.returncode != 0:
+        return False
+    base_commit = resolved_base.stdout.strip()
+    first = squashed(a)
+    if first is not None and first == squashed(b):
+        return True
+
+    try:
+        advertised = run("ls-remote", "--symref", "origin", "HEAD", timeout=10)
+    except (subprocess.TimeoutExpired, UnicodeError):
+        return False
+    default = re.fullmatch(r"ref: (refs/heads/[^\t\n]+)\tHEAD\n([0-9a-f]{40}|[0-9a-f]{64})\tHEAD\n?",
+                           advertised.stdout)
+    if advertised.returncode != 0 or default is None:
+        return False
+    default_ref, default_commit = default.groups()
+    if default_ref == f"refs/heads/{base}" or default_commit == base_commit:
+        return False
+    if run("check-ref-format", default_ref).returncode != 0:
+        return False
+    default_object = run("cat-file", "-t", default_commit)
+    if default_object.returncode != 0 or default_object.stdout.strip() != "commit":
+        return False
+
+    mine = own_commits(a)
+    return mine is not None and mine == own_commits(b)
 
 
 def section(body, name):
@@ -634,6 +712,20 @@ def _handoff_problems(handoff):
     return [f"handoff.md lacks {n}" for n in HANDOFF_SECTIONS if section(handoff, n) is None]
 
 
+def command_log(pr, spec, task_dir):
+    folder = None
+    if task_dir and os.path.isdir(task_dir):
+        folder = os.path.join(task_dir, "gate-logs")
+        os.makedirs(folder, exist_ok=True)
+    name = re.sub(r"[^A-Za-z0-9._-]+", "-", check_name(spec))
+    head = (pr.get("headRefOid") or "nohead")[:8]
+    stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    return tempfile.NamedTemporaryFile(
+        "w+", encoding="utf-8", errors="replace", dir=folder,
+        prefix=f"{name}-{head}-{stamp}-", suffix=".log", delete=False,
+    )
+
+
 def check_command(pr, spec, ctx):
     if not ctx.get("cwd"):
         return False, "needs --cwd"
@@ -641,26 +733,30 @@ def check_command(pr, spec, ctx):
            "AF_TASK": str(ctx.get("task") or ""), "AF_TASK_DIR": ctx.get("task_dir") or "",
            "AF_BASE": pr.get("baseRefName") or "", "AF_BASE_SHA": pr.get("baseRefOid") or "",
            "AF_HEAD": pr.get("headRefOid") or ""}
-    if spec.get("from_base"):
-        script, why = base_script(ctx["cwd"], pr.get("baseRefOid"), spec["from_base"])
-        if script is None:
-            return False, why
-        import tempfile
-        with tempfile.NamedTemporaryFile("w", suffix=".script", delete=False) as f:
-            f.write(script)
-        os.chmod(f.name, 0o700)
-        argv = [f.name] if script.startswith("#!") else ["sh", f.name]
-        try:
-            out = subprocess.run(argv, cwd=ctx["cwd"], capture_output=True, text=True, env=env)
-        finally:
-            os.unlink(f.name)
-    elif spec.get("full"):
-        argv = [sys.executable, FULLTEST, "--min-free-gb", str(spec.get("min_free_gb", 0)), "--", spec["run"]]
-        out = subprocess.run(argv, cwd=ctx["cwd"], capture_output=True, text=True, env=env)
-    else:
-        out = subprocess.run(spec["run"], shell=True, cwd=ctx["cwd"], capture_output=True, text=True, env=env)
-    tail = (out.stdout + out.stderr).strip().splitlines()[-3:]
-    return out.returncode == 0, f"exit {out.returncode}: {' | '.join(tail)}"
+    script_path = None
+    try:
+        shell = False
+        if spec.get("from_base"):
+            script, why = base_script(ctx["cwd"], pr.get("baseRefOid"), spec["from_base"])
+            if script is None:
+                return False, why
+            with tempfile.NamedTemporaryFile("w", suffix=".script", delete=False) as script_file:
+                script_path = script_file.name
+                script_file.write(script)
+            os.chmod(script_path, 0o700)
+            argv = [script_path] if script.startswith("#!") else ["sh", script_path]
+        elif spec.get("full"):
+            argv = [sys.executable, FULLTEST, "--min-free-gb", str(spec.get("min_free_gb", 0)), "--", spec["run"]]
+        else:
+            argv, shell = spec["run"], True
+        with command_log(pr, spec, ctx.get("task_dir")) as log:
+            result = subprocess.run(argv, shell=shell, cwd=ctx["cwd"], env=env, stdout=log, stderr=subprocess.STDOUT)
+            log.seek(0)
+            tail = log.read().strip().splitlines()[-3:]
+            return result.returncode == 0, f"exit {result.returncode}: {' | '.join(tail)} (log: {log.name})"
+    finally:
+        if script_path is not None:
+            os.unlink(script_path)
 
 
 CHECKS = {"pr-open": check_pr_open, "loop-file": check_loop_file, "steps": check_steps, "docs": check_docs,

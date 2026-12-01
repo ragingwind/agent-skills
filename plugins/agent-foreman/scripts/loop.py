@@ -57,9 +57,9 @@ model tiers when rendering a revised brief.
 into the task folder's reviews/ (`<agent>-<n>.prompt.md`), filled in from
 loop.json and the clone's head, and prints the launch.py commands that run it:
 the first profile, then each fallback for exit 5. --task-dir defaults to
-AF_TASK_DIR, --agent to `<role>-1`. A step that follows an earlier step of the
-same role (the pair's recheck) gets only the diff since that agent's last
-answer.
+AF_TASK_DIR, --agent to `<role>-1`. Pair and Redteam review prompts can use
+the verified change since the same agent's previous answer. Each follow-up
+keeps earlier unresolved must-fix findings in scope.
 
 `post`, for a project with `post_answers`, posts the latest saved answer of
 the step's role (of --agent, when given) on pull request N, whole, as one
@@ -415,20 +415,94 @@ def as_data(cfg, task, difficulty, trivial, resolved, call_name, repo, base, lea
     return out
 
 
-def last_run(task_dir, agent):
-    """(meta, answer file) of an agent's latest finished run in the task
-    folder's reviews/, or None."""
-    best = None
+def successful_runs(task_dir, agent, role=None):
+    """Saved successful runs, newest first."""
+    runs = []
     for meta_file in glob.glob(os.path.join(task_dir, "reviews", "*.meta.json")):
         try:
             with open(meta_file, encoding="utf-8") as f:
                 meta = json.load(f)
         except (OSError, ValueError):
             continue
-        if isinstance(meta, dict) and meta.get("agent") == agent and meta.get("ok") is True and (
-                best is None or str(meta.get("ended", "")) > str(best[0].get("ended", ""))):
-            best = (meta, meta_file[:-len(".meta.json")] + ".json")
-    return best
+        if not isinstance(meta, dict) or meta.get("agent") != agent or meta.get("ok") is not True:
+            continue
+        if role is not None and meta.get("role") != role:
+            continue
+        number = re.search(r"-(\d+)\.meta\.json$", meta_file)
+        ended = meta.get("ended")
+        order = (ended if isinstance(ended, str) else "", int(number[1]) if number else 0, meta_file)
+        runs.append((order, meta, meta_file[:-len(".meta.json")] + ".json"))
+    return [(meta, answer) for _, meta, answer in sorted(runs, reverse=True)]
+
+
+def previous_review(runs):
+    from gate import last_verdict
+
+    for meta, answer in runs:
+        try:
+            with open(answer, encoding="utf-8") as f:
+                data = json.load(f)
+        except (OSError, ValueError):
+            continue
+        result = data.get("result") if isinstance(data, dict) else None
+        verdict = last_verdict(result) if isinstance(result, str) else ""
+        if verdict in ("approved", "changes"):
+            return meta.get("head"), answer, verdict
+    return None
+
+
+def review_git(*args):
+    return subprocess.run(["git", *args], capture_output=True, text=True, errors="replace")
+
+
+def incremental_diff(base, head, previous):
+    """A verified scope in the review clone, or None for a full review."""
+    if not isinstance(previous, str) or not re.fullmatch(r"[0-9a-fA-F]{7,64}", previous):
+        return None
+    matches = review_git("rev-parse", f"--disambiguate={previous.lower()}")
+    objects = matches.stdout.split()
+    if matches.returncode != 0 or len(objects) != 1:
+        return None
+    old = objects[0]
+    kind = review_git("cat-file", "-t", old)
+    if kind.returncode != 0 or kind.stdout.strip() != "commit" or old == head:
+        return None
+
+    ancestor = review_git("merge-base", "--is-ancestor", old, head)
+    if ancestor.returncode == 0:
+        return f"from {old} to {head} using `git diff {old}..{head}`"
+    if ancestor.returncode != 1 or review_git("merge-base", old, head).returncode != 0:
+        return None
+
+    target = review_git("rev-parse", "--verify", f"refs/remotes/origin/{base}^{{commit}}")
+    if target.returncode != 0:
+        return None
+
+    ranges, bases = [], []
+    for commit in (old, head):
+        merge_base = review_git("merge-base", "--all", target.stdout.strip(), commit)
+        common_bases = merge_base.stdout.split()
+        if merge_base.returncode != 0 or len(common_bases) != 1:
+            return None
+        common = common_bases[0]
+        revision_range = f"{common}..{commit}"
+        merges = review_git("rev-list", "--merges", "--max-count=1", revision_range)
+        if merges.returncode != 0 or merges.stdout.strip():
+            return None
+        ranges.append(revision_range)
+        bases.append(common)
+
+    args = ["range-diff", "--no-color", *ranges]
+    comparison = review_git(*args)
+    if comparison.returncode != 0 or not comparison.stdout.strip():
+        return None
+    scope = f"across the rebase using `git {shlex.join(args)}` to review added, changed and removed commits"
+    if bases[0] != bases[1]:
+        scope += (
+            f". Check relevant upstream changes with `git diff {bases[0]}..{bases[1]}` "
+            "and their interaction with the reviewed code"
+        )
+    return scope
 
 
 def role_run(task_loop, task_dir, step_id, agent, head, launch):
@@ -455,25 +529,47 @@ def role_run(task_loop, task_dir, step_id, agent, head, launch):
         raise ValueError(f"role {r} has no profile other than the lead's; add one with /agent-foreman:agent-foreman setup")
     base = task_loop["base"]
     diff = f"from origin/{base} to HEAD"
-    earlier = [s["id"] for s in steps[:steps.index(step)] if s["actor"] == r]
-    if earlier:
-        found = last_run(task_dir, agent)
-        if found is None:
-            raise ValueError(f"{agent} has no earlier answer to check against; run step {earlier[-1]} first")
-        diff = (f"from {found[0].get('head')} to HEAD: only the fixes and the clean-up since your last review, "
-                f"whose answer is {found[1]}")
     skills = ", ".join(REPLACED_NOTE.sub("", s) for s in step["skills"])
-    values = {"task": task_loop["task"], "repo": task_loop["repo"], "base": base, "head": head, "diff": diff,
-              "task folder": task_dir, "skill": skills or "none", "skills": skills or "none",
-              "full test command": full_test_command(task_loop),
-              "trivial": "yes" if task_loop.get("trivial") else "no"}
     text = role["prompt"]
     if "records" in step:
         text += f"\n\nStep instructions: {step['does']}"
         if skills:
             text += f"\nSkills for this step: {skills}."
+
+    earlier = [s["id"] for s in steps[:steps.index(step)] if s["actor"] == r]
+    review = r in ("pair", "redteam")
+    has_scope = "<diff>" in text
+    previous_answer = ""
+    if earlier or (review and has_scope):
+        runs = successful_runs(task_dir, agent, role=r if review else None)
+        if earlier and not runs:
+            raise ValueError(f"{agent} has no earlier answer to check against; run step {earlier[-1]} first")
+        if review and has_scope:
+            prior = previous_review(runs)
+            if prior is not None:
+                prior_head, previous_answer, verdict = prior
+                whole_review = any(
+                    phrase in text.lower() for phrase in ("review the whole diff", "review the full diff")
+                )
+                if not whole_review and (earlier or r == "redteam" or verdict == "approved"):
+                    diff = incremental_diff(base, head, prior_head) or diff
+        elif earlier and not review:
+            meta, answer = runs[0]
+            diff = (f"from {meta.get('head')} to HEAD: only the fixes and the clean-up since your last review, "
+                    f"whose answer is {answer}")
+
+    values = {"task": task_loop["task"], "repo": task_loop["repo"], "base": base, "head": head, "diff": diff,
+              "task folder": task_dir, "skill": skills or "none", "skills": skills or "none",
+              "full test command": full_test_command(task_loop),
+              "trivial": "yes" if task_loop.get("trivial") else "no"}
     for key, value in values.items():
         text = text.replace(f"<{key}>", value)
+    if previous_answer:
+        text += (
+            f"\n\nRead your previous answer at `{previous_answer}`. Check unresolved must-fix "
+            "findings at the current head even outside the selected diff. Repeat each finding "
+            "that is still open in this answer."
+        )
     reviews = os.path.join(task_dir, "reviews")
     taken = [int(m.group(1)) for p in glob.glob(os.path.join(reviews, f"{glob.escape(agent)}-*.prompt.md"))
              for m in [re.search(r"-(\d+)\.prompt\.md$", p)] if m]

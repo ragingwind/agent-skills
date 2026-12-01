@@ -129,8 +129,8 @@ foreman session. This session keeps the old path.
   is a run of steps; `loop.py show [--loop check]` lists them.
 - **Task folder**: `status.py dir --project <repo> --task <task>` on the
   task's machine: `task.md`, `brief.md`, `loop.json`, `gate.json`, `plan.md`,
-  `scenario.md`, `handoff.md`, `reviews/`, `status.jsonl`, `gates.jsonl`. The
-  foreman makes it, reads it and archives it.
+  `scenario.md`, `handoff.md`, `reviews/`, `status.jsonl`, `gates.jsonl`,
+  `gate-logs/`. The foreman makes it, reads it and archives it.
 - **Step instructions**: the paragraph in `does`, shown in the brief and
   given to the role agent. Setup fits an optional project or personal skill
   to each step and drafts a paragraph when none fits (`setup/loop.md`).
@@ -448,7 +448,9 @@ when recording status. By default both steps belong to the `test` stage.
 2. In that clone (`remote.py <machine> --cwd <clone> --` for a remote):
    `python3 <bundle>/scripts/loop.py prompt --step <step> --task-dir <task
    folder>`. It writes the filled prompt into `reviews/` and prints the launch
-   commands, never on the lead's profile.
+   commands, never on the lead's profile. Follow-up Redteam prompts can use
+   verified changes since that agent's previous review and carry any open
+   must-fix findings.
 3. `status.py note --file <task folder>/status.jsonl --stage <stage> --step <step> --event
    start` on the task's machine (`remote.py <machine> -- python3
    <bundle>/scripts/status.py note ...` for a remote), then run the first
@@ -521,9 +523,10 @@ the gate may wait for another task's run. When `command` blocks with
 machine, as for a `low` machine in "Watch", and run the gate again. Do not
 send it to the lead.
 
-When the full tests (`command`) fail, first run only the failing tests
-again, alone, at the head in the lead's clone. When they fail again, send
-them to the lead. When they pass alone, the test is flaky: tell the person
+When the full tests (`command`) fail, find the failed tests in the log named
+in the gate's evidence. Read it on the task's machine and rerun those tests
+alone at the head in the lead's clone. Send repeat failures to the lead.
+When the tests pass alone, tell the person
 the test and both results. When the person says to merge anyway, run the
 merge gate with `--skip command` and log the person's words. Do not run the
 whole suite again yourself: each run is another full build on the machine's

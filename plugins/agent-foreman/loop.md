@@ -108,7 +108,9 @@ For a new review or a recheck after changes, including simplify edits:
 2. From inside the `path` it prints:
    `python3 <bundle>/scripts/loop.py prompt --step <review or recheck>`. It
    writes the pair's prompt into `reviews/` from `loop.json` and prints JSON
-   with `commands`. Do not write or change the prompt yourself.
+   with `commands`. The prompt selects the review scope. It can use an
+   earlier approval or, for a recheck, the same pair's previous answer.
+   Check any earlier unresolved must-fix findings at the current head.
 3. Run the first command there and wait. Exit 5 (a usage limit or a gateway
    error): run the next one. None is ever on your own profile.
 4. The last line it prints has `verdict`. In `review`, end the step with

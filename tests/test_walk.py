@@ -152,8 +152,12 @@ class Walk(unittest.TestCase):
         self.assertEqual(taken, ["plan", "build", "verify", "review", "simplify", "fix", "recheck", "fix", "recheck",
                                  "finalize"])
         self.assertTrue(self.summary()["stopped"])  # the finalize end line is the stop line
-        with open(os.path.join(self.task, "reviews", "pair-1-3.prompt.md")) as f:  # the second recheck
-            self.assertIn("only the fixes and the clean-up since your last review", f.read())
+        with open(os.path.join(self.task, "reviews", "pair-1-3.prompt.md")) as f:
+            prompt = f.read()
+        self.assertIn("Review the diff from origin/main to HEAD", prompt)
+        previous_answer = os.path.join(self.task, "reviews", "pair-1-2.json")
+        self.assertIn(previous_answer, prompt)
+        self.assertIn("Check unresolved must-fix", prompt)
         self.assertEqual(self.gate("--before-ready"), (0, []))
         self.assertEqual(self.gate(), (6, ["verdict:redteam", "verdict:qa"]))
 

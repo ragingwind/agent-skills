@@ -224,7 +224,7 @@
         "id": "review",
         "stage": "review",
         "actor": "pair",
-        "does": "Review the whole diff against task.md, plan.md and the project guides. Check correctness, tests, readability and scope. Report findings with evidence.",
+        "does": "Review the selected diff against task.md, plan.md and the project guides. Check correctness, tests, readability and scope. Report findings with evidence.",
         "skills": [],
         "next": {
           "done": "simplify"
