@@ -60,7 +60,8 @@ when approved.
    the Codex adapter's trust step, then confirm readiness with
    `H agent get <pane>`. Use the pane ID as the target.
 5. Before the first work prompt, record the machine, tab, pane, alias,
-   profile, clone, task folder, and gate hash in the ledger. Log the launch.
+   profile, clone, task folder, and gate hash with `ledger.py upsert`
+   (see **Ledger** in the main skill). Log the launch.
    The session hook can record Codex's native conversation ID after the
    first prompt. Send the brief with `H agent prompt <pane> "<prompt>"
    --wait --timeout 3600000` using the same machine prefix.

@@ -99,6 +99,7 @@ foreman session. This session keeps the old path.
 | `scripts/clone.py` | Agent clones: `make`, `check` (made by the foreman), `remove` (refuses to lose work), `archive` (the task folder to the foreman's project folder) |
 | `scripts/launch.py` | Starts one agent from a profile; run it from the bundle |
 | `scripts/status.py` | Find task folders, read timings and free disk, and wait for actionable status alerts |
+| `scripts/ledger.py` | Initialize the project ledger and read, update, or remove its task rows |
 | `scripts/log.py` | The project's log: `add`, `tail`, and the interval between `status-report` events |
 | `scripts/retro.py` | `facts`: what the project's finished tasks show (steps gone back to, minutes, findings, gate blocks, stops, stalls), for the retro |
 | `scripts/transcript.py` | A session's last answers, whole |
@@ -189,7 +190,8 @@ list --project <repo>` shows them.
 2. **Check**: `config.py check --project <repo>`. Exit 3: "Setup" (every
    part), then continue.
 3. **Settings and memory**: `config.py show --project <repo>`; read
-   `memory.md` and the ledger (create the ledger from "Ledger" when missing).
+   `memory.md`. Run `ledger.py init --project <repo>`, then read the ledger
+   and use `ledger.py read --project <repo>` for its task rows.
 4. **Machines**: for each, `config.py check-machine <machine> <path>
    --project <repo>`, then `H workspace list` for the `workspace` label.
    Make no workspace here: the first task's tab makes it
@@ -368,7 +370,8 @@ Code, use these steps.
    runs.
 5. Send the brief: one line, "Read <absolute path> and do what it says.",
    as a background command that also waits.
-6. Record the row in the ledger and `log.py add --event launch`.
+6. Write the row with `ledger.py upsert` and log the launch with
+   `log.py add --event launch`.
 
 Every agent that `launch.py` starts is denied `gh pr merge`. The foreman
 merges, after the gate. The rule also matches that command inside a longer
@@ -389,7 +392,8 @@ value.
   first.
 - Every `ops.check_minutes` (the check timer): `status.py read --project
   <repo>`, each machine's `H agent list` and `H tab list --workspace <id>`,
-  and `gh` for the pull requests. Then update the ledger and report.
+  and `gh` for the pull requests. Then update the task rows with
+  `ledger.py upsert` and report.
 - When a task starts or resumes, also arm one background status watcher
   on its machine. Use the current bundle's monitoring scripts and the
   task's saved journal path. For a remote task use `remote.py <machine> --`
@@ -597,9 +601,10 @@ its verdicts when the change is the same: the gate compares patches with
 
 Run `ops.after_merge` in order (`terminals/herdr.md` "Close" for agents and
 tabs; `clone.py archive`, then `clone.py remove`, for the task folder and the
-clones). The branch is deleted last: the lead's clone holds the branch's
-commits, and `clone.py remove` refuses a clone whose commits are on no
-remote. Then the project's own steps from its memory (tags, docs). Then read
+clones; `ledger.py remove` for the task row). The branch is deleted last:
+the lead's clone holds the branch's commits, and `clone.py remove` refuses a
+clone whose commits are on no remote. Then run the project's own steps from
+its memory (tags, docs). Then read
 the task's facts: `retro.py facts --project <repo> --task <task>`. Tell the
 person, in one line, what was out of the ordinary: a step the task went back
 to, a stall, a gate block, a stop. The retro reads these facts again.
@@ -610,7 +615,7 @@ When the person says to stop a task: exit its agents and close its tab
 (`terminals/herdr.md` "Close"), then `clone.py archive` and `clone.py remove
 --project <repo> --task <task> --machine <machine>`; a refusal names work
 that would be lost and goes to the person. Leave the issue and the pull request as they are unless the
-person says to close them. Log it and remove the ledger row.
+person says to close them. Log it and remove the ledger row with `ledger.py remove`.
 
 ## Retro
 
@@ -712,28 +717,37 @@ settings and bundle they started with.
 
 ## Ledger
 
-The ledger is the project's whole operating state: a new foreman that reads
-only it can take over. It holds state and links, never decisions, specs,
-findings or briefs; those live in the task folder. Write it with the Edit
-tool in the same turn as every event. Events go to the log (`log.py add`),
-not to the ledger.
+The ledger holds the project state and links a new foreman needs to resume.
+Use `ledger.py` on the Foreman's machine for every change to `## Tasks`.
+Update the row in the same turn as the event, and record the event with
+`log.py add`. Keep decisions, specs, findings and briefs in the task folder.
+Update `Updated` in UTC and record the Foreman session and pane in Markdown
+above the task table. For each machine, record its checkout, workspace ID and
+ownership, bundle hash, and free disk. Under `## Waiting on the person`, say
+what needs attention, where to find it, and how long it has waited.
 
-```markdown
-# Ledger: <owner/repo>
+Run these examples with `<skill>` set to the plugin directory and
+`<repo>` set to the project repository in `owner/name` form.
 
-- **Updated**: <YYYY-MM-DD HH:MM UTC>
-- **Foreman**: herdr pane `<$HERDR_PANE_ID>` on local, session `<name>` (`claude --resume <name>`)
-- **Machines**: <label> `<checkout>` workspace `<id>` or none yet (made by foreman: yes|no), bundle `<hash>`, free <n> GB; ...
-
-## Waiting on the person
-
-- <what, where, since when>
-
-## Tasks
-
-| Task | Difficulty | PR | Machine | Tab | Pane | Profile | Model shown | Session | Clone | Task folder | Gate hash | Stage · step | Round | State | Waits on | Next action |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+```bash
+python3 <skill>/scripts/ledger.py init --project <repo>
+python3 <skill>/scripts/ledger.py upsert --project <repo> --task 1228 \
+  --data '{"stage_step":"test · QA","round":1,"state":"working","next_action":"Read the QA result"}'
+python3 <skill>/scripts/ledger.py read --project <repo> --task 1228
 ```
+
+Remove a task row during cleanup or after archiving a task the person asked
+to stop. Keep the row at workflow stop points such as plan-check.
+
+```bash
+python3 <skill>/scripts/ledger.py remove --project <repo> --task 1228
+```
+
+`read` without `--task` returns all rows as JSON. `upsert` creates a row or
+updates only the supplied fields. Use `null` to clear a field and `--help`
+for the exact field names. The script enforces the column order and unique
+task IDs. If it reports a malformed table, inspect the cited line before
+making further ledger changes.
 
 ## Rules
 

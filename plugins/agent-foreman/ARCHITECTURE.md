@@ -631,8 +631,10 @@ Pass conditions are code, not prose (`scripts/gate.py`).
   report received, decision of the person, sub-agent run, difficulty and
   outcome. No secret values.
 - **Ledger**: `ledger.md` in the same folder: state and links only, one row
-  per task with its gate hash. A new foreman reads it to take over;
-  decisions, findings and briefs live in the task folder.
+  per task with its gate hash. The foreman uses `ledger.py` to read or
+  update task rows. It validates the columns and task IDs and preserves
+  Markdown outside the task table. A new foreman reads the ledger to take
+  over. Decisions, findings and briefs live in the task folder.
 - **Retro**: `retro.py facts` reads the archived task folders and the log. It
   reports the steps that tasks went back to, minutes per step, findings by
   role and severity, gate blocks, stops and stalls. The foreman reads these
