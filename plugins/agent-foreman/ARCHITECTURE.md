@@ -87,7 +87,7 @@ profile's). The pair, the red team and QA never run on the lead's profile.
 ┌──────────────────────────────────────────────────────────────────┐
 │ foreman: loop control                                            │
 ├──────────────────────────────────────────────────────────────────┤
-│ terminal layer: herdr, prompt mode     (later: tmux, ghostty)    │
+│ terminal commands: Herdr CLI and Foreman scripts                 │
 ├───────────────────────────────────┬──────────────┬───────────────┤
 │ tab: one task's session           │ tab 2        │ ...           │
 │ pane 1: lead                      │              │               │
@@ -97,10 +97,36 @@ profile's). The pair, the red team and QA never run on the lead's profile.
 └──────────────────────────────────────────────────────────────────┘
 ```
 
-**Terminal layer.** One interface, several adapters. herdr and prompt mode
-are first-class; tmux and ghostty come later behind the same interface.
+### Terminal command layer
 
-| Operation | herdr | Prompt mode |
+Foreman sends instructions to the interactive lead through a terminal CLI
+and reads replies from the same terminal. `scripts/launch.py` starts the
+agent, `scripts/remote.py` runs commands locally or over SSH, and
+`scripts/events.py` streams the task's saved events. Pair review, Redteam
+review, and QA run in prompt mode and save their answers as JSON.
+
+The shared task-level CLI in [issue #53](https://github.com/ragingwind/agent-skills/issues/53)
+targets two selectable backends, Herdr and Rex. Foreman will address a task
+by project and task ID. The adapter will open, inspect, rename, and close
+its terminal. It will also send prompts and read replies. The task record
+will keep the backend, server, terminal IDs, and agent conversation ID so
+Foreman can reconnect to the same lead.
+
+- **Herdr.** Foreman currently calls the [Herdr CLI](terminals/herdr.md)
+  directly. It opens a tab and pane, sends prompts, and waits for agent
+  state changes. For a saved remote machine it calls `herdr --machine`.
+- **Rex.** The isolated Rex tests observed Codex turn completion and approval
+  events. The shared CLI integration is tracked in issue #53. The Rex
+  adapter will send input to a terminal block and wait on events for the
+  agent's reply. `rex wait` on a terminal block reports process exit.
+  [Backend runbook](../../docs/terminal-backends.md) ·
+  [Rex CLI reference](https://www.superlogical.com/rex/docs/reference/cli#rex-wait-target)
+
+The shared CLI design uses events for waits. It reports readiness, reply
+completion, input needed, process exit, and disconnection as distinct
+outcomes.
+
+| Operation | Herdr today | Prompt mode |
 | --- | --- | --- |
 | machines | saved herdr machines (SSH targets) | SSH targets |
 | open a session | tab in the project's workspace | the agent's own clone; its prompt and answer go in the task folder's `reviews/` |
@@ -110,10 +136,12 @@ are first-class; tmux and ghostty come later behind the same interface.
 | wait | `agent wait` | the process exits |
 | close | exit, `tab close` | nothing to close |
 
-**Agent adapter.** What differs per agent kind (command, skill delivery,
-transcript, checkout readiness, screen rules). Two kinds exist: `claude`
-(Claude Code) and `codex` (Codex CLI). One bundle serves both, so a task's
-agents may run different kinds, and a skill has the same name in both.
+### Agent adapters
+
+Agent adapters handle launch commands, skill delivery, transcripts,
+checkout readiness, and screen handling. Two kinds exist: `claude` (Claude
+Code) and `codex` (Codex CLI). One bundle serves both, so a task can mix
+agent kinds and use the same skill names with either kind.
 
 ## 3. Settings
 

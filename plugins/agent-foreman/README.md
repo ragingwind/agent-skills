@@ -163,6 +163,7 @@ What stage is issue #42 in? Does it need anything from me?
 
 - [Configure stages and skills](setup/loop.md), [machine setup](setup/project.md), and [permissions](setup/other.md)
 - [Stages and retry rules](ARCHITECTURE.md#6-loops) and [status reports](ARCHITECTURE.md#9-reporting)
+- [Terminal command layer and Herdr/Rex backend status](ARCHITECTURE.md#terminal-command-layer)
 
 <details>
 <summary>Update or uninstall</summary>
