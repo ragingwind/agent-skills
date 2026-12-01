@@ -575,6 +575,7 @@ Pass conditions are code, not prose (`scripts/gate.py`).
   | `status.jsonl` | lead, foreman, hooks | Section 9 |
   | `reviews/` | `launch.py`, foreman | Each role run's prompt, answer and meta; the foreman's `findings-r<round>.md` |
   | `gates.jsonl` | `gate.py run` | Each gate run: the head, whether it passed, what blocked and what warned |
+  | `gate-logs/` | `gate.py run` | Full stdout and stderr for each command check, in one private file per run |
 
 - After the merge, `clone.py archive` copies the task folder to the
   foreman's project folder (`projects/<owner>-<repo>/tasks/<task>`) and checks

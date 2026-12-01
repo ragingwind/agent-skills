@@ -65,6 +65,9 @@ Checks (each may say "severity": "warn" to report without blocking):
   command         "run" exits 0 in the clone (--cwd); it gets AF_REPO, AF_PR,
                   AF_TASK, AF_TASK_DIR, AF_BASE, AF_BASE_SHA (the base
                   branch's head on GitHub) and AF_HEAD in its environment.
+                  The log captures stdout and stderr in order. The evidence
+                  gives the last three lines and the log path. Logs go to
+                  gate-logs/ in the task folder or to the temporary directory.
                   With "from_base": PATH instead of "run", the gate takes the
                   script at PATH from AF_BASE_SHA itself (fetched from origin
                   when the clone lacks it) and runs that: the lead's own
@@ -98,6 +101,8 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
+import time
 
 EXIT_GATE_FAILED = 6
 TEST_PATHS = ["**/tests/**", "**/test/**", "**/__tests__/**", "**/*_test.*", "**/test_*.*", "**/*.test.*",
@@ -634,6 +639,20 @@ def _handoff_problems(handoff):
     return [f"handoff.md lacks {n}" for n in HANDOFF_SECTIONS if section(handoff, n) is None]
 
 
+def command_log(pr, spec, task_dir):
+    folder = None
+    if task_dir and os.path.isdir(task_dir):
+        folder = os.path.join(task_dir, "gate-logs")
+        os.makedirs(folder, exist_ok=True)
+    name = re.sub(r"[^A-Za-z0-9._-]+", "-", check_name(spec))
+    head = (pr.get("headRefOid") or "nohead")[:8]
+    stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    return tempfile.NamedTemporaryFile(
+        "w+", encoding="utf-8", errors="replace", dir=folder,
+        prefix=f"{name}-{head}-{stamp}-", suffix=".log", delete=False,
+    )
+
+
 def check_command(pr, spec, ctx):
     if not ctx.get("cwd"):
         return False, "needs --cwd"
@@ -641,26 +660,30 @@ def check_command(pr, spec, ctx):
            "AF_TASK": str(ctx.get("task") or ""), "AF_TASK_DIR": ctx.get("task_dir") or "",
            "AF_BASE": pr.get("baseRefName") or "", "AF_BASE_SHA": pr.get("baseRefOid") or "",
            "AF_HEAD": pr.get("headRefOid") or ""}
-    if spec.get("from_base"):
-        script, why = base_script(ctx["cwd"], pr.get("baseRefOid"), spec["from_base"])
-        if script is None:
-            return False, why
-        import tempfile
-        with tempfile.NamedTemporaryFile("w", suffix=".script", delete=False) as f:
-            f.write(script)
-        os.chmod(f.name, 0o700)
-        argv = [f.name] if script.startswith("#!") else ["sh", f.name]
-        try:
-            out = subprocess.run(argv, cwd=ctx["cwd"], capture_output=True, text=True, env=env)
-        finally:
-            os.unlink(f.name)
-    elif spec.get("full"):
-        argv = [sys.executable, FULLTEST, "--min-free-gb", str(spec.get("min_free_gb", 0)), "--", spec["run"]]
-        out = subprocess.run(argv, cwd=ctx["cwd"], capture_output=True, text=True, env=env)
-    else:
-        out = subprocess.run(spec["run"], shell=True, cwd=ctx["cwd"], capture_output=True, text=True, env=env)
-    tail = (out.stdout + out.stderr).strip().splitlines()[-3:]
-    return out.returncode == 0, f"exit {out.returncode}: {' | '.join(tail)}"
+    script_path = None
+    try:
+        shell = False
+        if spec.get("from_base"):
+            script, why = base_script(ctx["cwd"], pr.get("baseRefOid"), spec["from_base"])
+            if script is None:
+                return False, why
+            with tempfile.NamedTemporaryFile("w", suffix=".script", delete=False) as script_file:
+                script_path = script_file.name
+                script_file.write(script)
+            os.chmod(script_path, 0o700)
+            argv = [script_path] if script.startswith("#!") else ["sh", script_path]
+        elif spec.get("full"):
+            argv = [sys.executable, FULLTEST, "--min-free-gb", str(spec.get("min_free_gb", 0)), "--", spec["run"]]
+        else:
+            argv, shell = spec["run"], True
+        with command_log(pr, spec, ctx.get("task_dir")) as log:
+            result = subprocess.run(argv, shell=shell, cwd=ctx["cwd"], env=env, stdout=log, stderr=subprocess.STDOUT)
+            log.seek(0)
+            tail = log.read().strip().splitlines()[-3:]
+            return result.returncode == 0, f"exit {result.returncode}: {' | '.join(tail)} (log: {log.name})"
+    finally:
+        if script_path is not None:
+            os.unlink(script_path)
 
 
 CHECKS = {"pr-open": check_pr_open, "loop-file": check_loop_file, "steps": check_steps, "docs": check_docs,
