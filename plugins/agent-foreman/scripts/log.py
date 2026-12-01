@@ -11,12 +11,14 @@ Events are free words such as `brief`, `launch`, `prompt`, `report`,
 value in --text or --data. Exit code 2 = bad arguments.
 """
 import argparse
+import fcntl
 import json
 import os
 import sys
 import time
 
 from config import REPO, log_path
+from timing import delta, parse_time
 
 
 def add(repo, event, task="", text="", data=None):
@@ -25,6 +27,13 @@ def add(repo, event, task="", text="", data=None):
     path = log_path(repo)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "a", encoding="utf-8") as f:
+        if event == "status-report":
+            fcntl.flock(f, fcntl.LOCK_EX)
+            row["time"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+            previous = tail(repo, 1, event="status-report")
+            last = previous[-1].get("time") if previous else None
+            row["data"] = {**(data if isinstance(data, dict) else {}), "previous_at": last,
+                           "seconds_since_previous": delta(parse_time(row["time"]), parse_time(last))}
         f.write(json.dumps(row, ensure_ascii=False) + "\n")
     return row
 
@@ -40,7 +49,7 @@ def tail(repo, n=30, event=None, task=None):
                 row = json.loads(raw)
             except ValueError:
                 continue
-            if (event is None or row.get("event") == event) and (task is None or row.get("task") == task):
+            if isinstance(row, dict) and (event is None or row.get("event") == event) and (task is None or row.get("task") == task):
                 rows.append(row)
     return rows[-n:]
 

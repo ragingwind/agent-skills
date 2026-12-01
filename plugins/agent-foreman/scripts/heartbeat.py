@@ -12,6 +12,7 @@ import sys
 import time
 
 from events import append
+from timing import parse_time
 
 QUIET_SECONDS = 60
 EVENTS = {"post": "heartbeat", "stop": "turn-end", "start": "session-start",
@@ -29,6 +30,31 @@ def line(event, data):
     return entry
 
 
+def recent_heartbeat(path, entry):
+    now = time.time()
+    try:
+        if now - os.path.getmtime(path) >= QUIET_SECONDS:
+            return False
+        with open(path, "rb") as journal:
+            size = journal.seek(0, os.SEEK_END)
+            journal.seek(max(0, size - 65536))
+            recent = journal.read().splitlines()
+    except FileNotFoundError:
+        return False
+    identity = "launch_id" if entry.get("launch_id") else "agent"
+    for raw in reversed(recent):
+        try:
+            row = json.loads(raw)
+        except (ValueError, UnicodeError):
+            continue
+        if not isinstance(row, dict) or row.get("event") != "heartbeat" or row.get(identity) != entry[identity]:
+            continue
+        at = parse_time(row.get("time"))
+        if at is not None:
+            return 0 <= now - at < QUIET_SECONDS
+    return False
+
+
 def main(argv):
     if not os.environ.get("AF_STATUS_FILE"):
         return 0
@@ -38,10 +64,10 @@ def main(argv):
     except ValueError:
         data = {}
     kind = argv[0] if argv else "post"
-    if kind == "post" and os.path.exists(path) and time.time() - os.path.getmtime(path) < QUIET_SECONDS:
-        return 0
     if kind in EVENTS:
-        append(path, line(EVENTS[kind], data))
+        entry = line(EVENTS[kind], data)
+        if kind != "post" or not recent_heartbeat(path, entry):
+            append(path, entry)
     return 0
 
 

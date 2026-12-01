@@ -60,12 +60,15 @@ the tier's next profile), 2 = bad arguments.
 """
 import argparse
 import json
+import re
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
 import uuid
+
+from events import append
 
 import adapters
 from config import (EXIT_AGENT_ERROR, EXIT_SETUP_NEEDED, EXIT_TOKEN_MISSING, REPO, load, read_json, user_path,
@@ -109,6 +112,7 @@ def main():
     parser.add_argument("--status", metavar="FILE", help="the task's status file, for heartbeats and stage notes")
     parser.add_argument("--task-dir", metavar="DIR", help="the task folder; sets AF_TASK_DIR and its status file")
     parser.add_argument("--role", help="with --print: the loop role this agent plays, recorded for the gate")
+    parser.add_argument("--step", help="with --role: the workflow step this run belongs to")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
     if args.initial_prompt is not None and (args.print_mode or args.resume or not args.initial_prompt.strip()):
@@ -128,6 +132,8 @@ def main():
     if args.project and not REPO.match(args.project):
         fail(2, f"--project must look like owner/name, not {args.project!r}")
     task_dir = os.path.abspath(os.path.expanduser(args.task_dir)) if args.task_dir else None
+    if args.step and not args.role:
+        fail(2, "--step needs --role")
     if args.role:
         if not (args.print_mode and task_dir and args.name):
             fail(2, "--role needs --print, --task-dir and --name: a verdict counts only when it is saved in the "
@@ -206,7 +212,10 @@ def main():
             argv += ["--", args.initial_prompt]
         os.execvpe(adapter.EXECUTABLE, argv, child)
     meta = {"role": args.role, "agent": args.name or profile_name, "profile": profile_name,
-            "gateway": profile["gateway"], "model": profile["model"], "head": head_commit()}
+            "gateway": profile["gateway"], "model": profile["model"], "head": head_commit(), "harness": kind}
+    if args.step:
+        from status import active_round, stage_rows
+        meta.update(step=args.step, round=active_round(list(stage_rows(child["AF_STATUS_FILE"])), args.step))
     return run_once(adapter, argv, child, args.prompt_file, args.out, meta, args.lock_fd)
 
 
@@ -234,10 +243,32 @@ def write_atomic(path, text):
     os.replace(tmp, path)
 
 
+CLAUDE_LIMIT = re.compile(
+    r"^You['’]ve hit your (weekly|daily|monthly|session) limit"
+    r"(?:\s+·\s+resets ([A-Z][a-z]{2} \d{1,2} at \d{1,2}(?::\d{2})?(?:am|pm) "
+    r"\([A-Za-z0-9_+:/-]{1,48}\)))?",
+    re.IGNORECASE | re.MULTILINE,
+)
+
+
+def role_event(env, meta, event, at, out, **fields):
+    path = env.get("AF_STATUS_FILE")
+    if not (path and meta and meta.get("role")):
+        return
+    entry = {key: meta[key] for key in ("role", "step", "round", "agent", "profile", "harness") if key in meta}
+    entry.update(time=at, event=event, launch_id=env.get("AF_LAUNCH_ID"),
+                 evidence=f"reviews/{os.path.basename(out)}", **fields)
+    try:
+        append(path, entry)
+    except OSError:
+        pass  # The prompt and result still run when the status journal is unavailable.
+
+
 def run_once(adapter, argv, env, prompt_file, out, meta=None, lock_fd=None):
     """Prompt mode: run the agent once, keep its raw result and what ran it,
     print a summary."""
     started = now_iso()
+    role_event(env, meta, "role-run-start", started, out)
     with open(prompt_file, "rb") as prompt:
         proc = subprocess.run(argv, stdin=prompt, capture_output=True, env=env,
                               pass_fds=() if lock_fd is None else (lock_fd,))
@@ -247,7 +278,8 @@ def run_once(adapter, argv, env, prompt_file, out, meta=None, lock_fd=None):
     summary = adapter.parse_print(text)
     ok = summary["ok"] and proc.returncode == 0
     verdict = last_verdict(summary["result"]) if ok else ""
-    write_atomic(meta_path(out), json.dumps({**(meta or {}), "started": started, "ended": now_iso(), "ok": ok,
+    ended = now_iso()
+    write_atomic(meta_path(out), json.dumps({**(meta or {}), "started": started, "ended": ended, "ok": ok,
                                              "verdict": verdict, "session_id": summary["session_id"],
                                              "exit_code": proc.returncode, "stderr": stderr[-2000:]},
                                             indent=2) + "\n")
@@ -257,6 +289,16 @@ def run_once(adapter, argv, env, prompt_file, out, meta=None, lock_fd=None):
         error = f"exit {proc.returncode} after a result: {stderr[-300:]}"
     else:
         error = (summary["result"] or stderr)[-300:]
+    fields = {}
+    if not ok:
+        fields["reason"] = "role-failed"
+        if (meta or {}).get("harness") == "claude":
+            limit = CLAUDE_LIMIT.search(str(summary.get("result") or "")) or CLAUDE_LIMIT.search(stderr)
+            if limit:
+                fields.update(reason="usage-limit", limit_period=limit[1].lower())
+                if limit[2]:
+                    fields["resets"] = limit[2]
+    role_event(env, meta, "role-run-end", ended, out, ok=ok, **fields)
     print(json.dumps({"ok": ok, "session_id": summary["session_id"], "cost": summary["cost"],
                       "denials": len(summary["denials"]), "out": os.path.abspath(out), "verdict": verdict,
                       "error": error}))

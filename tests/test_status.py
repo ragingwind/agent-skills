@@ -2,12 +2,15 @@ import json
 import os
 import time
 import unittest
+from unittest.mock import patch
 
 from helpers import TempHome, run
 
 import config
+import log
 import loop
 import status
+from timing import Timing
 
 
 def lines(path):
@@ -48,6 +51,13 @@ class Heartbeat(unittest.TestCase):
         blocker = self.home.write("plain-file", "x")
         r = self.beat("stop", AF_STATUS_FILE=os.path.join(blocker, "status.jsonl"))
         self.assertEqual((r.returncode, r.stdout, r.stderr), (0, "", ""))
+
+    def test_parallel_launches_each_keep_their_own_heartbeat(self):
+        self.beat("post", AF_AGENT="qa-1", AF_LAUNCH_ID="qa")
+        self.beat("post", AF_AGENT="redteam-1", AF_LAUNCH_ID="redteam")
+        self.beat("post", AF_AGENT="qa-1", AF_LAUNCH_ID="qa")
+        self.beat("post", AF_AGENT="qa-2", AF_LAUNCH_ID="qa-fallback")
+        self.assertEqual([r["launch_id"] for r in lines(self.file)], ["qa", "redteam", "qa-fallback"])
 
 
 class Note(unittest.TestCase):
@@ -211,6 +221,90 @@ class Summarize(unittest.TestCase):
     def test_no_lines_is_a_stall(self):
         self.assertTrue(status.summarize([], 30, now=self.NOW)["stalled"])
 
+    def test_parallel_check_times_overlap_and_qa_remains_running(self):
+        rows = [
+            row(12, self.NOW, event="start", stage="test", step="redteam-review", actor="redteam", round=2),
+            row(10, self.NOW, event="start", stage="test", step="test", actor="qa", round=2),
+            row(6, self.NOW, event="end", stage="test", step="redteam-review", actor="redteam", round=2, to="stop"),
+        ]
+        report = status.summarize(rows, 9, self.NOW)
+        self.assertFalse(report["stopped"])
+        self.assertEqual(report["stage_timings"], {"test": 720})
+        self.assertEqual([step["elapsed_seconds"] for step in report["step_timings"]], [360, 600])
+        self.assertEqual([(item["step"], item["actor"], item["seconds_since_update"])
+                          for item in report["attention"]], [("test", "qa", 600)])
+        self.assertEqual(report["seconds_since_update"], 360)
+
+    def test_fallback_replaces_failure_and_rejects_stale_role_events(self):
+        timing = Timing()
+        def add(minutes, event, **entry):
+            timing.add(json.loads(row(minutes, self.NOW, event=event, **entry)))
+
+        add(10, "start", stage="review", step="review", actor="pair", round=2)
+        add(9, "role-run-start", step="review", role="pair", launch_id="old")
+        add(8, "role-run-end", step="review", launch_id="old", ok=False, reason="usage-limit",
+            harness="claude", profile="sonnet")
+        first, = timing.report(self.NOW, 600)["attention"]
+        self.assertEqual((first["actor"], first["step"], first["harness"], first["profile"], first["reason"]),
+                         ("pair", "review", "claude", "sonnet", "usage-limit"))
+        add(5, "role-run-start", step="review", role="pair", launch_id="next", agent="pair-2", round=2)
+        add(4, "role-run-start", step="review", role="pair", launch_id="old", agent="pair-1", round=1)
+        add(4, "role-run-end", step="review", launch_id="old", ok=False, reason="usage-limit")
+        add(3, "heartbeat", launch_id="old", agent="pair-1")
+        add(2, "heartbeat", launch_id="qa", agent="qa-1")
+        report = timing.report(self.NOW, 600)
+        self.assertEqual(report["attention"], [])
+        self.assertEqual(report["step_timings"][0]["seconds_since_update"], 300)
+        self.assertEqual(report["step_timings"][0]["state"], "running")
+
+    def test_runner_cancellation_leaves_other_steps_live_and_task_cancellation_closes_them(self):
+        rows = [
+            row(12, self.NOW, event="start", stage="test", step="redteam-review", actor="redteam"),
+            row(11, self.NOW, event="role-run-start", step="redteam-review", role="redteam",
+                launch_id="redteam", agent="redteam-1"),
+            row(10, self.NOW, event="start", stage="test", step="test", actor="qa"),
+            row(9, self.NOW, event="cancelled", agent="redteam-1"),
+        ]
+        report = status.summarize(rows, 30, self.NOW)
+        self.assertFalse(report["cancelled"])
+        self.assertEqual([(s["step"], s["state"]) for s in report["step_timings"]],
+                         [("redteam-review", "blocked"), ("test", "running")])
+        self.assertEqual(report["attention"][0]["reason"], "agent-cancelled")
+        rows.append(row(8, self.NOW, event="cancelled"))
+        report = status.summarize(rows, 3, self.NOW)
+        self.assertTrue(report["stopped"])
+        self.assertFalse(report["stalled"])
+        self.assertEqual(report["attention"], [])
+
+    def test_progress_resolves_an_explicit_stop_and_resumes_the_silence_clock(self):
+        step = {"stage": "build", "step": "build", "actor": "lead"}
+        rows = [row(30, self.NOW, event="start", **step),
+                row(28, self.NOW, event="stop", done="REPORT: blocked — disk space", **step)]
+        self.assertEqual(status.summarize(rows, 10, self.NOW)["attention"][0]["reason"], "blocked")
+        rows.append(row(4, self.NOW, event="progress", done="Disk released, building again", **step))
+        report = status.summarize(rows, 10, self.NOW)
+        self.assertEqual(report["step_timings"][0]["state"], "running")
+        self.assertEqual(report["attention"], [])
+        later = status.summarize(rows, 10, self.NOW + 400)
+        self.assertEqual(later["attention"][0]["reason"], "stalled")
+
+    def test_handoff_watches_for_enabled_checks_and_respects_a_planned_wait(self):
+        def event(minutes, **fields):
+            return row(minutes, self.NOW, **fields)
+
+        work = [{"id": "publish", "stage": "finalize", "actor": "lead"}]
+        check = [{"id": "test", "stage": "test", "actor": "qa"}]
+        ready = [event(30, event="end", stage="finalize", step="publish", to="stop", round=1)]
+        report = status.summarize(ready, 10, self.NOW, {"work": work, "check": check})
+        self.assertTrue(report["stopped"])
+        pending, = report["attention"]
+        self.assertEqual((pending["step"], pending["reason"], pending["elapsed_seconds"]), ("test", "stalled", None))
+        self.assertEqual(status.summarize(ready, 10, self.NOW, {"work": work})["attention"], [])
+        waiting = [event(30, event="stop", stage="plan", step="plan-check", done="REPORT: waiting — approval")]
+        self.assertEqual(status.summarize(waiting, 10, self.NOW)["attention"], [])
+        stuck = [event(30, event="end", stage="plan", step="plan", to="build")]
+        self.assertEqual(status.summarize(stuck, 10, self.NOW)["attention"][0]["step"], "build")
+
 
 class Read(unittest.TestCase):
     def setUp(self):
@@ -307,6 +401,18 @@ class Log(unittest.TestCase):
                      ["add", "--project", "o/r", "--event", "x", "--data", "{oops"]):
             self.assertEqual(run("log.py", *args).returncode, 2, args)
         self.assertEqual(run("log.py", "tail", "--project", "o/r").stdout, "")
+
+    def test_report_interval_ignores_other_events_and_handles_clock_rollback(self):
+        with patch.object(log.time, "gmtime", return_value=time.gmtime(1_800_000_000)):
+            first = log.add("o/r", "status-report")
+        log.add("o/r", "stall")
+        with patch.object(log.time, "gmtime", return_value=time.gmtime(1_800_000_200)):
+            second = log.add("o/r", "status-report")
+        with patch.object(log.time, "gmtime", return_value=time.gmtime(1_800_000_190)):
+            third = log.add("o/r", "status-report")
+        self.assertIsNone(first["data"]["seconds_since_previous"])
+        self.assertEqual(second["data"], {"previous_at": first["time"], "seconds_since_previous": 200})
+        self.assertEqual(third["data"]["seconds_since_previous"], 0)
 
 
 if __name__ == "__main__":

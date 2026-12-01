@@ -542,9 +542,19 @@ Pass conditions are code, not prose (`scripts/gate.py`).
     one, and a `stop` line at a decision or when blocked. The foreman writes
     the verification session's lines with `--file`.
 - **The foreman** runs `status.py read` on every check (one SSH call per
-  machine). No line for `ops.stall_minutes` (30) is a stall, unless the task
-  is stopped: its last stage line is a `stop` line or an `end` line that
-  leads to `stop`.
+  machine). It reports step spans and elapsed seconds since each last
+  relevant update. Stage time is the union of its step spans. Concurrent
+  review and QA time overlaps, and a step without a recorded start has
+  unknown elapsed time.
+- **Immediate alerts**: `status.py watch` follows the task journal on the
+  machine that writes it. It waits for a recorded block or input request,
+  a failed role launch, or an active step's `ops.stall_minutes` deadline.
+  It returns one alert. Each role's updates belong to its launch ID, so a
+  fallback can supersede a failed reviewer and active QA stays visible
+  when Redteam ends.
+- **Report interval**: each project status report adds a `status-report`
+  entry with the time since the previous report. The project log owns
+  this clock. The task journal owns the clocks for task and step updates.
 - **`REPORT:`** at the end of a turn only at stop points: ready, a decision
   for the person, blocked, waiting (for the foreman's `plan-check`).
 - **Prompt-mode runs** of a role leave three files in `reviews/`:

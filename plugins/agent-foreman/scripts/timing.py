@@ -1,0 +1,283 @@
+"""Measure work and actionable waits from a task's status journal."""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from dataclasses import dataclass
+from datetime import datetime, timezone
+import re
+
+
+STATUS_EVENTS = {"start", "progress", "end", "stop"}
+ACTIVITY = {"heartbeat", "session-start", "turn-start", "turn-end", "permission-requested", "input-needed"}
+STOP_KIND = re.compile(r"^(?:REPORT:\s*)?(blocked|waiting|decision|ready)\b", re.I)
+
+
+def parse_time(text):
+    if not isinstance(text, str) or not text.endswith("Z"):
+        return None
+    try:
+        return datetime.fromisoformat(text[:-1] + "+00:00").timestamp()
+    except ValueError:
+        return None
+
+
+def stamp(at):
+    if at is not None:
+        return datetime.fromtimestamp(at, timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def delta(end, start):
+    return None if start is None else round(max(0, end - start), 3)
+
+
+def workflow_steps(task_loop):
+    task_loop = task_loop if isinstance(task_loop, dict) else {}
+    return {step["id"]: {"stage": step["stage"], "actor": step["actor"], "phase": phase}
+            for phase in ("work", "check") if isinstance(task_loop.get(phase, []), list)
+            for step in task_loop.get(phase, [])
+            if isinstance(step, dict) and all(isinstance(step.get(key), str) for key in ("id", "stage", "actor"))}
+
+
+@dataclass
+class Step:
+    stage: str
+    step: str
+    actor: str
+    round: int | None
+    updated: float
+    revision: int
+    started: float | None = None
+    ended: float | None = None
+    state: str = "pending"
+    launch: str = ""
+    agent: str = ""
+    profile: str = ""
+    harness: str = ""
+    problem: dict | None = None
+
+    def context(self):
+        return {"stage": self.stage, "step": self.step, "actor": self.actor, "round": self.round}
+
+    def newer_than(self, round_number):
+        return type(self.round) is int and type(round_number) is int and self.round > round_number
+
+    def report(self, now):
+        return {**self.context(), "state": self.state, "started_at": stamp(self.started),
+                "ended_at": stamp(self.ended), "updated_at": stamp(self.updated),
+                "elapsed_seconds": delta(self.ended if self.ended is not None else now, self.started),
+                "seconds_since_update": delta(now, self.updated),
+                "agent": self.agent or None, "profile": self.profile or None, "harness": self.harness or None}
+
+
+def elapsed_union(spans):
+    total, end = 0, None
+    for first, last in sorted(spans):
+        if end is None or first >= end:
+            total += max(0, last - first)
+            end = max(first, last)
+        elif last > end:
+            total += last - end
+            end = last
+    return round(total, 3)
+
+
+class Timing:
+    def __init__(self, steps=None, task=""):
+        self.steps = steps or {}
+        self.task = task
+        self.live = {}
+        self.history = []
+        self.revision = 0
+        self.updated = None
+        self.cancelled = False
+
+    def add(self, row):
+        at = parse_time(row.get("time"))
+        event = row.get("event")
+        if at is None or not isinstance(event, str):
+            return
+        if self.cancelled:
+            if event != "start" or at < self.updated:
+                return
+            self.cancelled = False
+        self.revision += 1
+        self.updated = at if self.updated is None else max(at, self.updated)
+        if event in STATUS_EVENTS:
+            self.note(row, at)
+        elif event in ("role-run-start", "role-run-end"):
+            self.role_run(row, at)
+        elif event in ACTIVITY:
+            self.activity(row, at)
+        elif event in ("cancelled", "task-cancelled"):
+            self.cancel(row, at)
+
+    def cancel(self, row, at):
+        agent, launch = row.get("agent"), row.get("launch_id")
+        if row["event"] == "task-cancelled" or not (agent or launch):
+            self.cancelled = True
+            for step in list(self.live.values()):
+                self.close(step, at, "cancelled")
+            return
+        for step in self.live.values():
+            matches = step.launch == launch if launch else step.agent == agent
+            if matches and at >= step.updated and step.state in ("running", "waiting"):
+                self.touch(step, at)
+                self.block(step, at, {"reason": "agent-cancelled", "evidence": "status.jsonl"})
+
+    def touch(self, step, at):
+        step.updated = max(at, step.updated)
+        step.revision = self.revision
+
+    def open_step(self, name, round_number, at, stage="", actor=""):
+        step = self.live.get(name)
+        if step is not None and (round_number is None or step.round == round_number):
+            return step
+        if step is not None:
+            self.close(step, at, "superseded")
+        settings = self.steps.get(name, {})
+        stage_name = stage if isinstance(stage, str) and stage else settings.get("stage", name)
+        actor_name = actor if isinstance(actor, str) and actor else settings.get("actor", "")
+        step = Step(stage_name, name, actor_name, round_number, at, self.revision)
+        self.live[name] = step
+        self.history.append(step)
+        return step
+
+    def close(self, step, at, state):
+        self.touch(step, at)
+        step.ended = max(at, step.started) if step.started is not None else at
+        step.state = state
+        self.live.pop(step.step, None)
+
+    def note(self, row, at):
+        name = row.get("step") or row.get("stage")
+        if not isinstance(name, str) or not name:
+            return
+        event, round_number = row["event"], row.get("round")
+        current = self.live.get(name)
+        if current is not None and current.newer_than(round_number):
+            return
+        stop = STOP_KIND.match(str(row.get("done") or "").strip()) if event == "stop" else None
+        blocked = bool(row.get("blocked")) or (stop is not None and stop[1].lower() == "blocked")
+        if current is None and event == "stop" and not blocked:
+            return
+        step = self.open_step(name, round_number, at, row.get("stage"), row.get("actor"))
+        if isinstance(row.get("stage"), str):
+            step.stage = row["stage"] or step.stage
+        if isinstance(row.get("actor"), str):
+            step.actor = row["actor"] or step.actor
+        self.touch(step, at)
+        if event == "end":
+            self.close(step, at, "finished")
+            target = row.get("to")
+            if isinstance(target, str) and target and target != "stop":
+                self.open_step(target, round_number, at)
+            elif target == "stop" and self.steps.get(name, {}).get("phase") == "work":
+                for successor, settings in self.steps.items():
+                    if settings["phase"] == "check":
+                        self.open_step(successor, round_number, at)
+        elif blocked:
+            self.block(step, at, {"reason": "blocked", "evidence": "status.jsonl"}, preserve=True)
+        elif event == "stop":
+            step.state, step.problem = "waiting", None
+        else:
+            if event == "start" and step.started is None:
+                step.started = at
+            if row.get("agent"):
+                step.agent = row["agent"]
+            if row.get("launch_id"):
+                step.launch = row["launch_id"]
+            if event == "start" or not step.problem or step.problem["reason"] in (
+                "blocked", "permission-requested", "input-needed",
+            ):
+                step.state, step.problem = "running", None
+
+    def block(self, step, at, problem, preserve=False):
+        step.state = "blocked"
+        if not preserve or step.problem is None:
+            step.problem = {"revision": self.revision, "at": at, **problem}
+
+    def role_run(self, row, at):
+        name = row.get("step")
+        step = self.live.get(name) if isinstance(name, str) else None
+        launch = row.get("launch_id")
+        if not launch:
+            return
+        if row["event"] == "role-run-start":
+            if not isinstance(name, str) or not name:
+                matches = [s for s in self.live.values() if s.actor == row.get("role")]
+                if len(matches) != 1:
+                    return
+                name = matches[0].step
+                step = matches[0]
+            if step is not None and step.newer_than(row.get("round")):
+                return
+            step = self.open_step(name, row.get("round"), at, actor=row.get("role"))
+            step.state, step.problem = "running", None
+            step.launch, step.agent = launch, row.get("agent", "")
+            step.profile, step.harness = row.get("profile", ""), row.get("harness", "")
+            self.touch(step, at)
+        elif step is None and not name:
+            step = next((s for s in self.live.values() if s.launch == launch), None)
+        if row["event"] == "role-run-end" and step is not None and step.launch == launch:
+            self.touch(step, at)
+            if row.get("ok"):
+                step.state, step.problem = "pending", None
+            else:
+                problem = {key: row[key] for key in ("reason", "agent", "profile", "harness", "limit_period",
+                                                     "resets", "evidence") if key in row}
+                problem.setdefault("reason", "role-failed")
+                self.block(step, at, problem)
+
+    def activity(self, row, at):
+        launch = row.get("launch_id")
+        step = next((s for s in self.live.values() if s.launch and s.launch == launch), None)
+        agent = row.get("agent")
+        if step is None and isinstance(agent, str) and agent:
+            candidates = [s for s in self.live.values() if not s.launch and (
+                (s.actor == "lead" and agent == (s.agent or self.task)) or
+                (s.actor and re.fullmatch(re.escape(s.actor) + r"-\d+", agent))
+            )]
+            if len(candidates) == 1:
+                step = candidates[0]
+        if step is None or step.state not in ("running", "waiting"):
+            return
+        self.touch(step, at)
+        event = row["event"]
+        if event in ("permission-requested", "input-needed"):
+            step.state = "waiting"
+            step.problem = {"revision": self.revision, "at": at, "reason": event,
+                            "agent": row.get("agent", ""), "evidence": "status.jsonl"}
+        elif event == "turn-start" and step.problem:
+            step.state, step.problem = "running", None
+        elif event in ("heartbeat", "turn-end") and step.problem and step.problem["reason"] == "permission-requested":
+            step.state, step.problem = "running", None
+
+    def attention(self, stall_seconds, now, ignore=()):
+        pending = []
+        for step in self.live.values():
+            if step.problem:
+                due = step.problem["at"]
+                problem = {key: value for key, value in step.problem.items() if key not in ("at", "revision")}
+                revision = step.problem["revision"]
+            elif step.state in ("running", "pending"):
+                problem, due = {"reason": "stalled"}, step.updated + stall_seconds
+                revision = step.revision
+            else:
+                continue
+            identifier = f"{revision}:{problem['reason']}"
+            if identifier not in ignore:
+                pending.append((due, {"alert_id": identifier, **step.report(now), **problem}))
+        return sorted(pending, key=lambda item: item[0])
+
+    def report(self, now, stall_seconds):
+        stages = defaultdict(list)
+        for step in self.history:
+            if step.started is not None:
+                end = step.ended if step.ended is not None else now
+                stages[step.stage].append((step.started, end))
+        return {"updated_at": stamp(self.updated), "seconds_since_update": delta(now, self.updated),
+                "cancelled": self.cancelled,
+                "step_timings": [step.report(now) for step in self.history],
+                "stage_timings": {stage: elapsed_union(spans) for stage, spans in stages.items()},
+                "attention": [alert for due, alert in self.attention(stall_seconds, now) if due <= now]}

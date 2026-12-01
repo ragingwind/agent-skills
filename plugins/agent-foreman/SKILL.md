@@ -98,8 +98,8 @@ foreman session. This session keeps the old path.
 | `scripts/bundle.py` | `push <machine>`: the project's bundle (skills, scripts, lead guide), put on a machine once |
 | `scripts/clone.py` | Agent clones: `make`, `check` (made by the foreman), `remove` (refuses to lose work), `archive` (the task folder to the foreman's project folder) |
 | `scripts/launch.py` | Starts one agent from a profile; run it from the bundle |
-| `scripts/status.py` | Task folders: `dir` and `path` (its status file) for a task, `read` (every task and the free disk on the project's machines) |
-| `scripts/log.py` | The project's log: `add`, `tail` |
+| `scripts/status.py` | Find task folders, read timings and free disk, and wait for actionable status alerts |
+| `scripts/log.py` | The project's log: `add`, `tail`, and the interval between `status-report` events |
 | `scripts/retro.py` | `facts`: what the project's finished tasks show (steps gone back to, minutes, findings, gate blocks, stops, stalls), for the retro |
 | `scripts/transcript.py` | A session's last answers, whole |
 | `scripts/remote.py` | A command on a machine, inside its login shell |
@@ -390,6 +390,31 @@ value.
 - Every `ops.check_minutes` (the check timer): `status.py read --project
   <repo>`, each machine's `H agent list` and `H tab list --workspace <id>`,
   and `gh` for the pull requests. Then update the ledger and report.
+- When a task starts or resumes, also arm one background status watcher
+  on its machine. Use the current bundle's monitoring scripts and the
+  task's saved journal path. For a remote task use `remote.py <machine> --`
+  to run the command there. Use the project's `ops.stall_minutes`.
+
+  ```bash
+  python3 <bundle>/scripts/status.py watch --file <task folder>/status.jsonl --stall <minutes>
+  ```
+
+  The watcher returns one alert as soon as a step requests input, reports a
+  block, loses a reviewer, or reaches its deadline without an update.
+  When it returns, tell the person which step and actor need attention,
+  how long it has been since the last update, and what the evidence shows.
+  Include any recovery already in progress. Record this update as a
+  `status-report` as described in **Reporting**. Rearm with
+  `--ignore-alert <alert_id>` for alerts already handled on that task.
+  Repeat the option for several IDs. Cancel the watcher at task cleanup.
+  A watcher error calls for reconciling the journal and the machine.
+- Attribute a role failure to the stage, step, role, profile and harness
+  recorded by its launch. Read the linked evidence if more detail is
+  needed. For a usage limit, quote only the recorded reset time, including
+  its timezone. If the fallback is running, report that the workflow has
+  already moved on. In an older bundle, get the attribution from its
+  saved review result and metadata. A Lead waiting for a reviewer remains
+  distinct from the reviewer that failed.
 - **Disk**: a machine `status.py read` marks `low` (under
   `ops.disk_min_free_gb`): ask the agents there to remove build directories,
   stopped containers and unused images; tell the person; place no new task
@@ -405,7 +430,7 @@ value.
 | report | `status.py read` shows the task `stopped`, or a wait returns idle and the last lines hold `REPORT:` | The stop line's `done` holds the report. `ready`: check finalize's evidence, then the verification session. `waiting`: `plan-check` ("Evidence at every step"), or what you told the lead to wait for ("Coordinate"). `decision`: gather it with the other pending decisions and ask the person ("Ask the person"). `blocked`: fix what it needs or ask the person. A cut report is read from the transcript |
 | question | the agent asks inside the task's scope | Answer with the recommended option; only a choice that changes behavior, an interface, a schema or a core module goes to the person |
 | blocked | a dialog on screen | A permission prompt goes to the person with the agent and the command; never answer it. A trust question: the adapter page. A question dialog is closed only when the person already answered it |
-| stalled | `status.py read` marks the task `stalled` | Read the screen; move it on when it waits for a yes the brief already gave; otherwise ask what blocks it |
+| stalled | The task watcher returns a stall alert for its last recorded step update | Check the named step and role. Inspect its evidence before deciding whether it can continue |
 | exited | the agent is gone from `H agent list` while its row is active | Renames the tab with the `exited` label and tells the person; with their yes, starts it again as "Resume" says |
 | merged | `gh` shows the pull request merged | First check your log: `log.py tail --project <repo> --event merge-gate --task <task>`. When it holds no passing `merge-gate` event at the merged head, and the person did not merge a high task, the merge did not pass the gate. In that case, tell the person first. Then do the cleanup, in every case |
 | all-ready | every task is at a stop point and no agent works | Print the work overview once, then check less often: one-shot checks, the first after `ops.backoff.first_hours`, each next `ops.backoff.factor` times as far; back to the timer when work moves |
@@ -631,15 +656,22 @@ the person asks, run one.
 - Query live state (`status.py read`, `H agent list`, `gh pr view`) in the
   same turn before reporting status.
 - On every check, print one report per project using its `report.template`.
-  The default report uses these sections in order.
+- In the work table's `상태` cell, show the current stage or step, its
+  state, and its elapsed time from `status.py read` (for example,
+  `QA 진행 중 · 23분 5초`). Show each active step's time when steps run
+  in parallel. If the start time is unknown, show the stage or step and state.
+- Before sending each project status report, run `log.py add --project
+  <repo> --event status-report` once. Use its `seconds_since_previous`
+  for the report interval. The first report has no previous interval.
 
 1. **Milestone or epic.** Use each milestone or epic name as a heading
    and list its work in a table with `항목 | 상태 | 경과/예상 | 비고`.
    Use the project name for work without a group. Give each work item one
-   row. Show elapsed time and the recorded estimate. Use `-` for elapsed
-   time before work starts and for an unknown estimate. In `비고`, give a
-   short note, including why work is taking longer if relevant, and link
-   its PR, issue, or other relevant record.
+   row. Put the whole work item's elapsed time and recorded estimate in
+   `경과/예상`. Use `-` before work starts and for an unknown estimate.
+   In `비고`, give a short note and link its PR, issue, or other relevant
+   record. When work is taking longer, include the last update or the time
+   since it from `status.py read` and the reason if known.
 2. **Foreman did.** List what the foreman did or decided since the last
    report. State the result or the decision.
 3. **For you.** List the PRs, ADRs, issues, reviews, status updates, and

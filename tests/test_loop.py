@@ -579,7 +579,8 @@ class Prompt(unittest.TestCase):
             self.assertIn(words, text)
         launch = os.path.join(SCRIPTS, "launch.py")
         self.assertEqual(out["commands"][0].split(), [
-            "python3", launch, "opus", "--print", "--role", "pair", "--name", "pair-1", "--task-dir", self.task,
+            "python3", launch, "opus", "--print", "--role", "pair", "--step", "review",
+            "--name", "pair-1", "--task-dir", self.task,
             "--prompt-file", out["prompt"], "--out", out["out"], "--no-edit"])
         self.assertEqual(len(out["commands"]), 1)  # the mid and high tiers hold sonnet and opus; sonnet is the lead
         again = json.loads(self.prompt("--step", "review", "--task-dir", self.task).stdout)

@@ -5,10 +5,12 @@ import select
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+import time
 import unittest
 
 from helpers import SCRIPTS, run
 import events
+from timing import stamp
 
 
 class JournalEvents(unittest.TestCase):
@@ -36,6 +38,61 @@ class JournalEvents(unittest.TestCase):
         line = process.stdout.readline()
         self.assertTrue(line, f"subscription closed with exit {process.poll()}")
         return json.loads(line)
+
+    def watcher(self, minutes, *args):
+        process = subprocess.Popen([sys.executable, os.path.join(SCRIPTS, "status.py"), "watch",
+                                    "--file", str(self.path), "--stall", str(minutes), *args],
+                                   stdout=subprocess.PIPE, bufsize=0)
+        self.addCleanup(process.stdout.close)
+        self.addCleanup(self.stop, process)
+        return process
+
+    def test_status_watcher_alerts_on_an_explicit_stop_before_its_deadline(self):
+        watch = self.watcher(30)
+        directory, key = events.listeners(self.path.resolve())
+        deadline = time.monotonic() + 3
+        while not list(directory.glob(f"{key}.*")) and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertTrue(list(directory.glob(f"{key}.*")), "watcher did not attach")
+        events.append(self.path, {"time": stamp(time.time()), "event": "stop", "step": "review",
+                                  "stage": "review", "actor": "pair", "done": "REPORT: blocked — needs reviewer"})
+        report = self.receive(watch)
+        self.assertEqual((report["reason"], report["step"], report["actor"]), ("blocked", "review", "pair"))
+        self.assertEqual(watch.wait(timeout=3), 0)
+        self.assertEqual(list(directory.glob(f"{key}.*")), [])
+
+    def test_status_watcher_ignores_stall_until_new_progress_stalls_again(self):
+        step = {"stage": "build", "step": "build", "actor": "lead"}
+        events.append(self.path, {"time": stamp(time.time()), "event": "start", **step})
+        watch = self.watcher(0.01)
+        first = self.receive(watch)
+        self.assertEqual(first["reason"], "stalled")
+        self.assertGreaterEqual(first["seconds_since_update"], 0.6)
+        self.assertEqual(watch.wait(timeout=3), 0)
+        next_watch = self.watcher(0.01, "--ignore-alert", first["alert_id"])
+        events.append(self.path, {"time": stamp(time.time()), "event": "progress", **step})
+        second = self.receive(next_watch)
+        self.assertEqual(second["reason"], "stalled")
+        self.assertNotEqual(second["alert_id"], first["alert_id"])
+        self.assertGreaterEqual(second["seconds_since_update"], 0.6)
+
+    def test_status_watcher_skips_obsolete_failure_on_attach_and_cleans_up_on_exit(self):
+        review = {"time": stamp(time.time()), "step": "review"}
+        events.append(self.path, {**review, "event": "start", "stage": "review", "actor": "pair"})
+        events.append(self.path, {**review, "event": "role-run-start", "role": "pair", "launch_id": "old"})
+        events.append(self.path, {**review, "event": "role-run-end", "launch_id": "old",
+                                  "ok": False, "reason": "usage-limit"})
+        events.append(self.path, {**review, "event": "role-run-start", "role": "pair", "launch_id": "fallback"})
+        watch = self.watcher(30)
+        directory, key = events.listeners(self.path.resolve())
+        deadline = time.monotonic() + 3
+        while not list(directory.glob(f"{key}.*")) and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertTrue(list(directory.glob(f"{key}.*")))
+        self.assertFalse(select.select([watch.stdout], [], [], 0.2)[0], "replayed an obsolete failure")
+        watch.terminate()
+        watch.wait(timeout=3)
+        self.assertEqual(list(directory.glob(f"{key}.*")), [])
 
     def test_status_and_stop_hook_wake_each_subscriber(self):
         first, ready = self.subscribe()

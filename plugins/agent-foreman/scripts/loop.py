@@ -578,7 +578,8 @@ def role_run(task_loop, task_dir, step_id, agent, head, launch):
     m = re.search(r"-(\d+)$", agent)
     first = (int(m.group(1)) - 1) % len(candidates) if m else 0
     no_edit = role.get("no_edit", bool(role.get("deny_tools")))  # a loop.json written before no_edit
-    commands = [shlex.join(["python3", launch, p, "--print", "--role", r, "--name", agent, "--task-dir", task_dir,
+    commands = [shlex.join(["python3", launch, p, "--print", "--role", r, "--step", step_id,
+                            "--name", agent, "--task-dir", task_dir,
                             "--prompt-file", prompt_file, "--out", out] + (["--no-edit"] if no_edit else []))
                 for p in candidates[first:] + candidates[:first]]
     return {"agent": agent, "text": text, "prompt": prompt_file, "out": out, "commands": commands}

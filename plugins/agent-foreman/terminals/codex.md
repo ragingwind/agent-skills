@@ -76,6 +76,11 @@ confirm the result of the intended prompt. A timeout or lost connection
 calls for inspecting the same machine and pane, and reconciling the journal
 and transcript before any retry.
 
+Use a separate execution session for the one-shot `status.py watch`
+command in **Watch**. Read its result from that session handle and rearm
+with its alert ID. The journal waiter owns the inactivity deadline, so an
+alert can arrive between normal project status checks.
+
 Follow **Watch** and **Resume** in the main skill for pane tasks. Use the
 saved machine, pane, and bundle for each task. Reattach to working panes.
 If a pane's agent exited, get the person's approval to resume the recorded

@@ -95,7 +95,7 @@ def entries(journal):
             yield {"event": "record", "offset": journal.tell(), "entry": entry}
 
 
-def watch(path, after=None, timeout=None, disconnect_fd=None, generation=None):
+def watch(path, after=None, timeout=None, disconnect_fd=None, generation=None, wake_after=None):
     if timeout is not None and (not math.isfinite(timeout) or timeout < 0):
         raise ValueError("timeout must be finite and non-negative")
     path = Path(path).expanduser().resolve()
@@ -131,20 +131,36 @@ def watch(path, after=None, timeout=None, disconnect_fd=None, generation=None):
             if (info.st_dev, info.st_ino) != (stat_info.st_dev, stat_info.st_ino) or info.st_size < journal.tell():
                 raise ValueError("journal was replaced or truncated; take a new snapshot")
             yield from entries(journal)
+            if wake_after is not None:
+                yield {"event": "checkpoint", "offset": journal.tell()}
             remaining = None if deadline is None else max(0, deadline - time.monotonic())
-            pending = ready.poll(None if remaining is None else math.ceil(1000 * remaining))
+            wake = wake_after() if wake_after is not None else None
+            duration = min((wait for wait in (remaining, wake) if wait is not None), default=None)
+            pending = ready.poll(None if duration is None else math.ceil(1000 * duration))
             if any(fd == disconnect_fd for fd, _ in pending):
                 return
-            if not pending or remaining == 0:
+            if remaining == 0 or (not pending and deadline is not None and time.monotonic() >= deadline):
                 # Recover an append that finished before its writer could notify.
                 yield from entries(journal)
                 yield {"event": "timeout", "offset": journal.tell()}
                 return
+            if not pending:
+                continue
             try:
                 os.read(reader, 65536)
             except OSError as e:
                 if e.errno != errno.EAGAIN:
                     raise
+
+
+def cleanup_on_signal():
+    def stop(signum, _):
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        signal.signal(signal.SIGHUP, signal.SIG_IGN)
+        raise SystemExit(128 + signum)
+
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGHUP, stop)
 
 
 def main():
@@ -159,13 +175,7 @@ def main():
     parser.add_argument("--turn-id", help="match records from one agent turn")
     args = parser.parse_args()
 
-    def stop(signum, _):
-        signal.signal(signal.SIGTERM, signal.SIG_IGN)
-        signal.signal(signal.SIGHUP, signal.SIG_IGN)
-        raise SystemExit(128 + signum)
-
-    signal.signal(signal.SIGTERM, stop)
-    signal.signal(signal.SIGHUP, stop)
+    cleanup_on_signal()
     try:
         code = 0
         with closing(watch(args.journal, args.after, args.timeout, sys.stdout.fileno(), args.generation)) as stream:

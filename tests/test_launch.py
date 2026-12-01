@@ -162,6 +162,10 @@ if os.environ.get("FAKE_RESULT"):
     out["result"] = os.environ["FAKE_RESULT"]
 if mode == "error":
     out.update(is_error=True, subtype="error_during_execution", result="rate limited")
+if mode == "weekly-limit":
+    out.update(is_error=True, subtype="error_during_execution",
+               result="You've hit your weekly limit · resets Dec 3 at 3am (Asia/Seoul)")
+    sys.stderr.write("private gateway details")
 print(json.dumps(out))
 if mode == "exit-after-result":
     sys.stderr.write("x" * 3000 + "disk full")
@@ -267,6 +271,30 @@ class PromptMode(unittest.TestCase):
         r = run("launch.py", "opus", "--task-dir", task, "--dry-run", env=self.env)
         self.assertIn("AF_TASK_DIR", r.stdout.split("set:")[1].split("\n")[0])
         self.assertNotIn(task, r.stdout)
+
+    def test_weekly_limit_status_names_the_failed_claude_reviewer(self):
+        task = os.path.join(self.home.root, "task")
+        out = os.path.join(task, "reviews", "pair-1-1.json")
+        journal = self.home.write("task/status.jsonl", json.dumps(
+            {"event": "start", "step": "review", "stage": "review", "round": 2, "time": "2026-12-01T00:00:00Z"}
+        ) + "\n")
+        clone, _ = self.git_checkout()
+        result = run("launch.py", "sonnet", "--print", "--prompt-file", self.prompt, "--out", out,
+                     "--role", "pair", "--step", "review", "--name", "pair-1", "--task-dir", task,
+                     env={**self.env, "FAKE_MODE": "weekly-limit"}, workdir=clone)
+        self.assertEqual(result.returncode, 5, result.stderr)
+        with open(journal) as handle:
+            content = handle.read()
+        _, start, end = (json.loads(line) for line in content.splitlines())
+        self.assertEqual(start["event"], "role-run-start")
+        self.assertEqual(end["event"], "role-run-end")
+        self.assertEqual(start["launch_id"], end["launch_id"])
+        self.assertEqual({k: end[k] for k in ("step", "role", "harness", "profile", "round", "reason", "limit_period",
+                                             "resets", "evidence")},
+                         {"step": "review", "role": "pair", "harness": "claude", "profile": "sonnet", "round": 2,
+                          "reason": "usage-limit", "limit_period": "weekly", "resets": "Dec 3 at 3am (Asia/Seoul)",
+                          "evidence": "reviews/pair-1-1.json"})
+        self.assertNotIn("private gateway details", content)
 
     def test_verdict_in_the_summary(self):
         r = self.launch("opus", FAKE_RESULT="must-fix: none\n**Verdict: approved**")
