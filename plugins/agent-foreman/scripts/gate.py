@@ -250,20 +250,38 @@ def check_loop_file(pr, spec, ctx):
                                          else "loop.json changed after the brief")
 
 
+def plan_round_problem(rows, step):
+    from status import active_round
+    ends = [index for index, row in enumerate(rows) if row.get("event") == "end" and row.get("step") == step]
+    if not ends:
+        return None
+    end = ends[-1]
+    for row in rows[end + 1:]:
+        same_step = row.get("step") == step
+        if ((same_step and row.get("event") == "start")
+                or (step == "plan-check" and ((same_step and row.get("event") == "stop")
+                    or (row.get("event") == "end" and row.get("to") == step)))):
+            return "the latest attempt has no end record"
+    expected = active_round(rows[:end], step)
+    actual = rows[end].get("round")
+    if type(actual) is int and expected is not None and expected != actual:
+        return f"expected round {expected}, recorded {actual}"
+    return None
+
+
 def check_steps(pr, spec, ctx):
     if not ctx.get("task_dir"):
         return False, "needs --task-dir"
-    ended = set()
-    for line in (read_task_file(ctx, "status.jsonl") or "").splitlines():
-        try:
-            row = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(row, dict) and row.get("event") == "end":
-            ended.add(row.get("step"))
-    missing = [s for s in spec.get("ids", []) if s not in ended]
-    return not missing, (f"no end line for: {', '.join(missing)}" if missing
-                         else f"an end line for each of {', '.join(spec.get('ids', []))}")
+    rows = _jsonl_rows(os.path.join(ctx["task_dir"], "status.jsonl"))
+    ended = {row.get("step") for row in rows if row.get("event") == "end"}
+    missing = [step for step in spec.get("ids", []) if step not in ended]
+    if missing:
+        return False, f"no end line for: {', '.join(missing)}"
+    for step in spec.get("ids", []):
+        problem = plan_round_problem(rows, step) if step in ("plan", "plan-check") else None
+        if problem:
+            return False, f"{step}: {problem}"
+    return True, f"an end line for each of {', '.join(spec.get('ids', []))}"
 
 
 def table(text, heading):
@@ -482,11 +500,15 @@ def record_checks(task_loop, step_id, task_dir, cwd=None):
     else:
         requirements = [(record, record) for record in records] if valid_records else []
     ctx = {"task_dir": task_dir, "cwd": cwd}
-    ended = [r for r in _jsonl_rows(os.path.join(task_dir, "status.jsonl"))
-             if r.get("event") == "end" and r.get("step") == step_id]
-    evidence = str(ended[-1].get("done") or "") if ended else ""
+    rows = _jsonl_rows(os.path.join(task_dir, "status.jsonl"))
+    ended = [i for i, r in enumerate(rows) if r.get("event") == "end" and r.get("step") == step_id]
+    evidence = str(rows[ended[-1]].get("done") or "") if ended else ""
     checks = [{"check": "evidence", "ok": bool(evidence.strip()),
                "evidence": evidence or f"no end line with evidence for {step_id}"}]
+    if step_id in ("plan", "plan-check"):
+        problem = plan_round_problem(rows, step_id)
+        if problem:
+            checks.append({"check": "round", "ok": False, "evidence": problem})
     roles = task_loop.get("roles", {})
     if not valid_records:
         checks.append({"check": "records", "ok": False, "evidence": "unknown or invalid record checks"})

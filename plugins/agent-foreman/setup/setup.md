@@ -4,6 +4,10 @@ Read from `SKILL.md` "Setup": when the person runs
 `/agent-foreman:agent-foreman setup`, asks in words to change a setting, or
 when a check fails.
 
+In a Codex Foreman session, follow the setup and confirmation steps in
+`../terminals/codex.md`. The setup files below define the settings and their
+validation. Ask in chat where they name a Claude question tool.
+
 Settings have three levels, each laid over the one before: the standard
 (`defaults.json` in the agent-foreman skill), the person's
 (`~/.config/agent-foreman/config.json`) and a project's

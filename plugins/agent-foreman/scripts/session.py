@@ -20,12 +20,14 @@ Usage:
   session.py stop|start < hook-input.json
 """
 import datetime
+import hashlib
 import json
 import os
 import re
 import subprocess
 import sys
 
+from adapters.codex import native_id
 from config import state_dir, write_json
 
 AGENT = {"agent-foreman", "agent-foreman:agent-foreman"}  # as a plugin agent, with the plugin's name first
@@ -44,6 +46,21 @@ def project(cwd):
 def record_path(name):
     return os.path.join(state_dir(), "foreman", name.strip("/").replace("/", "-") + ".json")
 
+
+def codex_record_path(cwd):
+    key = hashlib.sha256(os.fsencode(os.path.realpath(cwd))).hexdigest()
+    return os.path.join(state_dir(), "foreman", "codex", f"{key}.json")
+
+
+def record_codex(data):
+    root = os.environ.get("AF_FOREMAN_CHECKOUT")
+    cwd = data.get("cwd")
+    session = native_id(data.get("session_id"))
+    transcript = data.get("transcript_path")
+    if (root and isinstance(cwd, str) and os.path.realpath(cwd) == root
+            and session and isinstance(transcript, str) and os.path.isabs(transcript)):
+        write_json(codex_record_path(root), {"session": session, "transcript": transcript, "cwd": root})
+    return 0
 
 def person_text(entry):
     """What the person typed, or None for tool results, notices and meta lines."""
@@ -98,10 +115,12 @@ def context(saved, name):
 
 
 def main():
-    if len(sys.argv) != 2 or sys.argv[1] not in ("stop", "start"):
+    if len(sys.argv) != 2 or sys.argv[1] not in ("stop", "start", "codex"):
         print(__doc__, file=sys.stderr)
         return 2
     data = json.load(sys.stdin)
+    if sys.argv[1] == "codex":
+        return record_codex(data)
     if data.get("agent_type") not in AGENT or data.get("agent_id"):
         return 0
     cwd = data.get("cwd") or os.getcwd()

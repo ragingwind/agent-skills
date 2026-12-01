@@ -419,14 +419,37 @@ class Codex(unittest.TestCase):
         self.assertNotIn("--no-edit", command)
         self.assertTrue(command.strip().endswith("--dangerously-bypass-hook-trust"), command)
 
+    def test_managed_pane_command(self):
+        clone = self.clone()
+        task = os.path.join(self.home.root, "task")
+        args = ["gpt", "--session-id", "foreman-lead-id", "--task-dir", task, "--managed-turn"]
+        r = run("launch.py", *args, env=self.env, workdir=clone, stdin="")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        items = [row["item"] for row in map(json.loads, r.stdout.splitlines()) if row["type"] == "item.completed"]
+        launch = json.loads(items[-1]["text"])
+        command = launch["argv"]
+        self.assertEqual(command[:2], ["--model", "gpt-5.5"])
+        self.assertIn('approval_policy="on-request"', command)
+        self.assertIn('default_permissions="agent-foreman-lead"', command)
+        permission = next(a for a in command if a.startswith("permissions.agent-foreman-lead="))
+        self.assertIn(json.dumps(os.path.join(os.path.realpath(clone), ".git")) + '="write"', permission)
+        self.assertIn(json.dumps(task) + '="write"', permission)
+        self.assertNotIn("--dangerously-bypass-approvals-and-sandbox", command)
+        self.assertNotIn("-", command)
+        self.assertEqual(launch["alias"], "foreman-lead-id")
+        self.assertEqual(launch["linked"], ["own", "tidy"])
+        r = run("launch.py", *args, "--lock-fd", "7", "--dry-run", env=self.env, workdir=clone)
+        self.assertEqual(r.returncode, 2, r.stdout)
+        self.assertIn("--lock-fd", r.stderr)
+
     def test_resume_finds_codex_own_id(self):
         r = run("launch.py", "gpt", "--resume", "abc-12345", "--dry-run", env={**self.env, "HOME": self.home.root})
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertTrue(r.stdout.split("command: ")[1].startswith("codex resume --model gpt-5.5"))
-        self.assertTrue(r.stdout.strip().endswith("--last"), r.stdout)  # no record yet: the folder's last session
-        self.home.write("state/agent-foreman/sessions/abc-12345.json", {"session_id": "019a-real"})
+        self.assertEqual(r.returncode, 3, r.stderr)
+        self.assertIn("abc-12345", r.stderr)
+        self.assertNotIn("--last", r.stdout)
+        self.home.write("state/agent-foreman/sessions/abc-12345.json", {"session_id": "019a0000-1234-7000-8000-000000000001"})
         r = run("launch.py", "gpt", "--resume", "abc-12345", "--dry-run", env=self.env)
-        self.assertTrue(r.stdout.strip().endswith("--dangerously-bypass-hook-trust 019a-real"), r.stdout)
+        self.assertTrue(r.stdout.strip().endswith("--dangerously-bypass-hook-trust 019a0000-1234-7000-8000-000000000001"), r.stdout)
 
     def test_prompt_mode_reads_json_lines(self):
         clone = self.clone()

@@ -5,6 +5,7 @@ import os
 import re
 import shlex
 import subprocess
+import uuid
 
 from .base import PLUGIN, NoTranscript
 
@@ -27,6 +28,49 @@ def _state():
 
 def alias_path(alias):
     return os.path.join(_state(), "sessions", f"{alias}.json")
+
+
+def model_catalog():
+    """Visible model IDs reported by the user's Codex installation."""
+    try:
+        output = subprocess.run([EXECUTABLE, "debug", "models"], capture_output=True, text=True,
+                                check=True, timeout=10)
+        data = json.loads(output.stdout)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return []
+    models = data.get("models") if isinstance(data, dict) else None
+    if not isinstance(models, list):
+        return []
+    return list(dict.fromkeys(model["slug"] for model in models
+                              if isinstance(model, dict) and model.get("visibility") == "list"
+                              and isinstance(model.get("slug"), str) and model["slug"]))
+
+def native_id(value):
+    try:
+        return str(uuid.UUID(value)) if isinstance(value, str) else None
+    except ValueError:
+        return None
+
+
+def resume_id(alias, cwd=None):
+    known = _alias(alias) if ALIAS.fullmatch(alias) else {}
+    if known.get("cwd") and cwd and os.path.realpath(known["cwd"]) != os.path.realpath(cwd):
+        raise ValueError(f"Codex session {alias} belongs to another checkout")
+    session = native_id(known.get("session_id"))
+    if session:
+        return session
+    session = native_id(alias)
+    transcript = _session_file(session, _sessions(None)) if session else None
+    if transcript:
+        with open(transcript, encoding="utf-8") as stream:
+            first = json.loads(stream.readline())
+        metadata = first.get("payload", {}) if isinstance(first, dict) else {}
+        folder = metadata.get("cwd") if isinstance(metadata, dict) else None
+        if isinstance(first, dict) and first.get("type") == "session_meta" and isinstance(folder, str):
+            if cwd and os.path.realpath(folder) != os.path.realpath(cwd):
+                raise ValueError(f"Codex session {alias} belongs to another checkout")
+            return session
+    raise ValueError(f"no recorded Codex session for {alias}")
 
 
 def record_session(alias, data):
@@ -89,7 +133,7 @@ def _hooks(scripts, no_edit):
 
 
 def command(cfg, profile_name, name=None, session_id=None, bundle=None, environ=None,
-            print_mode=False, no_edit=False, resume=None, plugin_dirs=()):
+            print_mode=False, no_edit=False, resume=None, plugin_dirs=(), managed_dir=None):
     """Return (argv, variables to set, variable names to clear). In print mode
     Codex answers one prompt read from stdin and prints JSON lines (`codex exec
     --json`). Either way it runs in the folder it is started in, its own clone.
@@ -97,7 +141,7 @@ def command(cfg, profile_name, name=None, session_id=None, bundle=None, environ=
     Codex takes no session name or id at its start. The id the foreman chose
     goes in AF_SESSION_ALIAS, and the SessionStart hook keeps Codex's own id
     under it, so last_answers and `resume` find the session by the foreman's
-    id; `resume` without that record continues the folder's last session.
+    id. A missing record fails before invoking Codex.
     `no_edit` denies the edit tool, and `gh pr merge` is always denied, both
     through the PreToolUse hook (hook.py guard). Its shell commands run in a
     plain shell with the environment launch.py gave it: a login shell would
@@ -108,18 +152,30 @@ def command(cfg, profile_name, name=None, session_id=None, bundle=None, environ=
     scripts = os.path.join(bundle, "scripts") if bundle else SCRIPTS
     argv = [EXECUTABLE]
     if print_mode:
-        argv += ["exec", "--json"]
+        argv += ["exec", "resume", "--json"] if resume else ["exec", "--json"]
     elif resume:
         argv.append("resume")
     argv += ["--model", profile["model"]]
-    if cfg["launch"]["permission"] == "bypass":
+    if managed_dir:
+        git_dir = _toml(os.path.join(os.getcwd(), ".git"))
+        evidence = _toml(managed_dir)
+        network = "true" if cfg["launch"]["permission"] == "bypass" else "false"
+        permissions_profile = (
+            '{extends=":workspace",filesystem={'
+            f'{git_dir}="write",{evidence}="write"'
+            f'}},network={{enabled={network}}}}}'
+        )
+        approval = "never" if print_mode else "on-request"
+        argv += ["-c", 'default_permissions="agent-foreman-lead"', "-c", f'approval_policy="{approval}"',
+                 "-c", f"permissions.agent-foreman-lead={permissions_profile}"]
+    elif cfg["launch"]["permission"] == "bypass":
         argv.append("--dangerously-bypass-approvals-and-sandbox")
     argv += ["-c", "allow_login_shell=false"] + _hooks(scripts, no_edit)
-    if resume and not print_mode:
-        found = _session_file(resume, _sessions(None))
-        known = _alias(resume).get("session_id")
-        argv += [known] if known else ([resume] if found else ["--last"])
-    alias = None if print_mode else (resume or session_id)
+    if resume:
+        argv.append(resume_id(resume, cwd=os.getcwd()))
+    if managed_dir and print_mode:
+        argv.append("-")  # read the prompt from stdin for both a new and resumed turn
+    alias = None if print_mode and not managed_dir else (resume or session_id)
     env = {"AF_SESSION_ALIAS": alias} if alias else {}
     clear = set() if alias else {"AF_SESSION_ALIAS"}
     return argv, env, clear

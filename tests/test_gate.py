@@ -290,6 +290,28 @@ class Record(unittest.TestCase):
         self.assertEqual([c["check"] for c in self.record("verify", self.repo)["checks"]],
                          ["evidence", "record:focused-tests", "record:smoke", "record:scenario-run"])
 
+    def test_new_plan_handoff_invalidates_the_old_approval(self):
+        loop = task_loop(difficulty="high")
+        rows = [
+            {"step": "plan", "event": "end", "round": 1, "to": "plan-check", "done": "first plan"},
+            {"step": "plan-check", "event": "end", "round": 1, "outcome": "go", "done": "approved first"},
+            {"step": "plan", "event": "start", "round": 2},
+            {"step": "plan", "event": "end", "round": 2, "to": "plan-check", "done": "second plan"},
+            {"step": "plan-check", "event": "stop", "round": 2, "done": "waiting"},
+        ]
+        def verify(expected):
+            self.home.write("task/status.jsonl", "".join(json.dumps(row) + "\n" for row in rows))
+            actual = self.record("plan-check", loop=loop)
+            self.assertEqual(actual["ok"], expected, actual)
+            result = gate.check_steps(None, {"ids": ["plan", "plan-check"]}, {"task_dir": self.task})
+            self.assertEqual(result[0], expected, result)
+
+        verify(False)
+        rows.append({"step": "plan-check", "event": "end", "round": 1, "outcome": "go", "done": "stale"})
+        verify(False)
+        rows[-1].update(round=2, done="approved second")
+        verify(True)
+
     def test_no_evidence_no_pass(self):
         r = self.record("plan")
         self.assertFalse(r["ok"])
