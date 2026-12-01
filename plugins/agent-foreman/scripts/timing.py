@@ -33,10 +33,16 @@ def delta(end, start):
 
 def workflow_steps(task_loop):
     task_loop = task_loop if isinstance(task_loop, dict) else {}
-    return {step["id"]: {"stage": step["stage"], "actor": step["actor"], "phase": phase}
-            for phase in ("work", "check") if isinstance(task_loop.get(phase, []), list)
-            for step in task_loop.get(phase, [])
-            if isinstance(step, dict) and all(isinstance(step.get(key), str) for key in ("id", "stage", "actor"))}
+    steps = {}
+    for phase in ("work", "check"):
+        entries = task_loop.get(phase, [])
+        if not isinstance(entries, list):
+            continue
+        for step in entries:
+            if not isinstance(step, dict) or not all(isinstance(step.get(key), str) for key in ("id", "stage", "actor")):
+                continue
+            steps[step["id"]] = {"stage": step["stage"], "actor": step["actor"], "phase": phase}
+    return steps
 
 
 @dataclass
@@ -50,7 +56,7 @@ class Step:
     started: float | None = None
     ended: float | None = None
     state: str = "pending"
-    launch: str = ""
+    launch_id: str = ""
     agent: str = ""
     profile: str = ""
     harness: str = ""
@@ -113,14 +119,14 @@ class Timing:
             self.cancel(row, at)
 
     def cancel(self, row, at):
-        agent, launch = row.get("agent"), row.get("launch_id")
-        if row["event"] == "task-cancelled" or not (agent or launch):
+        agent, launch_id = row.get("agent"), row.get("launch_id")
+        if row["event"] == "task-cancelled" or not (agent or launch_id):
             self.cancelled = True
             for step in list(self.live.values()):
                 self.close(step, at, "cancelled")
             return
         for step in self.live.values():
-            matches = step.launch == launch if launch else step.agent == agent
+            matches = step.launch_id == launch_id if launch_id else step.agent == agent
             if matches and at >= step.updated and step.state in ("running", "waiting"):
                 self.touch(step, at)
                 self.block(step, at, {"reason": "agent-cancelled", "evidence": "status.jsonl"})
@@ -186,7 +192,7 @@ class Timing:
             if row.get("agent"):
                 step.agent = row["agent"]
             if row.get("launch_id"):
-                step.launch = row["launch_id"]
+                step.launch_id = row["launch_id"]
             if event == "start" or not step.problem or step.problem["reason"] in (
                 "blocked", "permission-requested", "input-needed",
             ):
@@ -200,8 +206,8 @@ class Timing:
     def role_run(self, row, at):
         name = row.get("step")
         step = self.live.get(name) if isinstance(name, str) else None
-        launch = row.get("launch_id")
-        if not launch:
+        launch_id = row.get("launch_id")
+        if not launch_id:
             return
         if row["event"] == "role-run-start":
             if not isinstance(name, str) or not name:
@@ -214,12 +220,15 @@ class Timing:
                 return
             step = self.open_step(name, row.get("round"), at, actor=row.get("role"))
             step.state, step.problem = "running", None
-            step.launch, step.agent = launch, row.get("agent", "")
+            step.launch_id, step.agent = launch_id, row.get("agent", "")
             step.profile, step.harness = row.get("profile", ""), row.get("harness", "")
             self.touch(step, at)
-        elif step is None and not name:
-            step = next((s for s in self.live.values() if s.launch == launch), None)
-        if row["event"] == "role-run-end" and step is not None and step.launch == launch:
+            return
+        if row["event"] != "role-run-end":
+            return
+        if step is None and not name:
+            step = next((s for s in self.live.values() if s.launch_id == launch_id), None)
+        if step is not None and step.launch_id == launch_id:
             self.touch(step, at)
             if row.get("ok"):
                 step.state, step.problem = "pending", None
@@ -230,11 +239,11 @@ class Timing:
                 self.block(step, at, problem)
 
     def activity(self, row, at):
-        launch = row.get("launch_id")
-        step = next((s for s in self.live.values() if s.launch and s.launch == launch), None)
+        launch_id = row.get("launch_id")
+        step = next((s for s in self.live.values() if s.launch_id and s.launch_id == launch_id), None)
         agent = row.get("agent")
         if step is None and isinstance(agent, str) and agent:
-            candidates = [s for s in self.live.values() if not s.launch and (
+            candidates = [s for s in self.live.values() if not s.launch_id and (
                 (s.actor == "lead" and agent == (s.agent or self.task)) or
                 (s.actor and re.fullmatch(re.escape(s.actor) + r"-\d+", agent))
             )]

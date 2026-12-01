@@ -261,7 +261,18 @@ def role_event(env, meta, event, at, out, **fields):
     try:
         append(path, entry)
     except OSError:
-        pass  # The prompt and result still run when the status journal is unavailable.
+        pass
+
+
+def _role_failure(harness, result, stderr):
+    if harness == "claude":
+        limit = CLAUDE_LIMIT.search(str(result or "")) or CLAUDE_LIMIT.search(stderr)
+        if limit:
+            fields = {"reason": "usage-limit", "limit_period": limit[1].lower()}
+            if limit[2]:
+                fields["resets"] = limit[2]
+            return fields
+    return {"reason": "role-failed"}
 
 
 def run_once(adapter, argv, env, prompt_file, out, meta=None, lock_fd=None):
@@ -289,15 +300,7 @@ def run_once(adapter, argv, env, prompt_file, out, meta=None, lock_fd=None):
         error = f"exit {proc.returncode} after a result: {stderr[-300:]}"
     else:
         error = (summary["result"] or stderr)[-300:]
-    fields = {}
-    if not ok:
-        fields["reason"] = "role-failed"
-        if (meta or {}).get("harness") == "claude":
-            limit = CLAUDE_LIMIT.search(str(summary.get("result") or "")) or CLAUDE_LIMIT.search(stderr)
-            if limit:
-                fields.update(reason="usage-limit", limit_period=limit[1].lower())
-                if limit[2]:
-                    fields["resets"] = limit[2]
+    fields = {} if ok else _role_failure((meta or {}).get("harness"), summary.get("result"), stderr)
     role_event(env, meta, "role-run-end", ended, out, ok=ok, **fields)
     print(json.dumps({"ok": ok, "session_id": summary["session_id"], "cost": summary["cost"],
                       "denials": len(summary["denials"]), "out": os.path.abspath(out), "verdict": verdict,

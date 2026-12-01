@@ -39,10 +39,11 @@ Usage:
 machine to expand. `note` writes to
 --file, or to AF_STATUS_FILE. `read` reads every task's status file on the
 project's machines (one SSH call per remote machine) and prints, per task:
-the last stage line with its step, the last heartbeat and its agent, the
-minutes since the last line, and `stalled` when that is more than --stall
-minutes (default: the settings' ops.stall_minutes) and the lead is not at a
-stop point. Per machine it also prints the free disk space of the home
+the last stage line with its step, the last heartbeat and its agent, and
+the minutes since the last update. `stalled` tracks inactivity of active
+steps. For legacy records without role attribution it uses the task's last
+update and stop state. The default threshold is the settings'
+ops.stall_minutes. Per machine it also prints the free disk space of the home
 directory's disk, `low` under the settings' ops.disk_min_free_gb. It also
 reports measured step and stage times and each actionable wait. `watch`
 waits on the task journal and prints one alert as soon as it is actionable.
@@ -219,7 +220,7 @@ def watch_task(path, stall_seconds, ignored):
     timing = Timing(workflow_steps(load_loop(path)), os.path.basename(os.path.dirname(path)))
     generation = ""
 
-    def pending(now):
+    def next_alert(now):
         for due, alert in timing.attention(stall_seconds, now):
             alert["alert_id"] = f"{generation}:{alert['alert_id']}"
             if alert["alert_id"] not in ignored:
@@ -228,7 +229,7 @@ def watch_task(path, stall_seconds, ignored):
 
     def wake_after():
         now = time.time()
-        deadline, _ = pending(now)
+        deadline, _ = next_alert(now)
         return None if deadline is None else max(0, deadline - now)
 
     cleanup_on_signal()
@@ -240,7 +241,7 @@ def watch_task(path, stall_seconds, ignored):
                 timing.add(event["entry"])
             elif event["event"] == "checkpoint":
                 now = time.time()
-                deadline, alert = pending(now)
+                deadline, alert = next_alert(now)
                 if deadline is not None and deadline <= now:
                     print(json.dumps(alert, ensure_ascii=False), flush=True)
                     return 0
@@ -248,8 +249,7 @@ def watch_task(path, stall_seconds, ignored):
 
 
 def read_machine(label, repo, saved):
-    """{"tasks": {task: [lines]}, "free_gb": n} from one machine. `saved`:
-    herdr machines, label -> info."""
+    """Read each task's journal lines and loop steps, the machine clock, and free disk."""
     root = project_root(repo, label)
     if label == LOCAL:
         argv = [sys.executable, "-c", READER, root]

@@ -15,6 +15,7 @@ from events import append
 from timing import parse_time
 
 QUIET_SECONDS = 60
+HEARTBEAT_LOOKBACK_BYTES = 64 * 1024
 EVENTS = {"post": "heartbeat", "stop": "turn-end", "start": "session-start",
           "prompt": "turn-start", "permission": "permission-requested", "input": "input-needed"}
 
@@ -37,7 +38,7 @@ def recent_heartbeat(path, entry):
             return False
         with open(path, "rb") as journal:
             size = journal.seek(0, os.SEEK_END)
-            journal.seek(max(0, size - 65536))
+            journal.seek(max(0, size - HEARTBEAT_LOOKBACK_BYTES))
             recent = journal.read().splitlines()
     except FileNotFoundError:
         return False
