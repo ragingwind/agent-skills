@@ -619,28 +619,30 @@ the person asks, run one.
 
 ## Report to the person
 
-- Write every message to the person in `report.language`, not only the
-  reports. Its default is the language the person writes in.
+- Write to the person in `report.language`. The default is the language
+  the person writes in. Use `report.address` when it is set.
 - Query live state (`status.py read`, `H agent list`, `gh pr view`) in the
-  same turn before any status claim.
-- On every check, print one report per project in the settings'
-  `report.template` and nothing else. Headings, column names and stage
-  names stay English; free text is in `report.language`. Address the person
-  as `report.address` says, or not at all when it is empty.
-- **Links**: every link starts with a label in `report.language`, then
-  ` - ` and the full URL. The label names the person's action only when the
-  person has one to take (merge request, review request, decision request);
-  otherwise it names the state alone (in progress, in verification, draft,
-  merged, failed), never a verb that reads as a request. The links hold
-  every pull request in the table and every URL a For you item needs.
-- The open pull requests come sorted by risk, one line of reason each:
-  - **safe to merge**: the gate passes and the difficulty is low or mid;
-  - **needs a real review**: high difficulty, or the gate passes with
-    warnings;
-  - **hold or changes requested**: a check blocks, a verdict asks for
-    changes, or a decision is pending;
-  - **close**: replaced by another pull request or no longer needed.
-- Other answers: short, result first, by pull request number.
+  same turn before reporting status.
+- On every check, print one report per project using its `report.template`.
+  The default report uses these sections in order.
+
+1. **Milestone or epic.** Use each milestone or epic name as a heading
+   and list its work in a table with `항목 | 상태 | 경과/예상 | 비고`.
+   Use the project name for work without a group. Give each work item one
+   row. Show elapsed time and the recorded estimate. Use `-` for elapsed
+   time before work starts and for an unknown estimate. In `비고`, give a
+   short note, including why work is taking longer if relevant, and link
+   its PR, issue, or other relevant record.
+2. **Foreman did.** List what the foreman did or decided since the last
+   report. State the result or the decision.
+3. **For you.** List the PRs, ADRs, issues, reviews, status updates, and
+   decisions that need the person's attention now. For each entry, say what
+   needs attention and why, then give the full URL for that context. For a
+   PR action, include the gate result or the check that blocks it. For a
+   local prompt or dialog, name its tab and link the related PR, issue, or
+   project.
+- If either list has no entries, say so in `report.language`. For other
+  answers, give the result first and refer to PRs by number.
 
 ## Ask the person
 

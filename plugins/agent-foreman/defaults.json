@@ -481,7 +481,7 @@
   "report": {
     "language": "the person's language",
     "address": "",
-    "template": "## Status {time} UTC · {project}\n{machines: one line per machine: label, working/blocked/idle counts, free disk (marked low under the floor)}\n| Tab | Issue / PR | Stage | Waiting on | Note |\n| --- | --- | --- | --- | --- |\n| <machine>:<tab> | #<issue> / #<PR> | <stage> | none · reviewer · CI · owner decision · owner merge | <under 30 characters> |\n**Pull requests for you** (risk-sorted; high-difficulty merges are yours):\n- Safe to merge: <#PR — one-line reason>\n- Needs a real review: <#PR — one-line reason>\n- Hold or changes requested: <#PR — one-line reason>\n- Close: <#PR — one-line reason>\n**For you**: <the person's actions with the tab: permission prompts, open dialogs, merges, decisions, setup; or \"none\">\n**Foreman did**: <what the foreman unblocked, merged or cleaned since the last report, or \"none\">\n**Links**:\n- <label in report.language: the person's action when there is one (merge request, review request, decision request), otherwise the state alone (in progress, in verification, draft, merged, failed)> #<N> - <the full URL>; one line per pull request in the table and per URL a For you item needs"
+    "template": "# <마일스톤/에픽 이름 또는 그룹이 없는 작업의 프로젝트 이름>\n\n| 항목 | 상태 | 경과/예상 | 비고 |\n| --- | --- | --- | --- |\n| <작업 이름> | <현재 상태> | <경과/예상 시간> | <짧은 맥락과 관련 URL> |\n\n# Foreman did\n- <이전 보고 이후 Foreman이 한 일 또는 내린 결정>\n\n# For you\n- <지금 확인하거나 결정할 내용과 이유> - <관련 기록의 전체 URL>"
   },
   "ops": {
     "check_minutes": 10,
