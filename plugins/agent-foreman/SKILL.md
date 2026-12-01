@@ -473,14 +473,21 @@ when recording status. By default both steps belong to the `test` stage.
    answer whole, once. The merge gate counts the role's verdict only when
    that comment is there. On exit 1, tell the person what it printed.
 
-When all enabled steps print `stop`, run the merge gate. If a step sends the
-task back, copy the
-findings (the `must-fix`, `should-fix` and `mismatch` lines with their
-evidence) to `<task folder>/reviews/findings-r<round>.md` and send the lead
-one line: "Read <that file> and go back to <step> with --round <next round>."
-When the two name different steps, send the earlier one in the build
-session. After the lead is ready again, start only the roles whose verdict
-check the merge gate lists as blocked.
+For a task whose saved loop uses the default must-fix-only policy, record
+the Redteam review's unresolved should-fix and could items using "Follow-up
+issue" in `loop.md`. Do this for an approval as well as a request for changes.
+Use the same issue the lead linked for its pair findings when one exists.
+
+When all enabled steps print `stop`, run the merge gate. When a step sends
+the task back, copy the blocking findings with their evidence to
+`<task folder>/reviews/findings-r<round>.md`. With the default must-fix-only
+policy, route Redteam must-fix findings and the QA failures or mismatches
+that require another pass. For older snapshots and custom checks, route
+findings according to the task's saved prompts and outcomes.
+Tell the lead which file to read, which step to return to, and the next
+`--round`. When two checks name different steps, send the earlier one in
+the build session. After the lead is ready again, start only the roles
+whose verdict check remains blocked.
 
 A `not run` full test because the disk was under the floor (`fulltest.py:
 not run`) is not QA's finding: free space on the machine and start QA
@@ -490,8 +497,8 @@ These go to the person instead, with the answer's lines: no verdict, an
 `environment` mismatch, any other `not run` test (other than `no full test
 command`), or a failure that also fails on the base. When the person says
 to merge anyway, run the merge gate with `--skip verdict:<role>` for that
-role only and log the person's words. After 3 rounds that still find
-something, stop and ask the person, with the open findings.
+role only and log the person's words. After 3 rounds that still have
+blocking findings, stop and ask the person about those findings.
 
 ### Merge gate
 

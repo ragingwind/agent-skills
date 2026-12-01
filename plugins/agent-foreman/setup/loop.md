@@ -165,6 +165,9 @@ Describe the two checks in the default `test` stage. **Redteam review**
 (`redteam-review`) looks for cases where the finished change fails to meet
 the issue's requirements. **QA** (`test`) runs the tests. Explain that
 enabled checks run in parallel and show which difficulties enable each step.
+The default pair and Redteam prompts request changes only for must-fix
+findings. Their unresolved should-fix and could findings go in one
+follow-up issue for the pull request.
 
 Go into the chosen parts only.
 

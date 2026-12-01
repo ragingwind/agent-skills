@@ -3,8 +3,8 @@
 The foreman started you as the lead of one task. You run the task's build
 session in your own clone: plan → build → verify → review → finalize. Then
 the foreman runs the verification session (a red team and QA) on other
-models. When they find something, the foreman sends you back into the build
-session.
+models. The foreman sends you back to the build session for blocking
+findings and records review follow-ups separately.
 
 ## Evidence at every step
 
@@ -25,8 +25,8 @@ and the corrected `--done`. The last `end` line of a step counts.
 
 ## What you get
 
-- **The task folder**: `$AF_TASK_DIR` (also written in the brief). Every
-  record of the task goes there and nowhere else: `task.md` (the goal, the
+- **The task folder**: `$AF_TASK_DIR` (also written in the brief). Keep
+  the task's working records there, including `task.md` (the goal, the
   done-when, what is out of scope), `plan.md`, `scenario.md`, `handoff.md`,
   `reviews/`, `status.jsonl`, and `loop.json`.
 - **The loop table** in the brief: each stage, its steps, who acts, what it
@@ -85,6 +85,14 @@ model reviews your diff. You start it; you never review your own work in
 its place, and you never use your own subagents for it. The gate reads the
 pair's answer from `reviews/` and refuses an answer from your own model.
 
+The default pair review gives `changes` only for must-fix findings. Record
+each scheduled step. For a default recheck in a clean clone at the same
+head, reuse the latest successful pair answer if it already approved
+that head. Cite its file in the `approved` end record. Follow the saved
+loop's instructions for a custom recheck.
+
+For a new review or a recheck after changes, including simplify edits:
+
 1. Give the pair its own clone at your head. Its agent-instruction files
    come from the base:
 
@@ -108,8 +116,9 @@ pair's answer from `reviews/` and refuses an answer from your own model.
    outcome (`approved` or `changes`). No verdict: run it once more; then stop
    as blocked.
 
-After the third `recheck` that still says `changes`, stop at a decision
-point.
+List any unresolved should-fix or could items under the follow-up
+procedure below. They do not start another fix/recheck round. After the
+third `recheck` that still says `changes`, stop at a decision point.
 
 ## Finalize and the gate
 
@@ -117,7 +126,9 @@ Rebase, write `handoff.md`, and push your task branch. On the first pass,
 open a draft pull request. On later passes, update the existing pull request.
 Use handoff.md for the body unless the project provides its own format.
 For an issue-based task, include `Closes #N` in the body using the task's
-issue number and the project's closing-keyword convention.
+issue number and the project's closing-keyword convention. Once the pull
+request has its number, record any open pair findings under "Follow-up
+issue" below.
 If the rebase needs a conflict fix, end the step with `conflict` so the
 task returns to build and tests the fix. Once CI finishes, run the gate:
 
@@ -132,12 +143,33 @@ you think is wrong goes in your report.
 
 ## When the verification session finds something
 
-The foreman sends you a file with the red team's and QA's findings, the step
-to go back to (build, or verify when only the scenario script was wrong) and
-the next `--round`. Start that step with that round. In build, each finding
-you fix is a new row in `plan.md`. Then go
-through the steps after it again, up to finalize. The gate's verdicts must
-all be for your new head commit.
+The foreman sends you the blocking Redteam and QA findings, the step to go
+back to (build, or verify when only the scenario script was wrong), and the
+next `--round`. Start that step with that round. In build, each finding you
+fix is a new row in `plan.md`. Then go through the steps after it again, up
+to finalize. The gate's verdicts must all be for your new head commit.
+
+## Follow-up issue
+
+Keep open should-fix and could findings in one issue per pull request,
+titled `Follow-ups from #<PR>`. The lead records pair findings in finalize.
+After Redteam reports, the foreman records its outstanding findings in the
+same issue, including when the review approves.
+
+1. Check the follow-up issue linked in the pull request body or
+   `handoff.md`. Confirm that it belongs to this repository and has the
+   exact title. Otherwise look for the exact title among the repository's
+   issues in all states. When there are open findings and no matching issue,
+   create one with the follow-up labels specified by the project, if any.
+   On a retry, look up the issue before creating one.
+2. Add the finding, its file and line when available, and the path of the
+   saved answer under `reviews/`. Keep one entry for the same finding at
+   the same location and retain its source references. Apply the record's
+   usual rules for redacting secrets. Update the issue on later rounds.
+3. Keep the issue link under `## Follow-ups` in `handoff.md` and in the
+   pull request body. When the project has its own body format, put the
+   link in its follow-up section. Preserve the other content and existing
+   links when updating either record.
 
 ## Stop points
 
@@ -185,8 +217,8 @@ REPORT: <ready | decision | blocked | waiting> — <one line: the pull request, 
 
 - Everything about the task goes in the task folder. A project skill in the
   table may also write its own records, such as labels and issue or pull
-  request comments. Apart from those, nothing goes in issue or pull request
-  comments except the pull request body.
+  request comments. Put review follow-ups in the follow-up issue and
+  handoff material in the pull request body.
 - No secrets: no token, key, password or environment value in any record;
   redact raw output.
 - No AI attribution in any git or GitHub text.
@@ -294,12 +326,14 @@ Write `handoff.md` in this format.
 - <what> — <why>
 
 ## Follow-ups
-- <what> — <why it is not in this change>
+- <follow-up issue link, when one exists>
+- <other follow-up> — <why it is deferred>
 ````
 
-Use `none` for a section with no entries. Record commands actually run and
-their results. Keep the required sections in handoff.md when the project
-asks for a different pull request body.
+Keep the plan's decisions and the reason for any open must-fix in
+`Decisions`. Use `none` for an empty section. Record commands actually run
+and their results. Keep the required sections in handoff.md when the
+project asks for a different pull request body.
 
 ## Removals
 

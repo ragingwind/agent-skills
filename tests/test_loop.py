@@ -575,6 +575,32 @@ class Prompt(unittest.TestCase):
         self.assertIn("Review the diff from abc1234 to HEAD: only the fixes and the clean-up since your last review, "
                       f"whose answer is {os.path.join(self.task, 'reviews', 'pair-1-1.json')}", text)
 
+    def test_default_reviews_request_changes_only_for_must_fix_findings(self):
+        self.home.write("task/reviews/pair-1-1.json", {
+            "result": "- should-fix: duplicated setup in runner.py:12\n\nVerdict: approved"
+        })
+        self.home.write("task/reviews/pair-1-1.meta.json", {
+            "role": "pair", "agent": "pair-1", "head": self.head, "ok": True,
+            "ended": "2026-11-14T01:00:00.000000Z",
+        })
+        for step in ("review", "recheck", "redteam-review"):
+            with self.subTest(step=step):
+                r = self.prompt("--step", step, "--task-dir", self.task)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                with open(json.loads(r.stdout)["prompt"]) as f:
+                    prompt = f.read()
+                self.assertIn("Give `Verdict: changes` only when a must-fix remains", prompt)
+                self.assertIn("otherwise give `Verdict: approved`", prompt)
+                for criterion in ("done-when", "behavior bug", "isolation hole", "lost data",
+                                  "weakened test", "explicit project rule", "`outside the goal:`"):
+                    self.assertIn(criterion, prompt)
+                self.assertNotIn("must-fix or should-fix", prompt)
+                if step in ("review", "recheck"):
+                    self.assertIn("apply the same severity rules as for other findings", prompt)
+                if step == "recheck":
+                    self.assertIn("Recheck earlier must-fix findings", prompt)
+                    self.assertIn("check that cleanup preserved behavior", prompt)
+
     def test_check_roles_and_a_second_agent(self):
         out = json.loads(self.prompt("--step", "test", "--task-dir", self.task).stdout)
         with open(out["prompt"]) as f:
