@@ -2,6 +2,7 @@
 """Install Agent Foreman commands for the current user."""
 
 import argparse
+from contextlib import contextmanager
 import fcntl
 import json
 import os
@@ -11,10 +12,33 @@ import subprocess
 import sys
 import tempfile
 
-SKILL = Path(__file__).resolve().parent
+GITHUB_REPO = "ragingwind/agent-skills"
+PLUGIN = Path("plugins/agent-foreman")
+MARKETPLACE = Path(".claude-plugin/marketplace.json")
 LABELS = {"codex": "Codex", "claude": "Claude Code"}
 MARKER = ".foreman-user-install"
 LAUNCHER_HEADER = b"#!/usr/bin/env python3\n# Installed by Agent Foreman.\n"
+
+
+@contextmanager
+def source_checkout():
+    script = Path(__file__).resolve()
+    skill = script.parent.parent
+    repository = skill.parent.parent
+    if script == repository / PLUGIN / "scripts/install.py" and (repository / MARKETPLACE).is_file():
+        yield repository, str(repository)
+        return
+
+    if not shutil.which("git"):
+        raise ValueError("Git is required to download Agent Foreman")
+    with tempfile.TemporaryDirectory(prefix="agent-foreman-source-") as directory:
+        repository = Path(directory) / "agent-skills"
+        subprocess.run(
+            ["git", "clone", "--quiet", "--depth", "1", "--branch", "main",
+             f"https://github.com/{GITHUB_REPO}.git", str(repository)],
+            check=True,
+        )
+        yield repository, GITHUB_REPO
 
 
 def select_harnesses():
@@ -40,7 +64,7 @@ def check_launcher_destination(path):
             raise ValueError(f"{path} already contains a command managed by another installer")
 
 
-def install_launchers(bin_dir, launchers):
+def install_launchers(skill, bin_dir, launchers):
     bin_dir.mkdir(parents=True, exist_ok=True)
     with (bin_dir / ".agent-foreman-install.lock").open("a") as lock:
         fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
@@ -50,7 +74,7 @@ def install_launchers(bin_dir, launchers):
             staging = Path(directory)
             for path in launchers:
                 staged = staging / path.name
-                shutil.copyfile(SKILL / "lib" / "bin" / path.name, staged)
+                shutil.copyfile(skill / "lib" / "bin" / path.name, staged)
                 staged.chmod(0o755)
             for path in launchers:
                 (staging / path.name).replace(path)
@@ -61,14 +85,14 @@ def check_codex_destination(path):
         raise ValueError(f"{path} already contains a skill managed by another installer")
 
 
-def install_codex(path):
+def install_codex(skill, path):
     path.parent.mkdir(parents=True, exist_ok=True)
     with (path.parent / ".agent-foreman-install.lock").open("a") as lock:
         fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
         check_codex_destination(path)
         with tempfile.TemporaryDirectory(prefix=".agent-foreman-", dir=path.parent) as directory:
             staged, previous = Path(directory) / "skill", Path(directory) / "previous"
-            shutil.copytree(SKILL, staged, ignore=shutil.ignore_patterns(".claude-plugin", "__pycache__", "*.pyc"))
+            shutil.copytree(skill, staged, ignore=shutil.ignore_patterns(".claude-plugin", "__pycache__", "*.pyc"))
             (staged / MARKER).touch()
             if path.exists():
                 path.rename(previous)
@@ -81,15 +105,14 @@ def install_codex(path):
     print(f"Installed Codex skill at {path}")
 
 
-def install_claude():
-    repository = SKILL.parents[1]
-    marketplace = json.loads((repository / ".claude-plugin" / "marketplace.json").read_text())["name"]
+def install_claude(repository, marketplace_source):
+    marketplace = json.loads((repository / MARKETPLACE).read_text())["name"]
     configured = subprocess.run(["claude", "plugin", "marketplace", "list", "--json"],
                                 capture_output=True, text=True, check=True)
     if any(entry["name"] == marketplace for entry in json.loads(configured.stdout)):
         plugin_args = [f"agent-foreman@{marketplace}"]
     else:
-        plugin_args = ["agent-foreman", "--marketplace", str(repository)]
+        plugin_args = ["agent-foreman", "--marketplace", marketplace_source]
     subprocess.run(["claude", "plugin", "install", *plugin_args, "--scope", "user"], check=True)
 
 
@@ -97,6 +120,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--harness", choices=LABELS, action="append", help="choose a harness, repeat for both")
     args = parser.parse_args(argv)
+    if not args.harness and __file__ == "<stdin>":
+        parser.error("use --harness codex or --harness claude when reading the installer from stdin")
     try:
         selected = list(dict.fromkeys(args.harness or select_harnesses()))
         for harness in selected:
@@ -110,10 +135,13 @@ def main(argv=None):
         destination = home / ".agents" / "skills" / "agent-foreman"
         if "codex" in selected:
             check_codex_destination(destination)
-            install_codex(destination)
-        if "claude" in selected:
-            install_claude()
-        install_launchers(bin_dir, launchers)
+        with source_checkout() as (repository, marketplace_source):
+            skill = repository / PLUGIN
+            if "codex" in selected:
+                install_codex(skill, destination)
+            if "claude" in selected:
+                install_claude(repository, marketplace_source)
+            install_launchers(skill, bin_dir, launchers)
         print("Installed commands for your user.")
         for path in launchers:
             print(f"  {path}")

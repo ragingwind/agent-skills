@@ -6,6 +6,7 @@ from io import StringIO
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -14,7 +15,7 @@ from unittest.mock import patch
 
 from helpers import ROOT
 
-INSTALLER = Path(ROOT) / "plugins" / "agent-foreman" / "install.py"
+INSTALLER = Path(ROOT) / "plugins" / "agent-foreman" / "scripts" / "install.py"
 spec = importlib.util.spec_from_file_location("foreman_install", INSTALLER)
 installer = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(installer)
@@ -97,6 +98,64 @@ class TestInstall(unittest.TestCase):
         self.assertFalse(self.skill.exists())
         self.assertFalse((self.bin / "codex-foreman").exists())
 
+    def test_downloaded_installer_uses_a_temporary_checkout_and_durable_marketplace(self):
+        git_command = None
+
+        def run_cli(command, **kwargs):
+            nonlocal git_command
+            if command[0] == "git":
+                git_command = command
+                checkout = Path(command[-1])
+                shutil.copytree(INSTALLER.parents[1], checkout / "plugins" / "agent-foreman")
+                marketplace = checkout / ".claude-plugin" / "marketplace.json"
+                marketplace.parent.mkdir()
+                shutil.copyfile(Path(ROOT) / ".claude-plugin" / "marketplace.json", marketplace)
+            return subprocess.CompletedProcess(command, 0, stdout="[]")
+
+        with patch.object(installer, "__file__", str(self.home / "downloaded-installer")), \
+                patch.object(installer.shutil, "which", side_effect=lambda name: name), \
+                patch.object(installer.subprocess, "run", side_effect=run_cli) as cli:
+            self.run_installer("--harness", "codex", "--harness", "claude")
+        self.assertEqual(git_command[:-1], [
+            "git", "clone", "--quiet", "--depth", "1", "--branch", "main",
+            "https://github.com/ragingwind/agent-skills.git",
+        ])
+        self.assertFalse(Path(git_command[-1]).parent.exists())
+        cli.assert_called_with(
+            ["claude", "plugin", "install", "agent-foreman", "--marketplace", "ragingwind/agent-skills", "--scope", "user"],
+            check=True,
+        )
+        self.assertTrue((self.skill / "scripts" / "install.py").is_file())
+        self.check_command("codex", ["-C", "/example"], ["--yolo", "$agent-foreman", "-C", "/example"])
+        self.check_command("claude", [], ["--agent", "agent-foreman"])
+
+    def test_failed_bootstrap_clone_cleans_up_without_installing(self):
+        clone_path = None
+
+        def fail_clone(command, **kwargs):
+            nonlocal clone_path
+            clone_path = Path(command[-1])
+            clone_path.mkdir()
+            raise subprocess.CalledProcessError(128, command)
+
+        with patch.object(installer, "__file__", "<stdin>"), \
+                patch.object(installer.shutil, "which", side_effect=lambda name: name), \
+                patch.object(installer.subprocess, "run", side_effect=fail_clone):
+            output = self.run_installer("--harness", "codex", status=1)
+        self.assertIn("returned non-zero exit status 128", output)
+        self.assertIsNotNone(clone_path)
+        self.assertFalse(clone_path.parent.exists())
+        self.assertEqual(list(self.home.iterdir()), [])
+
+    def test_stdin_installer_explains_how_to_select_a_harness(self):
+        stderr = StringIO()
+        with patch.object(installer, "__file__", "<stdin>"), redirect_stderr(stderr):
+            with self.assertRaises(SystemExit) as raised:
+                installer.main([])
+        self.assertEqual(raised.exception.code, 2)
+        self.assertIn("use --harness codex or --harness claude", stderr.getvalue())
+        self.assertEqual(list(self.home.iterdir()), [])
+
     def test_unmanaged_command_or_skill_is_preserved(self):
         self.bin.mkdir(parents=True)
         launcher = self.bin / "codex-foreman"
@@ -120,4 +179,7 @@ class TestInstall(unittest.TestCase):
         with patch.object(installer.shutil, "which", return_value=None):
             output = self.run_installer("--harness", "claude", status=1)
             self.assertIn("Claude Code is required", output)
+        with patch.object(installer, "__file__", "<stdin>"), \
+                patch.object(installer.shutil, "which", side_effect=lambda name: name if name == "codex" else None):
+            self.assertIn("Git is required", self.run_installer("--harness", "codex", status=1))
         self.assertEqual(list(self.home.iterdir()), [])

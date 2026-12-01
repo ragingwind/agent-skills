@@ -6,17 +6,17 @@ During setup, the foreman suggests which project or personal skills, commands, a
 
 ## Install
 
-Have Python 3 and the CLI for each harness you want to use. Clone this repository once.
+Have Python 3, Git, curl, and the CLI you want to use. Run the installer in
+a terminal and choose Codex, Claude Code, or both.
 
 ```sh
-git clone https://github.com/ragingwind/agent-skills.git "$HOME/.local/share/agent-skills"
+curl -fsSL https://raw.githubusercontent.com/ragingwind/agent-skills/main/plugins/agent-foreman/scripts/install.sh | sh
 ```
 
-Run the installer once and choose Codex, Claude Code, or both. It installs the selected commands in `~/.local/bin/` for your user.
-
-```sh
-python3 "$HOME/.local/share/agent-skills/plugins/agent-foreman/install.py"
-```
+The installer creates the selected wrapper commands in `~/.local/bin/`
+(`codex-foreman` or `claude-foreman`). For unattended installs, replace
+`sh` with `sh -s -- --harness codex` or `sh -s -- --harness claude`.
+To install both, use `sh -s -- --harness codex --harness claude`.
 
 ## Start the foreman
 
