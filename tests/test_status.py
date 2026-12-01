@@ -67,6 +67,22 @@ class Note(unittest.TestCase):
                          ("review", "recheck", "end", 2, "리뷰 통과", "approved"))
         self.assertNotIn("runs", row)
 
+    def test_plan_handoff_keeps_the_latest_round(self):
+        self.home.write("loop.json", {"work": [
+            {"id": "plan", "stage": "plan", "actor": "lead", "does": "Plan",
+             "next": {"done": "plan-check"}},
+            {"id": "plan-check", "stage": "plan", "actor": "foreman", "does": "Read",
+             "next": {"go": "build", "back": "plan"}},
+        ]})
+        for step, args in (
+            ("plan", ("--event", "start", "--round", "2")),
+            ("plan", ("--event", "end", "--outcome", "done", "--done", "Plan written")),
+            ("plan-check", ("--event", "stop", "--done", "waiting: plan check")),
+        ):
+            r = run("status.py", "note", "--file", self.file, "--stage", "plan", "--step", step, *args)
+            self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual([row["round"] for row in lines(self.file)], [2, 2, 2])
+
     def test_bad_notes_are_refused(self):
         for args, env in ((["--event", "end"], {"AF_STATUS_FILE": self.file}),
                           (["--stage", "x", "--event", "end"], {"AF_STATUS_FILE": ""}),

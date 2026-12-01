@@ -69,8 +69,8 @@ python3 <skill>/scripts/status.py note --file <task folder>/status.jsonl --stage
   --done "<what you checked, and what is missing for back>"
 ```
 
-Send the lead one line: "Go on to build." or "Go back to plan: <what is
-missing>." Then log it. The lead can write the status file but not your
+Send the lead one line: "Go on to build." or tell it what must change and
+to start plan again with the next `--round`. Then log it. The lead can write the status file but not your
 log, so you compare the two before the merge ("Merge gate"):
 
 ```bash
@@ -149,6 +149,13 @@ foreman session. This session keeps the old path.
 
 ## When this file is read
 
+When the user starts Foreman in Codex, including with `codex-foreman`, read
+`terminals/codex.md` first. It explains how Codex uses the shared machine,
+tab, and pane lifecycle below, with Codex-specific setup, launch, and wait
+instructions. Follow its Codex launch and resume steps where they differ
+from the shared flow. Use it when this skill names `CronCreate`,
+`run_in_background`, `AskUserQuestion`, or Claude's edit tool.
+
 Read this file, `terminals/herdr.md`, `terminals/prompt.md`, the adapter
 page and each project's ledger and memory at the start, and again after the
 conversation is summarized. Then, at the start of every session, resumed or
@@ -192,6 +199,9 @@ list --project <repo>` shows them.
    lives only in this session and expires after 7 days; start it again then.
 
 ## Resume
+
+In Codex Foreman, identify legacy worker rows as described in
+`terminals/codex.md` before reconciling saved panes.
 
 When this session ends, what ran inside it ends too: the check timer, the
 waits on the agents, and the red team's and QA's runs. Leads and pairs run
@@ -333,6 +343,9 @@ release and settings that started the task.
 
 ### Launch
 
+In Codex Foreman, follow **Start a lead** in `terminals/codex.md`. In Claude
+Code, use these steps.
+
 1. Make the lead's clone and open the task's tab in it (`terminals/herdr.md`
    "Open a task tab").
 2. A session id: `uuidgen | tr A-Z a-z`. The task folder: `status.py dir
@@ -380,7 +393,7 @@ value.
 
 | Event | How it shows | What the foreman does |
 | --- | --- | --- |
-| started | the first wait after launch returns idle | Records the row, sends the brief |
+| started | the first wait after launch returns idle | Records readiness. Sends the brief when it is still pending |
 | stage | a new stage line in the status file | Updates the row's stage and step. For an `end` line, first check its evidence ("Evidence at every step") |
 | report | `status.py read` shows the task `stopped`, or a wait returns idle and the last lines hold `REPORT:` | The stop line's `done` holds the report. `ready`: check finalize's evidence, then the verification session. `waiting`: `plan-check` ("Evidence at every step"), or what you told the lead to wait for ("Coordinate"). `decision`: gather it with the other pending decisions and ask the person ("Ask the person"). `blocked`: fix what it needs or ask the person. A cut report is read from the transcript |
 | question | the agent asks inside the task's scope | Answer with the recommended option; only a choice that changes behavior, an interface, a schema or a core module goes to the person |

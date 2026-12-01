@@ -1,0 +1,17 @@
+{
+  "providers": [
+    {
+      "id": "openai",
+      "agent": "codex",
+      "models": [
+        {"id": "gpt-6.2-sol"},
+        {"id": "gpt-6.1-sol"}
+      ]
+    }
+  ],
+  "tiers": {
+    "low": ["gpt-6.1-sol", "gpt-6.2-sol"],
+    "mid": ["gpt-6.2-sol", "gpt-6.1-sol"],
+    "high": ["gpt-6.2-sol", "gpt-6.1-sol"]
+  }
+}

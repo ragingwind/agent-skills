@@ -123,8 +123,12 @@ def bundle_layout(skills):
         "description": "Skills and scripts agent-foreman gives its agents",
     }, indent=2).encode() + b"\n"}
     files["hooks/hooks.json"] = json.dumps({"hooks": {
+        "SessionStart": [{"hooks": [{"type": "command", "command": HEARTBEAT + " start"}]}],
+        "UserPromptSubmit": [{"hooks": [{"type": "command", "command": HEARTBEAT + " prompt"}]}],
         "PostToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": HEARTBEAT + " post"}]}],
         "Stop": [{"hooks": [{"type": "command", "command": HEARTBEAT + " stop"}]}],
+        "Notification": [{"matcher": "permission_prompt|elicitation_dialog|elicitation_url_dialog",
+                          "hooks": [{"type": "command", "command": HEARTBEAT + " input"}]}],
     }}, indent=2).encode() + b"\n"
     for short, contents in skills.items():
         for rel, data in contents.items():

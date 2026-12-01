@@ -56,6 +56,7 @@ import sys
 import time
 
 from config import LOCAL, NAME, REPO
+from events import append
 
 TASKS = "~/.local/state/agent-foreman/tasks"
 EVENTS = ["start", "end", "progress", "stop"]
@@ -77,16 +78,18 @@ print(json.dumps({"tasks": tasks, "free_gb": round(free / 1024 ** 3, 1)}))
 """
 
 
-def project_root(repo):
-    return f"{TASKS}/{repo.replace('/', '-')}"
+def project_root(repo, machine=None):
+    state = os.environ.get("XDG_STATE_HOME") if machine == LOCAL and os.environ.get("AF_FOREMAN_CHECKOUT") else None
+    root = os.path.join(state, "agent-foreman", "tasks") if state else TASKS
+    return f"{root}/{repo.replace('/', '-')}"
 
 
-def dir_for(repo, task):
-    return f"{project_root(repo)}/{task}"
+def dir_for(repo, task, machine=None):
+    return f"{project_root(repo, machine)}/{task}"
 
 
-def path_for(repo, task):
-    return f"{dir_for(repo, task)}/status.jsonl"
+def path_for(repo, task, machine=None):
+    return f"{dir_for(repo, task, machine)}/status.jsonl"
 
 
 def load_loop(status_file):
@@ -129,6 +132,30 @@ def describe(task_loop, step_id):
     skills = f" Skills: {', '.join(s['skills'])}." if s.get("skills") else ""
     return f"{s['id']} ({s['stage']}, {s['actor']}): {s['does']}{skills}"
 
+
+def stage_rows(path):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as journal:
+            for line in journal:
+                try:
+                    row = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(row, dict) and row.get("event") in EVENTS:
+                    yield row
+    except FileNotFoundError:
+        pass
+
+
+def active_round(rows, step):
+    """Find the most recent start or handoff that established this step's round."""
+    for row in reversed(rows):
+        if type(row.get("round")) is not int:
+            continue
+        if ((row.get("event") == "end" and row.get("to") == step)
+                or (row.get("event") == "start" and row.get("step") == step)):
+            return row["round"]
+    return None
 
 def rename_tab(label):
     tab = os.environ.get("HERDR_TAB_ID")
@@ -173,7 +200,7 @@ def summarize(lines, stall_minutes, now=None):
 def read_machine(label, repo, saved):
     """{"tasks": {task: [lines]}, "free_gb": n} from one machine. `saved`:
     herdr machines, label -> info."""
-    root = project_root(repo)
+    root = project_root(repo, label)
     if label == LOCAL:
         argv = [sys.executable, "-c", READER, root, str(TAIL)]
     else:
@@ -215,7 +242,8 @@ def main(argv):
             print(f"status.py: --task may hold letters, digits, '.', '_' and '-' only, not {args.task!r}",
                   file=sys.stderr)
             return 2
-        print(dir_for(args.project, args.task) if args.command == "dir" else path_for(args.project, args.task))
+        locator = dir_for if args.command == "dir" else path_for
+        print(locator(args.project, args.task, args.machine))
         return 0
 
     if args.command == "note":
@@ -250,13 +278,15 @@ def main(argv):
             if problem:
                 print(f"status.py: {problem}", file=sys.stderr)
                 return 2
-        row = {"time": now_iso(), "stage": args.stage, "step": args.step or (entry or {}).get("id", ""),
-               "event": args.event, "round": args.round, "done": args.done, "blocked": args.blocked}
+        step = args.step or (entry or {}).get("id", "")
+        round_number = args.round
+        if round_number is None and entry is not None:
+            round_number = active_round(list(stage_rows(path)), step) or 1
+        row = {"time": now_iso(), "stage": args.stage, "step": step,
+               "event": args.event, "round": round_number, "done": args.done, "blocked": args.blocked}
         if args.outcome:
             row.update(outcome=args.outcome, to=target)
-        os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
-        with open(path, "a", encoding="utf-8") as f:
-            f.write(json.dumps(row, ensure_ascii=False) + "\n")
+        append(path, row)
         if entry is not None:
             if args.event == "start":
                 if not args.file:

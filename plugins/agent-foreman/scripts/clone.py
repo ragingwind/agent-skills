@@ -88,7 +88,13 @@ def _git(*args, cwd=None):
 
 
 def _root():
-    return os.path.realpath(os.path.expanduser(WORK))
+    cache = os.environ.get("XDG_CACHE_HOME") if os.environ.get("AF_FOREMAN_CHECKOUT") else None
+    return os.path.realpath(os.path.join(cache, "agent-foreman", "work") if cache else os.path.expanduser(WORK))
+
+
+def local_tasks():
+    state = os.environ.get("XDG_STATE_HOME") if os.environ.get("AF_FOREMAN_CHECKOUT") else None
+    return os.path.join(state, "agent-foreman", "tasks") if state else os.path.expanduser(TASKS)
 
 
 def clone_path(key, task, agent):
@@ -147,7 +153,7 @@ def remove(key, task, agent=None, force=False):
         reason = _remove_one(path, force)
         (refused.append({"path": path, "reason": reason}) if reason else removed.append(path))
     if not agent and not refused:
-        records = os.path.join(os.path.expanduser(TASKS), key, task)
+        records = os.path.join(local_tasks(), key, task)
         if os.path.isdir(records):
             shutil.rmtree(records)
             removed.append(records)
@@ -187,7 +193,7 @@ def make(key, task, agent, source, ref, fresh=False, force=False, no_push=False,
         if reason:
             return {"error": f"cannot replace {dest}: {reason}"}
     source = os.path.realpath(os.path.expanduser(source))
-    if not os.path.isdir(os.path.join(source, ".git")):
+    if not os.path.exists(os.path.join(source, ".git")):
         return {"error": f"{source} is not a git checkout"}
     try:
         origin = _git("remote", "get-url", "origin", cwd=source)
@@ -311,7 +317,7 @@ def archive(label, key, task, dest, saved=None):
     src = f"{TASKS}/{key}/{task}"
     os.makedirs(dest, exist_ok=True)
     if label == "local":
-        root = os.path.expanduser(src)
+        root = os.path.join(local_tasks(), key, task)
         if not os.path.isdir(root):
             return {"error": f"no task folder at {root}"}
         shutil.copytree(root, dest, dirs_exist_ok=True)

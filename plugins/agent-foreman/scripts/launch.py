@@ -3,7 +3,7 @@
 
 Usage:
   python3 launch.py PROFILE [--name NAME] [--session-id UUID | --resume UUID] [--project OWNER/REPO]
-                    [--task-dir DIR] [--status FILE] [--no-edit] [--dry-run]
+                    [--task-dir DIR] [--status FILE] [--initial-prompt TEXT] [--no-edit] [--dry-run]
   python3 launch.py PROFILE --print --prompt-file FILE --out FILE [--role ROLE] [--name NAME]
                     [--session-id UUID] [--task-dir DIR] [--status FILE] [--no-edit] [--dry-run]
 
@@ -65,6 +65,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import uuid
 
 import adapters
 from config import (EXIT_AGENT_ERROR, EXIT_SETUP_NEEDED, EXIT_TOKEN_MISSING, REPO, load, read_json, user_path,
@@ -72,7 +73,8 @@ from config import (EXIT_AGENT_ERROR, EXIT_SETUP_NEEDED, EXIT_TOKEN_MISSING, REP
 from gate import last_verdict
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-STATUS_VARS = ("AF_STATUS_FILE", "AF_AGENT", "AF_TASK_DIR")
+STATUS_VARS = ("AF_STATUS_FILE", "AF_AGENT", "AF_TASK_DIR", "AF_LAUNCH_ID", "AF_FOREMAN_CHECKOUT",
+               "AF_FOREMAN_CODEX_MODELS")
 
 
 def fail(code, message):
@@ -99,15 +101,24 @@ def main():
     parser.add_argument("--print", dest="print_mode", action="store_true",
                         help="answer one prompt and exit (prompt mode)")
     parser.add_argument("--prompt-file", help="with --print: the prompt")
+    parser.add_argument("--initial-prompt", help="brief instruction submitted when a new interactive agent starts")
     parser.add_argument("--out", help="with --print: where the agent's JSON result goes")
+    parser.add_argument("--managed-turn", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--lock-fd", type=int, help=argparse.SUPPRESS)
     parser.add_argument("--no-edit", action="store_true", help="the agent edits no file (a judging role)")
     parser.add_argument("--status", metavar="FILE", help="the task's status file, for heartbeats and stage notes")
     parser.add_argument("--task-dir", metavar="DIR", help="the task folder; sets AF_TASK_DIR and its status file")
     parser.add_argument("--role", help="with --print: the loop role this agent plays, recorded for the gate")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
-    if args.resume and (args.print_mode or args.session_id):
+    if args.initial_prompt is not None and (args.print_mode or args.resume or not args.initial_prompt.strip()):
+        fail(2, "--initial-prompt needs nonempty text and starts a new interactive session")
+    if args.resume and ((args.print_mode and not args.managed_turn) or args.session_id):
         fail(2, "--resume continues a pane agent's session; it goes with neither --print nor --session-id")
+    if args.managed_turn and not (args.task_dir and not args.role):
+        fail(2, "--managed-turn needs --task-dir and runs only a lead")
+    if args.lock_fd is not None and not (args.managed_turn and args.print_mode):
+        fail(2, "--lock-fd is only for a managed turn in print mode")
     if args.print_mode and not (args.prompt_file and args.out):
         fail(2, "--print needs --prompt-file and --out")
     if args.print_mode:
@@ -146,7 +157,10 @@ def main():
     if bundle and kind not in bundle_kinds:
         fail(EXIT_SETUP_NEEDED, f"profile {profile_name} runs {kind}, but this bundle serves "
                                 f"{', '.join(bundle_kinds)}; push the bundle again (bundle.py push)")
+    if args.managed_turn and kind != "codex":
+        fail(EXIT_SETUP_NEEDED, f"{profile_name} is not a Codex profile")
     adapter = adapters.get(kind)
+    managed = {"managed_dir": task_dir} if args.managed_turn else {}
     plugin_dirs = [os.path.join(bundle, "plugins", n) for n in cfg.get("plugins", [])] if bundle else []
     gone = [d for d in plugin_dirs if not os.path.isfile(os.path.join(d, ".claude-plugin", "plugin.json"))]
     if gone:
@@ -154,14 +168,17 @@ def main():
     try:
         argv, env, clear = adapter.command(cfg, profile_name, name=args.name, session_id=args.session_id,
                                            bundle=bundle, print_mode=args.print_mode, no_edit=args.no_edit,
-                                           resume=args.resume, plugin_dirs=plugin_dirs)
+                                           resume=args.resume, plugin_dirs=plugin_dirs, **managed)
+    except ValueError as error:
+        fail(EXIT_SETUP_NEEDED, str(error))
     except adapters.TokenMissing as e:
         fail(EXIT_TOKEN_MISSING, f"token variable {e.variable} is not set in this environment")
     status = args.status or (os.path.join(task_dir, "status.jsonl") if task_dir else None)
     clear = set(clear) | set(STATUS_VARS)
     if status:
-        env.update(AF_STATUS_FILE=os.path.abspath(os.path.expanduser(status)), AF_AGENT=args.name or profile_name)
-        clear -= {"AF_STATUS_FILE", "AF_AGENT"}
+        env.update(AF_STATUS_FILE=os.path.abspath(os.path.expanduser(status)), AF_AGENT=args.name or profile_name,
+                   AF_LAUNCH_ID=uuid.uuid4().hex)
+        clear -= {"AF_STATUS_FILE", "AF_AGENT", "AF_LAUNCH_ID"}
     if task_dir:
         env["AF_TASK_DIR"] = task_dir
         clear.discard("AF_TASK_DIR")
@@ -173,6 +190,8 @@ def main():
         print(f"set:     {' '.join(sorted(env)) or '-'}")
         print(f"clear:   {' '.join(sorted(clear)) or '-'}")
         print("command: " + " ".join(repr(a) if " " in a else a for a in argv))
+        if args.initial_prompt is not None:
+            print("initial prompt: set")
         return 0
     if shutil.which(adapter.EXECUTABLE) is None:
         fail(EXIT_SETUP_NEEDED, f"{adapter.EXECUTABLE} is not on PATH")
@@ -183,10 +202,12 @@ def main():
     child = {k: v for k, v in os.environ.items() if k not in clear}
     child.update(env)
     if not args.print_mode:
+        if args.initial_prompt is not None:
+            argv += ["--", args.initial_prompt]
         os.execvpe(adapter.EXECUTABLE, argv, child)
     meta = {"role": args.role, "agent": args.name or profile_name, "profile": profile_name,
             "gateway": profile["gateway"], "model": profile["model"], "head": head_commit()}
-    return run_once(adapter, argv, child, args.prompt_file, args.out, meta)
+    return run_once(adapter, argv, child, args.prompt_file, args.out, meta, args.lock_fd)
 
 
 def head_commit():
@@ -213,12 +234,13 @@ def write_atomic(path, text):
     os.replace(tmp, path)
 
 
-def run_once(adapter, argv, env, prompt_file, out, meta=None):
+def run_once(adapter, argv, env, prompt_file, out, meta=None, lock_fd=None):
     """Prompt mode: run the agent once, keep its raw result and what ran it,
     print a summary."""
     started = now_iso()
     with open(prompt_file, "rb") as prompt:
-        proc = subprocess.run(argv, stdin=prompt, capture_output=True, env=env)
+        proc = subprocess.run(argv, stdin=prompt, capture_output=True, env=env,
+                              pass_fds=() if lock_fd is None else (lock_fd,))
     text = proc.stdout.decode("utf-8", "replace")
     stderr = proc.stderr.decode("utf-8", "replace")
     write_atomic(out, adapter.answer_file(text))
