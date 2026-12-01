@@ -513,12 +513,46 @@ class Prompt(unittest.TestCase):
         self.task = os.path.join(self.home.root, "task")
         self.home.write("task/loop.json", task_loop(difficulty="mid", lead="sonnet"))
         self.clone, self.head = git_clone(self.home)
+        self.git("update-ref", "refs/remotes/origin/main", self.head)
 
     def tearDown(self):
         self.home.close()
 
     def prompt(self, *args, env=None, workdir=None):
         return run("loop.py", "prompt", *args, env=env, workdir=workdir or self.clone)
+
+    def git(self, *args):
+        return subprocess.run(
+            ["git", "-C", self.clone, "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args],
+            check=True, capture_output=True, text=True,
+        ).stdout.strip()
+
+    def commit(self, filename, text):
+        with open(os.path.join(self.clone, filename), "w", encoding="utf-8") as f:
+            f.write(text)
+        self.git("add", "--", filename)
+        self.git("commit", "-qm", filename)
+        return self.git("rev-parse", "HEAD")
+
+    def answer(self, role, agent, attempt, head, result, **metadata):
+        relative_path = f"task/reviews/{agent}-{attempt}"
+        self.home.write(f"{relative_path}.meta.json", {
+            "role": role, "agent": agent, "head": head, "ok": True,
+            "ended": "2026-11-14T01:00:00.000000Z", **metadata,
+        })
+        if result is not None:
+            return self.home.write(f"{relative_path}.json", {"result": result})
+        return os.path.join(self.home.root, f"{relative_path}.json")
+
+    def filled_prompt(self, step, *args):
+        result = self.prompt("--step", step, "--task-dir", self.task, *args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        with open(json.loads(result.stdout)["prompt"], encoding="utf-8") as f:
+            return f.read()
+
+    def assert_carries_findings(self, prompt, answer):
+        self.assertIn(answer, prompt)
+        self.assertRegex(prompt, r"(?i)(unresolved|still open) must-fix")
 
     def test_a_role_reads_skill_names_without_the_lead_s_notation(self):
         data = task_loop(difficulty="mid", lead="sonnet")
@@ -566,14 +600,132 @@ class Prompt(unittest.TestCase):
         r = self.prompt("--step", "recheck", "--task-dir", self.task)
         self.assertEqual(r.returncode, 2)
         self.assertIn("pair-1 has no earlier answer to check against; run step review first", r.stderr)
-        self.home.write("task/reviews/pair-1-1.json", {"result": "Verdict: changes"})
-        self.home.write("task/reviews/pair-1-1.meta.json", {"role": "pair", "agent": "pair-1", "head": "abc1234",
-                                                           "ok": True, "ended": "2026-11-14T01:00:00.000000Z"})
-        out = json.loads(self.prompt("--step", "recheck", "--task-dir", self.task).stdout)
-        with open(out["prompt"]) as f:
-            text = f.read()
-        self.assertIn("Review the diff from abc1234 to HEAD: only the fixes and the clean-up since your last review, "
-                      f"whose answer is {os.path.join(self.task, 'reviews', 'pair-1-1.json')}", text)
+        reviewed = self.commit("feature.txt", "bad value\n")
+        answer = self.answer("pair", "pair-1", 1, reviewed,
+                             "- must-fix: incorrect result in feature.txt\n\nVerdict: changes")
+        head = self.commit("feature.txt", "corrected value\n")
+        text = self.filled_prompt("recheck")
+        self.assertIn(f"git diff {reviewed}..{head}", text)
+        self.assert_carries_findings(text, answer)
+
+    def test_pair_anchors_to_latest_eligible_answer_by_role_and_agent(self):
+        oldest = self.commit("base-feature.txt", "first implementation\n")
+        old_answer = self.answer("pair", "pair-1", 2, oldest, "Verdict: approved")
+        reviewed = self.commit("feature.txt", "latest reviewed implementation\n")
+        own_answer = self.answer("pair", "pair-1", 10, reviewed, "Verdict: approved")
+        newer = "2026-11-14T01:00:02.000000Z"
+        wrong_agent = self.answer("pair", "pair-2", 11, reviewed, "Verdict: approved", ended=newer)
+        wrong_role = self.answer("redteam", "pair-1", 11, reviewed, "Verdict: approved", ended=newer)
+        failed = self.answer("pair", "pair-1", 12, reviewed, "Verdict: approved", ok=False, ended=newer)
+        missing = self.answer("pair", "pair-1", 13, reviewed, None, verdict="approved", ended=newer)
+        incomplete = self.answer("pair", "pair-1", 14, reviewed, "Review interrupted", verdict="approved", ended=newer)
+        head = self.commit("additional.txt", "change after approval\n")
+
+        text = self.filled_prompt("review")
+        self.assertIn(f"git diff {reviewed}..{head}", text)
+        self.assertIn(own_answer, text)
+        for invalid_answer in (old_answer, wrong_agent, wrong_role, failed, missing, incomplete):
+            self.assertNotIn(invalid_answer, text)
+
+    def test_latest_pair_changes_uses_full_review_outside_recheck(self):
+        approved = self.commit("approved.txt", "approved\n")
+        self.answer("pair", "pair-1", 1, approved, "Verdict: approved")
+        reviewed = self.commit("feature.txt", "bad value\n")
+        answer = self.answer("pair", "pair-1", 2, reviewed,
+                             "- must-fix: incorrect result in feature.txt\n\nVerdict: changes",
+                             verdict="approved")
+        head = self.commit("additional.txt", "an unrelated change\n")
+
+        text = self.filled_prompt("review")
+        self.assertIn("from origin/main to HEAD", text)
+        self.assertNotIn(f"git diff {approved}..{head}", text)
+        self.assertNotIn(f"git diff {reviewed}..{head}", text)
+        self.assert_carries_findings(text, answer)
+
+    def test_redteam_uses_incremental_review_after_a_changes_verdict(self):
+        reviewed = self.commit("feature.txt", "bad value\n")
+        self.assertIn("from origin/main to HEAD", self.filled_prompt("redteam-review"))
+        answer = self.answer("redteam", "redteam-1", 1, reviewed,
+                             "- must-fix: incorrect result in feature.txt\n\nVerdict: changes")
+        head = self.commit("patch.txt", "different part of the implementation\n")
+        text = self.filled_prompt("redteam-review")
+        self.assertIn(f"git diff {reviewed}..{head}", text)
+        self.assert_carries_findings(text, answer)
+
+    def test_rebased_review_compares_verified_ranges_and_upstream_delta(self):
+        reviewed = self.commit("feature.txt", "first implementation\n")
+        answer = self.answer("redteam", "redteam-1", 1, reviewed,
+                             "- must-fix: missing validation in feature.txt\n\nVerdict: changes")
+        self.git("checkout", "-q", "--detach", self.head)
+        new_base = self.commit("upstream.txt", "changed upstream behavior\n")
+        self.git("update-ref", "refs/remotes/origin/main", new_base)
+        self.git("checkout", "-q", "--detach", reviewed)
+        self.git("rebase", new_base)
+        head = self.git("rev-parse", "HEAD")
+
+        text = self.filled_prompt("redteam-review")
+        self.assertIn(f"git range-diff --no-color {self.head}..{reviewed} {new_base}..{head}", text)
+        self.assertIn(f"git diff {self.head}..{new_base}", text)
+        self.assert_carries_findings(text, answer)
+
+        self.git("update-ref", "-d", "refs/remotes/origin/main")
+        text = self.filled_prompt("redteam-review")
+        self.assertIn("from origin/main to HEAD", text)
+        self.assertNotIn("git range-diff", text)
+        self.assert_carries_findings(text, answer)
+
+    def test_unverifiable_redteam_heads_keep_full_diff_and_prior_findings(self):
+        head = self.commit("feature.txt", "current feature\n")
+        self.git("checkout", "--orphan", "unrelated", self.head)
+        orphan_root = self.commit("root.txt", "an unrelated root\n")
+        unrelated = self.commit("other.txt", "change from that root\n")
+        self.git("checkout", "-q", "--detach", head)
+        target = self.git("commit-tree", f"{self.head}^{{tree}}", "-p", self.head, "-p", orphan_root,
+                          "-m", "target includes both roots")
+        self.git("update-ref", "refs/remotes/origin/main", target)
+        self.git("branch", "deadbee", self.head)
+        result = "- must-fix: verify the incorrect result\n\nVerdict: changes"
+        for reviewed in (head, "a" * 40, "deadbee", unrelated):
+            with self.subTest(reviewed=reviewed):
+                answer = self.answer("redteam", "redteam-1", 1, reviewed, result)
+                text = self.filled_prompt("redteam-review")
+                self.assertIn("from origin/main to HEAD", text)
+                self.assertNotIn(f"git diff {reviewed}..{head}", text)
+                self.assertNotIn("git range-diff", text)
+                self.assert_carries_findings(text, answer)
+
+    def test_rebased_range_with_merge_commit_uses_full_review(self):
+        first = self.commit("feature.txt", "first branch\n")
+        self.git("checkout", "-qb", "side", self.head)
+        side = self.commit("side.txt", "second branch\n")
+        self.git("checkout", "-q", "--detach", first)
+        self.git("merge", "-q", "--no-ff", "-m", "merge for review", side)
+        reviewed = self.git("rev-parse", "HEAD")
+        answer = self.answer("redteam", "redteam-1", 1, reviewed,
+                             "- must-fix: merge missed evidence\n\nVerdict: changes")
+        self.git("checkout", "-q", "--detach", self.head)
+        self.commit("replacement.txt", "rewritten linear implementation\n")
+
+        text = self.filled_prompt("redteam-review")
+        self.assertIn("from origin/main to HEAD", text)
+        self.assertNotIn("git range-diff", text)
+        self.assert_carries_findings(text, answer)
+
+    def test_custom_qa_and_saved_whole_pair_step_remain_unscoped(self):
+        data = task_loop(difficulty="mid", lead="sonnet")
+        data["roles"]["qa"]["prompt"] = "Review the diff <diff>."
+        review_step = next(step for step in data["work"] if step["id"] == "review")
+        review_step["does"] = "Review the whole diff against task.md."
+        self.home.write("task/loop.json", data)
+        reviewed = self.commit("feature.txt", "reviewed implementation\n")
+        for role, verdict in (("qa", "pass"), ("pair", "approved")):
+            self.answer(role, f"{role}-1", 1, reviewed, f"Verdict: {verdict}")
+        head = self.commit("more.txt", "change after review\n")
+        for step in ("test", "review"):
+            with self.subTest(step=step):
+                text = self.filled_prompt(step)
+                self.assertIn("from origin/main to HEAD", text)
+                self.assertNotIn(f"git diff {reviewed}..{head}", text)
 
     def test_check_roles_and_a_second_agent(self):
         out = json.loads(self.prompt("--step", "test", "--task-dir", self.task).stdout)
@@ -595,6 +747,12 @@ class Prompt(unittest.TestCase):
         self.home.write("task/loop.json", task_loop(difficulty="low"))  # redteam and qa: sonnet, then opus
         out = json.loads(self.prompt("--step", "redteam-review", "--task-dir", self.task, "--agent", "redteam-2").stdout)
         self.assertEqual([c.split()[2] for c in out["commands"]], ["opus", "sonnet"])  # agent 2 starts on the next
+
+    def test_saved_loop_without_trivial_renders_qa_prompt(self):
+        data = task_loop(difficulty="mid", lead="sonnet")
+        del data["trivial"]
+        self.home.write("task/loop.json", data)
+        self.assertIn("Trivial task: no.", self.filled_prompt("test"))
 
     def test_refusals(self):
         for args, words in ((["--step", "build"], "done by the lead, not by a role agent"),
