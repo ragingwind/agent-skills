@@ -448,7 +448,9 @@ when recording status. By default both steps belong to the `test` stage.
 2. In that clone (`remote.py <machine> --cwd <clone> --` for a remote):
    `python3 <bundle>/scripts/loop.py prompt --step <step> --task-dir <task
    folder>`. It writes the filled prompt into `reviews/` and prints the launch
-   commands, never on the lead's profile.
+   commands, never on the lead's profile. Follow-up Redteam prompts can use
+   verified changes since that agent's previous review and carry any open
+   must-fix findings.
 3. `status.py note --file <task folder>/status.jsonl --stage <stage> --step <step> --event
    start` on the task's machine (`remote.py <machine> -- python3
    <bundle>/scripts/status.py note ...` for a remote), then run the first
