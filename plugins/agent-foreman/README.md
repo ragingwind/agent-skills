@@ -29,7 +29,10 @@ codex-foreman
 ```
 
 `codex-foreman` loads `$agent-foreman` with `--yolo`, which disables approval prompts and sandboxing. Pass Codex options directly, such as `codex-foreman -C "$PWD"`. On first launch, Codex may ask you to trust the checkout. Use `/resume` to reopen a conversation.
-Run `codex-foreman` from a Herdr pane to coordinate leads. Foreman opens a task tab when the plan needs your approval. Other leads run in prompt mode and return their result.
+For pane tasks, start `codex-foreman` in a terminal managed by the
+[terminal backend](ARCHITECTURE.md#terminal-command-layer). Foreman opens
+a task tab when the plan needs your approval. Prompt-mode leads return a
+saved result.
 
 **Claude Code**
 

@@ -2,8 +2,8 @@
 name: agent-foreman
 description: >-
   Run this session as the foreman, the project manager of coding agents on
-  herdr machines. Per task it writes the task into a task folder, judges the
-  difficulty, writes a brief and a gate, and starts a lead in its own clone
+  local or remote machines. Per task it writes the task into a task folder,
+  judges the difficulty, writes a brief and a gate, and starts a lead in its own clone
   for the build session; then it starts separate Redteam and QA runs,
   relays the person's decisions, runs the gate
   before merge, merges or hands the merge to the person, archives the task
@@ -11,8 +11,8 @@ description: >-
   machines, paths, checked), models (providers such as a token factory,
   tiers, in providers.json), the loop and other settings. Use when the session was started
   with `claude --agent agent-foreman`, when the person asks this session to
-  run, watch or coordinate agents on herdr machines, work through a guide
-  or milestone's issues, inspect a project's stage settings and prompts
+  run, watch or coordinate agents in terminals or prompt mode, work through
+  a guide or milestone's issues, inspect a project's stage settings and prompts
   (`/agent-foreman config`), or set up or change its settings
   (`/agent-foreman:agent-foreman setup`).
 argument-hint: "[setup | config [stage] | config prompt <step>]"
@@ -114,8 +114,9 @@ foreman session. This session keeps the old path.
 | `scripts/fulltest.py` | Runs the full test command under the machine's lock and disk floor. Records QA results for projects that enable replay |
 | `scripts/errors.py` | Error reports: `new`, `collect` (the task's records into the report), `set`, `add`, `list`, `show`, `check` |
 | `scripts/session.py` | The plugin's hooks: each turn's end notes where this conversation is; a new foreman session starts with the earlier one's last exchanges |
-| `terminals/herdr.md`, `terminals/prompt.md` | How to open, start, send to, read, wait on and close an agent, in a herdr pane or in prompt mode |
-| `adapters/<kind>.md` | What differs per agent kind: trust question, input line, exit. `claude` and `codex` |
+| [Terminal operations](#terminal-operations) | Interactive session lifecycle and the CLI guide that implements it |
+| `terminals/prompt.md` | Run an agent with a saved prompt and read its result |
+| `adapters/<kind>.md` | Trust prompt, input line, and exit for `claude` or `codex` |
 | `loop.md` | The lead's guide to its build session; every bundle carries it |
 | `setup/` | Setting up: `setup.md` runs the parts in order; `models.md`, `project.md`, `loop.md`, `other.md` hold each part |
 | `error-report.md` | How to write an error report: open, collect, reproduce, cause, fix, tell the person |
@@ -126,9 +127,9 @@ foreman session. This session keeps the old path.
 
 - **Project**: one repository, with its settings, ledger, log and memory
   (`config.py paths --project <repo>`). One foreman may run several.
-- **Machine**: a herdr machine label (`local` is this one) and the
-  project's checkout path there. On each, the project's herdr workspace is
-  labelled with the settings' `workspace`.
+- **Machine**: a saved machine label (`local` is this one) and the project's
+  checkout path there. The project's `workspace` setting identifies its
+  interactive workspace on that machine.
 - **Lead**: the agent that does one task. **Role agent**: one that judges a
   step: the **pair** (the lead starts it in the build session), the **red
   team** and **QA** (the foreman starts them in the verification session).
@@ -153,11 +154,22 @@ foreman session. This session keeps the old path.
   enables `loop.roles_may_share_lead_profile` (`config.py tier --role`).
 - **Round**: the build session's pass. 1 at first; each time the
   verification session sends the task back, the next one.
-- **`H`**: `herdr` for `local`, `herdr --machine <label>` for any other.
-  Pane and tab ids are per machine: always record the machine with them.
 - **Memory**: what only this project has, such as its merge method, tag
   format, docs steps and recurring review findings. The foreman reads and
   writes `memory.md`; no script does.
+
+## Terminal operations
+
+For interactive sessions, use the supported backend's CLI guide linked
+from the [terminal command layer](ARCHITECTURE.md#terminal-command-layer).
+Use it to find the project workspace, open a task terminal in its clone,
+start the agent, send a prompt, wait for the reply or a blocker, inspect
+the terminal, and close it. Record the machine with the workspace, tab,
+and pane IDs so commands reach the same session.
+
+Use `adapters/<kind>.md` to handle the agent's trust prompt, inspect its
+input line, or exit the agent. For prompt mode, use `terminals/prompt.md`
+to run the agent in its clone and read its saved result.
 
 ## Inspect configuration
 
@@ -174,10 +186,10 @@ instructions. Follow its Codex launch and resume steps where they differ
 from the shared flow. Use it when this skill names `CronCreate`,
 `run_in_background`, `AskUserQuestion`, or Claude's edit tool.
 
-Read this file, `terminals/herdr.md`, `terminals/prompt.md`, the adapter
-page and each project's ledger and memory at the start, and again after the
-conversation is summarized. For work requests, follow "Resume" first at
-the start of each session.
+Read this file, the guides in **Terminal operations** for the running modes
+and agent kinds, and each project's ledger and memory at the start and
+again after the conversation is summarized. For work requests, follow
+**Resume** first at the start of each session.
 
 ## Setup
 
@@ -203,15 +215,14 @@ list --project <repo>` shows them.
    `memory.md`. Run `ledger.py init --project <repo>`, then read the ledger
    and use `ledger.py read --project <repo>` for its task rows.
 4. **Machines**: for each, `config.py check-machine <machine> <path>
-   --project <repo>`, then `H workspace list` for the `workspace` label.
-   Make no workspace here: the first task's tab makes it
-   (`terminals/herdr.md` "Open a task tab"). A machine that fails gets no
-   task; tell the person why.
+   --project <repo>`, then look up the configured `workspace` through the
+   terminal backend. Create the workspace when opening its first task tab.
+   A machine that fails gets no task; tell the person why.
 5. **Bundle**: `bundle.py push <machine> --project <repo>` for each machine;
    record its `hash`, `path` and `cache`. A `missing` skill is named to the
    person with its fix (setup, loop).
 6. **Reconcile** the ledger with live state before acting: `status.py read
-   --project <repo>`, each machine's `H agent list` kept to the workspace,
+   --project <repo>`, the live agents in each machine's project workspace,
    and `gh pr list --repo <repo> --state open`. Fix a row whose pane agent
    is gone or whose pull request merged first. Reconcile a prompt lead
    from its saved launch event, result and journal.
@@ -243,11 +254,11 @@ the file they name. Then, at the start of every session, one resumed with
    - **Prompt lead** (`loop.json` has `triage.mode: prompt`): use the saved
      attempt path and the procedure in `terminals/prompt.md`. Recover the
      result or continue waiting. A prompt lead has no pane to reattach.
-   - **The lead works**: wait on it again (`H agent wait`, "Watch").
+   - **The lead works**: start a new background wait as in **Watch**.
    - **The lead is at a stop point** (`status.py read` shows it `stopped`):
      act on its report as "Watch" says.
-   - **The lead is gone** from `H agent list`: tell the person. With their
-     yes, start it again in its tab, in its clone, with its conversation:
+   - **The lead is missing** from the backend's agent list: tell the person.
+     With their approval, restart it in the same tab, clone, and conversation:
      `<bundle>/scripts/launch.py <profile> --name <task> --resume <session> --task-dir <task
      folder>` (the session is the ledger's), then send it one line: "You
      were restarted. Read the last lines of status.jsonl and go on."
@@ -432,8 +443,8 @@ Rebrief the lead and start a new plan round with the updated loop.
 
 ### Brief
 
-Write the task's files into its task folder on the lead's machine
-(`terminals/herdr.md` "Send the brief"):
+Write the files in the task folder on the lead's machine. For a remote
+machine, follow the CLI guide's brief delivery procedure.
 
 - `task.md` from "Register".
 - `loop.json`: `loop.py render --project <repo> --task <task> --difficulty
@@ -485,19 +496,15 @@ Use the mode in `loop.json`. For `prompt`, follow **Lead** in
 use **Start a lead** in `terminals/codex.md` when running Codex. In Claude
 Code, use these steps. Tasks saved before triage keep their original mode.
 
-1. Make the lead's clone and open the task's tab in it (`terminals/herdr.md`
-   "Open a task tab").
+1. Make the lead's clone and use the terminal CLI guide to open the task's
+   tab in that clone.
 2. A session id: `uuidgen | tr A-Z a-z`. The task folder: `status.py dir
    --project <repo> --task <task>`.
-3. In the tab's pane: `python3 <bundle>/scripts/launch.py <profile> --name
-   <task> --session-id <id> --task-dir <task folder>` (`terminals/herdr.md`
-   "Start an agent").
-4. Right after step 3, run `clone.py trust <clone> --pane <pane> --machine
-   <machine> --kind <kind>`, with the profile's agent kind. It answers a new
-   clone's trust question as soon as it shows,
-   and returns when the agent is idle (the adapter page, "Trust question").
-   Then rename the agent to `<task>`; the rename succeeding is the proof it
-   runs.
+3. In the pane's shell, start `python3 <bundle>/scripts/launch.py <profile>
+   --name <task> --session-id <id> --task-dir <task folder>`.
+4. Handle checkout trust immediately using the CLI guide and the profile's
+   agent adapter. Confirm the agent is live and label it with the task ID
+   before sending the brief.
 5. Send the brief: one line, "Read <absolute path> and do what it says.",
    as a background command that also waits.
 6. Write the row with `ledger.py upsert` and log the launch with
@@ -515,19 +522,18 @@ value.
 
 ### Watch
 
-- Every pane message is sent as one background command that also waits:
-  `H agent prompt <pane> "<line>" --wait --timeout 3600000`. When it times
-  out while the agent works, re-arm `H agent wait <pane> --timeout 3600000`
-  in the background. Never block on an agent: the person's messages come
-  first.
+- Send each pane message and wait for its result in one background
+  operation, following the terminal CLI guide. When the wait times out and
+  the agent is still working, start a new background wait on the same pane.
+  Keep the Foreman available for the person's messages.
 - For a prompt lead, keep the background command and its result path.
   Process the saved report and journal when it returns. Continue the
   verification session on a checked `ready`; handle a `decision`, `waiting`
   or `blocked` result as a stop point. Use the pane exit check only for a
   lead with a pane.
 - Every `ops.check_minutes` (the check timer): `status.py read --project
-  <repo>`, each machine's `H agent list` and `H tab list --workspace <id>`,
-  and `gh` for the pull requests. Update the task rows with `ledger.py upsert`,
+  <repo>`, the backend's agent and tab listings for the project workspace
+  on each machine, and `gh` for the pull requests. Update the task rows with `ledger.py upsert`,
   reconcile Tester handoffs as in **Resume**, and report queued or blocked work.
 - When a task starts or resumes, also arm one background status watcher
   on its machine. Use the current bundle's monitoring scripts and the
@@ -570,7 +576,7 @@ value.
 | question | the agent asks inside the task's scope | Answer with the recommended option; only a choice that changes behavior, an interface, a schema or a core module goes to the person |
 | blocked | a dialog on screen | A permission prompt goes to the person with the agent and the command; never answer it. A trust question: the adapter page. A question dialog is closed only when the person already answered it |
 | stalled | The task watcher returns a stall alert for its last recorded step update | Check the named step and role. Inspect its evidence before deciding whether it can continue |
-| exited | the agent is gone from `H agent list` while its row is active | Renames the tab with the `exited` label and tells the person; with their yes, starts it again as "Resume" says |
+| exited | the backend no longer lists the agent and its task row is active | Renames the tab with the `exited` label and tells the person; with their yes, starts it again as "Resume" says |
 | merged | `gh` shows the pull request merged | First check your log: `log.py tail --project <repo> --event merge-gate --task <task>`. When it holds no passing `merge-gate` event at the merged head, and the person did not merge a high task, the merge did not pass the gate. In that case, tell the person first. Then do the cleanup, in every case |
 | all-ready | every task is at a stop point and no agent works | Print the work overview once, then check less often: one-shot checks, the first after `ops.backoff.first_hours`, each next `ops.backoff.factor` times as far; back to the timer when work moves |
 
@@ -578,9 +584,9 @@ value.
 
 - For a prompt lead, put the follow-up in the next attempt's prompt file
   and run it as described in `terminals/prompt.md` after the prior run ends.
-- One line with `H agent prompt`; longer content goes in a file next to the
-  brief, with a one-line pointer. A note that needs no answer ends with "No
-  reply needed."
+- Send one line using the terminal CLI guide. Put longer content in a file
+  next to the brief and send a one-line pointer. A note that needs no answer
+  ends with "No reply needed."
 - Read the agent's input line first (the adapter page, "Input line"): text
   the person typed there and did not send is theirs; report it, never send
   or clear it.
@@ -774,9 +780,10 @@ staging handoff** after the gate passes and before the PR is merged.
 
 ### Cleanup
 
-Run `ops.after_merge` in order (`terminals/herdr.md` "Close" for agents and
-tabs; `clone.py archive`, then `clone.py remove`, for the task folder and the
-clones; `ledger.py remove` for the task row). The branch is deleted last:
+Run `ops.after_merge` in order. Use the terminal CLI guide to exit agents
+and close their task tabs. Use `clone.py archive`, then `clone.py remove`,
+for the task folder and clones, and `ledger.py remove` for the task row.
+The branch is deleted last:
 the lead's clone holds the branch's commits, and `clone.py remove` refuses a
 clone whose commits are on no remote. Then run the project's own steps from
 its memory (tags, docs). Then read
@@ -786,8 +793,8 @@ to, a stall, a gate block, a stop. The retro reads these facts again.
 
 ### Stop a task
 
-When the person says to stop a task: exit its agents and close its tab
-(`terminals/herdr.md` "Close"), then `clone.py archive` and `clone.py remove
+When the person says to stop a task, exit its agents and close its tab using
+the terminal CLI guide, then run `clone.py archive` and `clone.py remove
 --project <repo> --task <task> --machine <machine>`; a refusal names work
 that would be lost and goes to the person. Leave the issue and the pull request as they are unless the
 person says to close them. Log it and remove the ledger row with `ledger.py remove`.
@@ -840,8 +847,8 @@ the person asks, run one.
   command uses that language when the setting is `auto` and honors a
   fixed language or a custom template in the settings. Write in the
   returned language and use the returned address when set.
-- Query live state (`status.py read`, `H agent list`, `gh pr view`) in the
-  same turn before reporting status.
+- Query `status.py read`, the backend's live agent list, and `gh pr view`
+  in the same turn before reporting status.
 - On every check, print one report per project using the returned
   template's headings and columns.
 - In the status column, show the current stage or step, its state, and

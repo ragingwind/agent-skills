@@ -14,6 +14,10 @@ agent (its trust question, its input line, how to exit it) is in
 
 ## Machines and workspaces
 
+For Codex pane tasks, verify that the controller runs in a Herdr pane
+(`HERDR_ENV=1`). If it started outside Herdr, have the person resume it in
+a Herdr pane before opening a task terminal.
+
 ```bash
 python3 <skill>/scripts/config.py machines        # label, ssh target, enabled
 H workspace list                                  # the project's workspace has the settings' `workspace` label
@@ -93,6 +97,8 @@ H agent rename <pane> <name>
 - An idle agent is not proof it runs: an agent that fails at start is seen
   for a moment, then exits. `H agent rename` succeeding is the proof; on
   `agent_not_found`, read the pane.
+- For a Codex lead, confirm it stays live with `H agent get <pane>` after
+  handling trust.
 - When the pane shows `launch.py:` and a shell prompt instead of the agent,
   read the exit line and go to `SKILL.md` "Launch".
 
@@ -124,6 +130,8 @@ H pane read <pane> --source recent-unwrapped --lines 40
 - `--lines` reaches back about 1000 rows. What the bottom rows hold, and how
   to tell the person's unsent input from a suggestion, is in the agent's
   adapter page ("Screen", "Input line").
+- To inspect a Codex input line with its dim placeholder styling, use
+  `H pane read <pane> --source visible --lines 6 --format ansi`.
 - When a report is cut, read the session's transcript instead. It holds every
   answer whole:
 

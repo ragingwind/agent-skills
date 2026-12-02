@@ -1,8 +1,9 @@
 # Foreman in Codex
 
 Use this guide when the person starts Foreman in Codex, including with
-`codex-foreman`. Use the shared task stages and `terminals/herdr.md` to
-start each Codex lead in a dedicated checkout in a separate terminal.
+`codex-foreman`. Follow the shared task stages and use the backend guide in
+the [terminal command layer](../ARCHITECTURE.md#terminal-command-layer) for
+interactive sessions. Start each Codex lead in its own checkout.
 Reopen the Foreman conversation with Codex's `/resume` or `codex resume`.
 
 Use the checkout named by `AF_FOREMAN_CHECKOUT` when it is set. Otherwise
@@ -20,10 +21,11 @@ available in the user's Codex installation.
 
 Use `config.py machines --agent codex` and the project settings to propose
 the local checkout and any enabled remote machines with their checkout paths.
-Check each proposed machine with `config.py check-machine`. From a Herdr
-pane, verify the terminal connection on that machine. Show which machines can run Codex leads and which
-need attention. Include the providers, full test command, stages, actors, and
-proposed skills and prompts. When editing, show existing settings first.
+Check each proposed machine with `config.py check-machine`. Verify its
+terminal connection as the backend guide describes. Show which machines
+can run Codex leads and which need attention. Include the providers, full
+test command, stages, actors, and proposed skills and prompts. When editing,
+show existing settings first.
 
 Ask the person to save, revise, or keep the current settings. Keep proposals
 in chat or scratch files until approval. After approval, initialize the
@@ -39,13 +41,11 @@ when approved.
 These steps are for a lead assigned to a pane. Use **Lead** in
 `terminals/prompt.md` when the saved triage selects prompt mode.
 
-1. Run the controller from a Herdr pane (`HERDR_ENV=1`). If the Foreman
-   started outside Herdr, ask the person to resume it from a Herdr pane.
-   Use **Place** in the main skill. Honor the person's chosen machine.
-   Otherwise use the approved placement policy. Use `herdr` for local and
-   `herdr --machine <label>` for a saved remote machine. Confirm the selected
-   machine and Herdr connection in preflight. Report an unavailable machine
-   and wait for the person's decision on placement.
+1. Verify the controller's terminal and the target machine's connection
+   using the backend guide. If the controller is outside the required
+   terminal, ask the person to resume it there. Select the machine as in
+   **Place** and use the same target for the task's terminal operations.
+   Report an unavailable machine and wait for the person's placement decision.
 2. Pick a lead with `config.py tier --project "$repo" --difficulty "$difficulty"
    --role lead --kind codex`. If there is no candidate, ask the person to add
    a Codex profile to the tier. Keep the eligible profiles for pair review,
@@ -56,24 +56,25 @@ These steps are for a lead assigned to a pane. Use **Lead** in
    `--agent codex --lead <profile>` to both forms of `loop.py render`.
    Write the brief, task, loop, and gate on that machine before prompting.
    Resolve the leading tilde of a remote task folder on the remote machine.
-4. Follow **Open a task tab** in `terminals/herdr.md` for that machine.
-   Start the Codex lead in the task's dedicated checkout and pane with
+4. Use the backend guide to open a task terminal on that machine. Start the
+   Codex lead in the task's dedicated checkout with
    `python3 <bundle>/scripts/launch.py <profile> --name <task> --session-id <alias>
    --task-dir <task-folder> --managed-turn`. Use a UUID for the alias. Follow
-   the Codex adapter's trust step, then confirm readiness with
-   `H agent get <pane>`. Use the pane ID as the target.
+   the Codex adapter's trust step, then confirm the agent is live. Use the
+   saved machine and pane ID to address it.
 5. Before the first work prompt, record the machine, tab, pane, alias,
    profile, clone, task folder, and gate hash with `ledger.py upsert`
    (see **Ledger** in the main skill). Log the launch.
    The session hook can record Codex's native conversation ID after the
-   first prompt. Send the brief with `H agent prompt <pane> "<prompt>"
-   --wait --timeout 3600000` using the same machine prefix.
+   first prompt. Send the brief and wait for the turn in one background
+   operation through the same terminal connection.
 
 ## Wait and resume
 
-Use the Codex shell tool for `H agent prompt --wait`, `H agent wait`, and
-long-running verification commands. Let the call yield and keep its
-execution session handle. Continue reading that same handle for its result.
+Run the backend's send-and-wait and wait commands through the Codex shell
+tool. Use the same tool for long-running verification commands. Let the
+call yield and keep its execution session handle. Continue reading that
+same handle for its result.
 Use event-driven terminal waits for lead turns. Start a standalone wait
 when an existing turn is working. Use the task journal and transcript to
 confirm the result of the intended prompt. A timeout or lost connection
