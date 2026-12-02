@@ -122,6 +122,7 @@
     "skills": []
   },
   "loop": {
+    "roles_may_share_lead_profile": false,
     "roles": {
       "pair": {
         "mode": "prompt",

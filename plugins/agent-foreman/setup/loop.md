@@ -125,13 +125,17 @@ what is lost). Then ask with AskUserQuestion, one question per overlap. The
 options are to keep one or to keep both. Recommend keeping the one that does
 the work better, so the work is done once.
 
-The verdicts from other models (the pair, the red team, QA) stay in every
-option. When the project's review is the better one, it becomes the role's
-skill (the `skills` of `review` and `recheck`). Then the review runs once, on
-another model. A project's QA procedure becomes the QA role's skill the same
+The pair, Redteam and QA verdicts stay in every option. When the project's
+review is the better one, it becomes the role's skill (`review` and
+`recheck`). The separate reviewer follows the saved candidate order.
+A project's QA procedure becomes the QA role's skill the same
 way. A role agent reads such a skill as the base branch has it (`clone.py
 make --instructions-from`), so the change under review cannot rewrite the
 skill.
+
+Keep `loop.roles_may_share_lead_profile` off unless the person approves
+the fallback. When it is on, `loop.py render` saves the policy and eligible
+roles try the lead's profile last. Existing tasks retain their saved policy.
 
 ## 4. Project gate
 

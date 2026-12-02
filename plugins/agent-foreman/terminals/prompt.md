@@ -53,7 +53,8 @@ cd <clone> && python3 <bundle>/scripts/loop.py prompt --step <step> --task-dir <
 
 It prints JSON: `prompt` and `out` (both in the task folder's `reviews/`) and
 `commands`, one `launch.py --print --role ...` command per profile in the
-order to try, never the lead's. Run the first one there. A lead runs it from
+order to try. Use a lead-profile fallback only after earlier candidates
+are unavailable. Run the first command there. A lead runs it from
 its own pane's shell and waits. The foreman runs both on another machine
 through `remote.py`, with `run_in_background`:
 

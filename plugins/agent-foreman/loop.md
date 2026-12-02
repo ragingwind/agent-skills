@@ -2,8 +2,8 @@
 
 The foreman started you as the lead of one task. You run the task's build
 session in your own clone: plan → build → verify → review → finalize. Then
-the foreman runs the verification session (a red team and QA) on other
-models. The foreman sends you back to the build session for blocking
+the foreman starts the red team and QA in their own clones. The foreman
+sends you back to the build session for blocking
 findings and records review follow-ups separately.
 
 ## Evidence at every step
@@ -104,10 +104,9 @@ If planning first reveals that a saved task needs a graph, write a
 
 ## Steps another agent does (the pair)
 
-The review stage's `review` and `recheck` steps are the pair's: another
-model reviews your diff. You start it; you never review your own work in
-its place, and you never use your own subagents for it. The gate reads the
-pair's answer from `reviews/` and refuses an answer from your own model.
+The pair agent reviews your diff in `review` and `recheck`. Start it in
+its own clone using the commands saved for the task. The gate reads the
+pair's answer from `reviews/` and applies the task's profile-sharing policy.
 
 The default pair review gives `changes` for an open `must-fix` or a
 `should-fix` without an approved deferral. Fix both in this pull request
@@ -142,7 +141,7 @@ For a new review or a recheck after changes, including simplify edits:
    Check any earlier unresolved findings that the saved policy requires
    you to recheck, even outside the selected diff.
 3. Run the first command there and wait. Exit 5 (a usage limit or a gateway
-   error): run the next one. None is ever on your own profile.
+   error): run the next one. An allowed fallback to your profile comes last.
 4. The last line it prints has `verdict`. In `review`, end the step with
    `done` whatever the verdict. In `recheck`, end it with the verdict as the
    outcome (`approved` or `changes`). No verdict: run it once more; then stop

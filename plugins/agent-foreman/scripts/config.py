@@ -44,7 +44,7 @@ Usage:
       plugins installed on this machine but not enabled here; one directory a line, what each is on stderr)
   config.py skills [--plugin-dir DIR ...]   (skills with these directories added, nothing saved)
   config.py tier --difficulty low|mid|high --role ROLE [--skip PROFILE,...]
-      (a role other than the lead gets its tier and higher ones, never the lead's profile)
+      (roles prefer other profiles from their tier or above before any allowed lead-profile fallback)
   config.py profiles | projects | machines | skills
 
 `check --models` also asks each provider with a base_url for its model list
@@ -1057,22 +1057,21 @@ def lead_profile(cfg, difficulty):
 
 
 def role_candidates(cfg, difficulty, role, skip=(), lead=None):
-    """The profiles a role may run on, in order: its tier and then each higher
-    one, never a lower one, and never the lead's profile (`lead`: the one the
-    lead really runs on; by default the first of the difficulty's tier), so
-    the agents that check the work always run on another model than the one
-    that built it."""
+    """Rank eligible alternatives first and include the lead last if allowed."""
     lead = lead or lead_profile(cfg, difficulty)
     top = TIERS.index(role_tier(difficulty, role, cfg))
     out = []
     for tier in TIERS[top:]:
-        out += [p for p in tier_profiles(cfg, tier, skip) if p not in out and p != lead]
+        out += [p for p in tier_profiles(cfg, tier, skip) if p not in out]
+    if lead in out:
+        out.remove(lead)
+        if cfg.get("loop", {}).get("roles_may_share_lead_profile") is True:
+            out.append(lead)
     return out
 
 
 def candidate_problems(cfg):
-    """A difficulty whose lead has no profile, or whose checking role has no
-    profile other than the lead's."""
+    """Report missing lead or role candidates for each difficulty."""
     problems = []
     loop = cfg.get("loop", {})
     roles = sorted({s["actor"] for w in ("work", "check") for s in loop.get(w, [])
@@ -1083,9 +1082,10 @@ def candidate_problems(cfg):
             continue
         for role in roles:
             if not role_candidates(cfg, difficulty, role):
-                problems.append(f"tiers: at {difficulty} difficulty, role {role} has no profile other than the lead's "
-                                f"({lead_profile(cfg, difficulty)}); add one to tier {role_tier(difficulty, role, cfg)} "
-                                f"or above")
+                missing = ("no eligible profile" if loop.get("roles_may_share_lead_profile") is True
+                           else f"no profile other than the lead's ({lead_profile(cfg, difficulty)})")
+                problems.append(f"tiers: at {difficulty} difficulty, role {role} has {missing}; "
+                                f"add one to tier {role_tier(difficulty, role, cfg)} or above")
     return problems
 
 

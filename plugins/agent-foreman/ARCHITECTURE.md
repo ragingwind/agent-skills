@@ -79,7 +79,9 @@ and on events that the lead cannot handle.
 Every agent gets its own profile, so one task can mix gateways: a lead on a
 token-factory model and a red team on Anthropic opus are two processes with
 two environments (`launch.py` clears the gateway variables before it sets a
-profile's). The pair, the red team and QA never run on the lead's profile.
+profile's). The pair, Redteam and QA use independent runs. When the saved
+policy permits profile sharing, the lead's profile is their last eligible
+candidate.
 
 ## 2. Layers
 
@@ -173,13 +175,12 @@ standard values.
   its first profile, and on a usage limit on the next one.
 - **A role** takes the difficulty's tier raised by the role's `step` in the
   settings, capped at high: standard, the pair 0, the red team and QA 1. It
-  may run on that tier's profiles and then each higher tier's, never a lower
-  tier's, and never on the profile the lead runs on, which `loop.json`
-  records (`loop.py render --lead`). `loop.py prompt` prints the launch
-  commands in that order; on exit 5 (a usage limit, a gateway error) the
-  next one runs.
-- `config.py check` reports a difficulty whose lead has no profile, or whose
-  role has no profile but the lead's.
+  may run on that tier's profiles and then each higher tier's. `loop.json`
+  records the actual lead and the sharing policy. `loop.py prompt` prints
+  the launch commands in candidate order, followed by the lead profile
+  when permitted and eligible. On exit 5 the next command runs.
+- `config.py check` reports any difficulty without an eligible lead or
+  checking profile.
 - **No `providers.json`** means the standard tiers above: the harness's own
   models. `config.py providers --init` copies `providers.json.sample`, which
   holds them, into the file to edit.
@@ -452,8 +453,8 @@ the person approves.
    A skill replaces a step's action, adds to a step, or runs a whole step. An
    example of a whole step is a skill that implements an issue up to a pull
    request, in `build`. No skill takes over a loop or a stage. The gate needs
-   every step's `end` line and the task folder's records, and the verdicts
-   before ready come from other models. A skill that merges, or that makes
+   every step's `end` line and the task folder's records, including verdicts
+   from separate role runs. A skill that merges, or that makes
    worktrees, is bound to no step. The foreman merges after the gate, and
    every agent works in its own clone. Setup shows where a bound skill
    overlaps a step, such as its own reviewers and the pair, or its own brief
@@ -476,7 +477,7 @@ Pass conditions are code, not prose (`scripts/gate.py`).
   - `verdict`: an agent of the role whose latest answer in `reviews/`
     (`launch.py --role`) ran to the end with a `Verdict:` the role accepts,
     at the head commit (with `--cwd`, also at an earlier commit whose change
-    is the same, by `git patch-id`), on a profile other than the lead's.
+    is the same, by `git patch-id`), on a profile the task's policy allows.
     For a project with `post_answers`, the verification session's verdict
     checks also need a pull request comment that holds that answer whole,
     as `loop.py post` writes it.

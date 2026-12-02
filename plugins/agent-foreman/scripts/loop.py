@@ -121,6 +121,8 @@ def validate_loop(loop):
     prompts = loop.get("prompts", {})
     if not isinstance(roles, dict) or not isinstance(prompts, dict):
         return ["loop: roles and prompts must be objects"]
+    if not isinstance(loop.get("roles_may_share_lead_profile", False), bool):
+        problems.append("loop: roles_may_share_lead_profile must be true or false")
     for key, text in prompts.items():
         if not isinstance(text, str) or not text.strip():
             problems.append(f"loop: prompt {key} is empty")
@@ -464,6 +466,7 @@ def as_data(cfg, task, difficulty, trivial, resolved, call_name, repo, base, lea
     loop = cfg["loop"]
     out = {"repo": repo, "task": task, "base": base, "difficulty": difficulty, "trivial": trivial,
            "lead_profile": lead, "tests_full": cfg.get("tests", {}).get("full"),
+           "roles_may_share_lead_profile": loop.get("roles_may_share_lead_profile") is True,
            "disk_min_free_gb": cfg["ops"]["disk_min_free_gb"] if cfg["ops"].get("disk_check", True) else 0,
            "post_answers": cfg.get("post_answers") is True,
            "gate": [dict(c) for c in cfg.get("gate", [])],
@@ -602,7 +605,7 @@ def role_run(task_loop, task_dir, step_id, agent, head, launch):
         raise ValueError(f"--agent may hold letters, digits, '.', '_' and '-' only, not {agent!r}")
     candidates = role.get("profiles", [])
     if not candidates:
-        raise ValueError(f"role {r} has no profile other than the lead's; add one with /agent-foreman:agent-foreman setup")
+        raise ValueError(f"role {r} has no eligible profile; add one with /agent-foreman:agent-foreman setup")
     base = task_loop["base"]
     diff = f"from origin/{base} to HEAD"
     skills = ", ".join(REPLACED_NOTE.sub("", s) for s in step["skills"])
@@ -652,12 +655,15 @@ def role_run(task_loop, task_dir, step_id, agent, head, launch):
     n = max(taken, default=0) + 1
     prompt_file, out = os.path.join(reviews, f"{agent}-{n}.prompt.md"), os.path.join(reviews, f"{agent}-{n}.json")
     m = re.search(r"-(\d+)$", agent)
-    first = (int(m.group(1)) - 1) % len(candidates) if m else 0
+    lead = task_loop.get("lead_profile")
+    fallback = [lead] if task_loop.get("roles_may_share_lead_profile") is True and lead in candidates else []
+    preferred = [profile for profile in candidates if profile not in fallback]
+    first = (int(m.group(1)) - 1) % len(preferred) if m and preferred else 0
     no_edit = role.get("no_edit", bool(role.get("deny_tools")))  # a loop.json written before no_edit
     commands = [shlex.join(["python3", launch, p, "--print", "--role", r, "--step", step_id,
                             "--name", agent, "--task-dir", task_dir,
                             "--prompt-file", prompt_file, "--out", out] + (["--no-edit"] if no_edit else []))
-                for p in candidates[first:] + candidates[:first]]
+                for p in preferred[first:] + preferred[:first] + fallback]
     return {"agent": agent, "text": text, "prompt": prompt_file, "out": out, "commands": commands}
 
 
@@ -701,7 +707,7 @@ def render(cfg, task, difficulty, trivial, resolved, profiles, call_name, which=
                      f"{skills} | {nxt} |")
     acting = list(dict.fromkeys(s["actor"] for s in steps if s["actor"] not in PEOPLE))
     if acting:
-        lines += ["", "| Role | Mode | Profile | Fallback (never the lead's) |", "| --- | --- | --- | --- |"]
+        lines += ["", "| Role | Mode | Profile | Fallback |", "| --- | --- | --- | --- |"]
         for r in acting:
             candidates = profiles.get(r, [])
             lines.append(f"| {r} | {loop['roles'][r]['mode']} | {candidates[0] if candidates else '- (no profile for this role)'} | "

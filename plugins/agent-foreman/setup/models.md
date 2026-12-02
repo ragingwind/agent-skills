@@ -11,11 +11,11 @@ and the check says what is wrong.
 - A task's difficulty (low, mid, high) gives the lead's tier; the lead
   takes the tier's first model. The pair takes the same tier, the red team
   and QA one tier above, at most high.
-- An agent that checks the work never runs on the lead's model, and never
-  on a lower tier: it takes its tier and the higher ones, the lead's model
-  left out. So every difficulty needs a model other than its lead's at or
-  above the checking roles' tier; `config.py check` names a difficulty that
-  has none. High needs two models.
+- A checking role takes eligible profiles from its tier and higher tiers.
+  By default it excludes the lead's profile. Set
+  `loop.roles_may_share_lead_profile` to `true` to allow the lead's profile
+  as the last candidate when eligible. The role still runs separately.
+  `config.py check` names difficulties that have no eligible profile.
 - A tier is an ordered list of models. The first is used; on a usage limit
   or a provider error the next one is.
 - Each agent is its own process with its own model, so one task can mix

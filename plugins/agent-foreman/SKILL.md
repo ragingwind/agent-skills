@@ -4,8 +4,8 @@ description: >-
   Run this session as the foreman, the project manager of coding agents on
   herdr machines. Per task it writes the task into a task folder, judges the
   difficulty, writes a brief and a gate, and starts a lead in its own clone
-  for the build session; then it runs the verification session (a red team
-  and QA on other models), relays the person's decisions, runs the gate
+  for the build session; then it starts separate Redteam and QA runs,
+  relays the person's decisions, runs the gate
   before merge, merges or hands the merge to the person, archives the task
   folder, cleans up and reports. Writes no code and reviews no diff itself. Also sets itself up: a project (repository,
   machines, paths, checked), models (providers such as a token factory,
@@ -23,8 +23,8 @@ argument-hint: "[setup | config [stage] | config prompt <step>]"
 The foreman manages; leads build. For each task the foreman decides how hard
 it is, which models work on it and what must be true before it merges. A
 lead runs the build session in its own clone and starts its pair reviewer.
-The foreman runs the verification session, so the checks after the build
-always run on models other than the lead's. All records of a task live in its
+The foreman runs the verification session in separate clones. It uses the
+profile order saved for the task. All records of a task live in its
 task folder. The foreman writes no product code, opens no pull request and
 reviews no diff.
 
@@ -146,8 +146,9 @@ foreman session. This session keeps the old path.
   The step's `records` define its completion checks.
 - **Difficulty**: low, mid or high. It picks the loop's variant, the lead's
   model tier and who merges. **Tier**: low, mid or high, an ordered list of
-  profiles. The pair takes the lead's tier, the red team and QA one above;
-  none of them ever runs on the lead's profile (`config.py tier --role`).
+  profiles. The pair takes the lead's tier, the red team and QA one above.
+  The lead's profile joins the end of the eligible list only if setup
+  enables `loop.roles_may_share_lead_profile` (`config.py tier --role`).
 - **Round**: the build session's pass. 1 at first; each time the
   verification session sends the task back, the next one.
 - **`H`**: `herdr` for `local`, `herdr --machine <label>` for any other.
@@ -412,9 +413,9 @@ Rebrief the lead and start a new plan round with the updated loop.
   limit.
 - **Profile**: `config.py tier --difficulty <d> --role lead` gives the tier's
   profiles in order; use the first. On a usage limit on screen, use the next
-  (`--skip <profile>`). The lead's profile goes into `loop.json` (`--lead`),
-  so the agents that check its work never run on it: when the lead moves to
-  another profile, write `loop.json`, `gate.json` and the brief's loop again
+  (`--skip <profile>`). The lead's profile goes into `loop.json` (`--lead`)
+  for role ordering and verdict checks. When the lead moves to another
+  profile, write `loop.json`, `gate.json` and the brief's loop again
   (Brief) with the new `--lead`, and record the new gate hash.
 
 ### Brief
@@ -431,7 +432,7 @@ Write the task's files into its task folder on the lead's machine
   task keeps the settings it started with.
 - `gate.json`: `gate.py template --loop <loop.json>`. It holds the steps the
   lead must end, the verdicts required by roles in the task's
-  work and check steps, each refusing the lead's profile, the
+  work and check steps, the task's saved profile-sharing policy, the
   project's own checks (`gate` in its settings), and the hash of
   `loop.json`. Add a `command` check for what must pass that the gate
   does not know, and an `allow` on `tests-weakened` only for what the task
@@ -607,7 +608,8 @@ when recording status. By default both steps belong to the `test` stage.
 2. In that clone (`remote.py <machine> --cwd <clone> --` for a remote):
    `python3 <bundle>/scripts/loop.py prompt --step <step> --task-dir <task
    folder>`. It writes the filled prompt into `reviews/` and prints the launch
-   commands, never on the lead's profile. A follow-up Redteam prompt can
+   commands in the saved profile order. Use an enabled lead-profile fallback
+   only when earlier candidates are unavailable. A follow-up Redteam prompt can
    use verified changes since that agent's previous review. The reviewer
    checks earlier findings as the saved prompt directs.
 3. `status.py note --file <task folder>/status.jsonl --stage <stage> --step <step> --event

@@ -51,7 +51,7 @@ Checks (each may say "severity": "warn" to report without blocking):
                   task folder's reviews/ (launch.py --role) ends with a
                   `Verdict:` in "accept", given at the head SHA (with --cwd,
                   also at an earlier SHA whose change is the same), on a
-                  profile not in "not_profiles" (the lead's). With "posted":
+                  profile outside the optional "not_profiles" list. With "posted":
                   true, that answer also counts only when a comment on the
                   pull request holds it whole, as `loop.py post` writes it
   tests-weakened  no removed test file, added skip marker, edited CI file,
@@ -939,10 +939,11 @@ def template(task_loop, loop_sha=None, pr=None):
     """The standard gate for a task, from its loop.json: the loop file itself,
     the steps the lead must end before finalize, the task folder's records,
     one verdict check per judging role that runs (the build session's before
-    ready, the verification session's at merge), each refusing the lead's
-    profile, the full tests, the project's own checks, and the standing
+    ready, the verification session's at merge), the full tests, the
+    project's own checks, and the standing
     checks."""
     lead = task_loop.get("lead_profile")
+    shared_profile = task_loop.get("roles_may_share_lead_profile") is True
     roles = task_loop.get("roles", {})
     work = task_loop["work"]
     last_stage = work[-1]["stage"]
@@ -956,8 +957,9 @@ def template(task_loop, loop_sha=None, pr=None):
                {"check": "docs", "trivial": task_loop["trivial"]}, {"check": "ci"}, {"check": "base-fresh"}]
     for which, at in (("work", None), ("check", "merge")):
         for role in dict.fromkeys(s["actor"] for s in task_loop[which] if s["actor"] in roles):
-            spec = {"check": "verdict", "role": role, "accept": roles[role].get("accept", ["approved"]),
-                    "not_profiles": [lead] if lead else []}
+            spec = {"check": "verdict", "role": role, "accept": roles[role].get("accept", ["approved"])}
+            if not shared_profile:
+                spec["not_profiles"] = [lead] if lead else []
             if at:
                 spec["at"] = at
                 if task_loop.get("post_answers"):
