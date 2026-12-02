@@ -245,8 +245,9 @@ class PromptMode(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(json.load(open(self.out))["status"], ["-", "-"])  # never the starter's file
 
-    def git_checkout(self):
-        repo = os.path.join(self.home.root, "clone")
+    def git_checkout(self, path="clone"):
+        repo = os.path.join(self.home.root, path)
+        os.makedirs(os.path.dirname(repo), exist_ok=True)
         subprocess.run(["git", "init", "-q", repo], check=True)
         subprocess.run(["git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q",
                         "--allow-empty", "-m", "x"], check=True)
@@ -271,6 +272,35 @@ class PromptMode(unittest.TestCase):
         r = run("launch.py", "opus", "--task-dir", task, "--dry-run", env=self.env)
         self.assertIn("AF_TASK_DIR", r.stdout.split("set:")[1].split("\n")[0])
         self.assertNotIn(task, r.stdout)
+
+    def test_prompt_lead_runs_only_for_its_saved_route_and_keeps_the_attempt(self):
+        task = os.path.join(self.home.root, "task")
+        out = os.path.join(task, "lead-1.json")
+        clone_path = "cache/agent-foreman/work/o-r/7/lead"
+        clone, _ = self.git_checkout(clone_path)
+        env = {**self.env, "AF_FOREMAN_CHECKOUT": self.home.root}
+        saved = {"repo": "o/r", "triage": {"mode": "pane"}, "difficulty": "high", "task": "7",
+                 "lead_profile": "sonnet"}
+        self.home.write("task/loop.json", saved)
+        args = ("sonnet", "--lead-prompt", "--print", "--prompt-file", self.prompt, "--out", out,
+                "--name", "7", "--session-id", "123e4567-e89b-12d3-a456-426614174000", "--task-dir", task)
+        result = run("launch.py", *args, env=env, workdir=clone)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("allow prompt mode", result.stderr)
+        self.assertFalse(os.path.exists(out))
+        self.home.write("task/loop.json", {**saved, "triage": {"mode": "prompt"}, "difficulty": "mid"})
+        self.assertIn("task's push-enabled Foreman lead clone", run("launch.py", *args, env=env, workdir=clone).stderr)
+        self.home.write(f"{clone_path}/.git/agent-foreman.json", {
+            "project": "o-r", "task": "7", "agent": "lead", "push": True,
+        })
+        result = run("launch.py", *args, env={**env, "FAKE_RESULT": "REPORT: ready"}, workdir=clone)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(json.loads(result.stdout)["ok"])
+        with open(out, encoding="utf-8") as file:
+            self.assertEqual(json.load(file)["result"], "REPORT: ready")
+        result = run("launch.py", *args, env=env, workdir=clone)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("already has a result", result.stderr)
 
     def test_weekly_limit_status_names_the_failed_claude_reviewer(self):
         task = os.path.join(self.home.root, "task")

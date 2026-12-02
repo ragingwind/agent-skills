@@ -25,14 +25,14 @@ text; a loop is drawn as a sequence, with its outcomes listed under it.
 > When evidence is missing, or the records do not support it, the foreman
 > sends the step back with what is missing. At high difficulty, the foreman
 > also checks the plan against the task before any code is built
-> (`plan-check`).
+> (`plan-check`). A task triaged to a pane waits for the person's approval.
 
 ## 1. Who does what
 
 | Agent | Role | Started by | Runs as |
 | --- | --- | --- | --- |
-| Foreman | The project's manager: registers tasks, judges each task's difficulty, writes each task's brief, `loop.json` and gate file, watches, runs the verification session, merges (low and mid difficulty), archives and cleans up, runs the retro, talks with the person | The person | The person's harness session (Claude Code) |
-| Lead | Owns one task: runs its build session in its own clone, starts its pair, runs the gate before it marks the pull request ready, reports | Foreman | The first pane of the task's tab |
+| Foreman | Registers and triages tasks, writes briefs and gates, sequences issues from a work guide, runs verification, handles merge and cleanup, and reports | The person | The person's Claude Code or Codex session |
+| Lead | Runs one task in its own clone, starts its pair, runs the gate before marking the pull request ready, and reports | Foreman | A task pane for approval or a background prompt-mode run, as recorded by triage |
 | Pair | Reviews the lead's diff (step `review`) and the fixes (step `recheck`) | Lead | A prompt-mode run (`launch.py --print --role pair`) in its own clone at the lead's head |
 | Red team | Tries to break the change (step `redteam-review`) | Foreman | A prompt-mode run in its own clone at the lead's head |
 | QA | Runs the full tests and the user scenario test (step `test`) | Foreman | A prompt-mode run in its own clone at the lead's head |
@@ -43,11 +43,11 @@ text; a loop is drawn as a sequence, with its outcomes listed under it.
  PERSON gives the foreman a task
    │
    ▼
- FOREMAN  register the task and brief the lead
+ FOREMAN  register the task, triage it, and brief the lead
    │      launch the lead, watch its evidence, coordinate related tasks
    ▼
- LEAD     plan ── high difficulty ──► FOREMAN checks the plan
-   │                                  and approves or returns it to the lead
+ LEAD     plan, plus a graph when required
+   ├── approval needed ──► FOREMAN checks the plan ──► PERSON decides
    ▼
  LEAD     build, then verify
    │
@@ -221,15 +221,16 @@ A loop is a list of steps. Each step has an actor, what it does, the skills
 it uses, and `next`: where each outcome goes, a step id or `stop`. The last
 outcome in `next` is the success path; `config.py check` reports a loop whose
 success path does not reach `stop` from the work loop's first step and from
-each check step. The rule per difficulty (`run`) is on the steps. A stage
+each check step. Each step's `run` rule selects when it runs. `if-complex`
+uses `triage.dag_required` from the task's saved triage. A stage
 is a run of steps with the same `stage`; tab labels, status lines and
 reports follow the stages. Setup (loop) designs the loops;
 each project can change them.
 
 **The task's loop.** With the brief, the foreman writes the task's loop into
 its task folder as `loop.json` (`loop.py render --json`): the work and check
-steps that run for this task, its base, the lead's profile, and each role's
-prompt and profiles. `status.py note`, `loop.py prompt` and the gate read
+steps that run for this task, its base, its triage, the lead's profile, and
+each role's prompt and profiles. `status.py note`, `loop.py prompt` and the gate read
 it, so a task keeps the settings it started with; the gate file holds its
 hash.
 
@@ -240,6 +241,7 @@ hash.
  LEAD (own clone)                                PAIR (other model)  status.py note
   │                                               │                   │
   │ plan      plan.md rows, scenario.md ─────────────────────────────▶│ end done + evidence
+  │ implementation-graph  dependencies for complex work ───────────▶│ end done + evidence
   │ plan-check  high only: the lead stops and waits; the FOREMAN reads│
   │           the plan against task.md's done-when ──────────────────▶│ end go | back (foreman)
   │ build     one row at a time, its tests ──────────────────────────▶│ end done + evidence
@@ -257,19 +259,22 @@ hash.
   │                                               │                   │
  every end line carries its evidence, and the foreman checks it (gate.py record)
  outcomes:
-   plan ─done─▶ plan-check             plan-check ─go─▶ build
+   plan ─done─▶ implementation-graph   implementation-graph ─done─▶ plan-check
+   plan-check ─go─▶ build
    plan-check ─back─▶ plan             build ─done─▶ verify
    verify ─done─▶ review               verify ─fail─▶ build
    review ─done─▶ simplify             simplify ─done─▶ fix
    fix ─done─▶ recheck                 fix ─large─▶ build
    recheck ─approved─▶ finalize        recheck ─changes─▶ fix
    finalize ─done─▶ stop               finalize ─conflict─▶ build
- actors: lead = plan, build, verify, simplify, fix, finalize · pair = review, recheck · foreman = plan-check
+ actors: lead = plan, implementation-graph, build, verify, simplify, fix, finalize · pair = review, recheck · foreman = plan-check
  a trivial task skips: review, simplify, fix, recheck
  low and mid skip: plan-check
+ work that does not need a graph skips: implementation-graph
 ```
 
-- The stages are plan (plan, and plan-check at high), build, verify, review
+- The stages are plan (work breakdown, an implementation graph when needed,
+  and plan-check at high), build, verify, review
   (review, simplify, fix, recheck) and finalize.
 - **Every step ends with evidence, and the foreman checks it.** The lead's
   `end` line names the step's result and where to find the evidence
@@ -279,10 +284,10 @@ hash.
   record is missing or the evidence does not match, the foreman goes back to
   the lead. The foreman asks a question, or sends the step back with what is
   missing.
-- `plan-check` (high difficulty only) is the foreman's step. The lead stops
-  after plan and reports `waiting`. The foreman judges whether `plan.md` and
-  `scenario.md` cover every done-when of `task.md`. The foreman writes `go`
-  or `back`, and tells the lead where to go on.
+- `plan-check` is the foreman's step. The lead stops and reports `waiting`.
+  The foreman checks whether `plan.md` and `scenario.md` cover every
+  done-when and checks the graph when required. For a task triaged to a
+  pane, the foreman gets the person's approval before recording `go`.
 - The pair's `review` always ends with `done`. In `recheck` the pair's
   verdict is the outcome. The default prompt requests changes for an open
   `must-fix` or a `should-fix` without an approved deferral. A `should-fix`
@@ -408,14 +413,23 @@ verification session.
 
 ### Management and epic loops
 
-**Management loop** (foreman; the picture in section 1): register (task.md)
-→ brief (`loop.json`, `gate.json` and its hash, `brief.md`) → launch → watch
+**Management loop** (foreman; the picture in section 1): register (`task.md`)
+→ triage (`triage.json`) → brief (`loop.json`, `gate.json` and its hash,
+`brief.md`) → launch → watch
 → coordinate (same-file tasks in sequence; relay the person's words as said)
 → verify-session → merge-gate → merge (high difficulty: the person) →
 cleanup (archive, then remove) → the project's steps from memory (tag,
 docs). A review finding that recurs goes into the project's memory, with a
 proposed rule, test or hook. Each report sorts the open pull requests for
 the person: safe to merge, needs a real review, hold, close.
+
+**Work-guide batch.** Foreman saves the issue graph in the project's state
+directory and claims one eligible issue through `issue_graph.py`. The
+priority order considers prerequisites that can advance the selected
+milestones. An active claim holds the queue across sessions. Foreman
+checks completion against the guide before releasing dependent issues.
+Each issue still runs through the management loop. See the
+[sequence and recovery procedure](SKILL.md#sequence-issues-from-a-work-guide).
 
 **Epic batch loop** (optional, for projects that use epics): sync the epic
 onto main, then tell every branch cut from the epic to rebase → persona audit
@@ -612,10 +626,13 @@ Pass conditions are code, not prose (`scripts/gate.py`).
   | File | Written by | Holds |
   | --- | --- | --- |
   | `task.md` | foreman | The goal, the done-when, what is out of scope |
+  | `triage.json` | foreman | Issue labels, importance, difficulty, execution mode, approval reasons and whether planning needs a graph |
   | `brief.md` | foreman | What the lead reads first |
   | `loop.json` | foreman | The task's loop (section 6) |
   | `gate.json` | foreman | The task's gate (section 8) |
   | `plan.md` | lead | The work breakdown, the decisions, the checks |
+  | `implementation-graph.json` | lead | Work-item dependencies for large or complex tasks |
+  | `lead-<attempt>.json` and `lead-<attempt>.meta.json` | `launch.py` | Saved result and run metadata for a prompt-mode lead |
   | `scenario.md` | lead | The user scenario: steps, Agent blocks, a closing verdict |
   | `handoff.md` | lead | The pull request body |
   | `status.jsonl` | lead, foreman, hooks | Section 9 |
@@ -635,6 +652,9 @@ Pass conditions are code, not prose (`scripts/gate.py`).
   update task rows. It validates the columns and task IDs and preserves
   Markdown outside the task table. A new foreman reads the ledger to take
   over. Decisions, findings and briefs live in the task folder.
+- **Issue graph**: `issue-graph.json` in the same folder holds the work guide
+  reference, issue dependencies, milestone priorities, claims and completion
+  evidence for an active batch. `issue_graph.py` saves claims and state changes.
 - **Retro**: `retro.py facts` reads the archived task folders and the log. It
   reports the steps that tasks went back to, minutes per step, findings by
   role and severity, gate blocks, stops and stalls. The foreman reads these

@@ -68,10 +68,14 @@ class LoopPictures(unittest.TestCase):
 
     def test_difficulty_steps(self):
         ids = {s["id"] for s in self.std["work"]}
-        listed = set(re.search(r"^ low and mid skip: (.*)$", block("WORK LOOP"), re.M).group(1).split(", "))
+        diagram = block("WORK LOOP")
+        listed = set(re.search(r"^ low and mid skip: (.*)$", diagram, re.M).group(1).split(", "))
+        no_graph = set(re.search(r"^ work that does not need a graph skips: (.*)$", diagram, re.M).group(1).split(", "))
         for d in ("low", "mid"):
-            self.assertEqual(ids - {s["id"] for s in loop.plan(self.std, d)}, listed)
-        self.assertEqual({s["id"] for s in loop.plan(self.std, "high")}, ids)
+            self.assertEqual(ids - {s["id"] for s in loop.plan(self.std, d)}, listed | no_graph)
+            self.assertEqual(ids - {s["id"] for s in loop.plan(self.std, d, complex_task=True)}, listed)
+        self.assertEqual({s["id"] for s in loop.plan(self.std, "high")}, ids - no_graph)
+        self.assertEqual({s["id"] for s in loop.plan(self.std, "high", complex_task=True)}, ids)
 
 
 class WhoDoesWhat(unittest.TestCase):

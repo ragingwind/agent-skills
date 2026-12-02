@@ -534,7 +534,8 @@ class SaveAStep(unittest.TestCase):
         _, written, problems = config.save("user", full)
         self.assertEqual(problems, [])
         self.assertEqual([s for s in written["loop"]["work"] if s["id"] == "lint"][0]["after"], "build")
-        self.assertEqual([s["id"] for s in config.load()["loop"]["work"]][:4], ["plan", "plan-check", "build", "lint"])
+        self.assertEqual([s["id"] for s in config.load()["loop"]["work"]][:5],
+                         ["plan", "implementation-graph", "plan-check", "build", "lint"])
 
     def test_removing_a_legacy_step_updates_the_next_steps_position(self):
         def extra(step, after):

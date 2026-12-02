@@ -2,9 +2,44 @@
 
 One agent, one prompt, one JSON result. There is no tab, no pane and no
 screen: nothing to read, answer or close. Use it for an agent that judges or
-does one job and stops: the pair (the lead starts it in the build session's
-review stage), the red team and QA (the foreman starts them in the
-verification session).
+does one job and stops. The lead can run this way when triage selects
+`prompt`. The pair, red team and QA also use this mode.
+
+## Lead
+
+Create the lead's clone with `clone.py make --agent lead`, with push access
+as in the task's pane flow. Write the brief, task, triage, loop and gate
+before launching. Save the first prompt as `lead-1.prompt.md` in
+the task folder. Tell the lead to read the brief, run its approved steps
+through the PR handoff and return its `REPORT:`. For a follow-up, name the
+saved evidence and where to continue. Use a new numbered attempt and UUID.
+
+Record the machine, profile, clone, task folder, gate hash and session UUID
+in the ledger before starting. Put the result path in `next_action` and in
+the launch event's `data.out`. Leave the tab and pane fields empty. On the
+task's machine, in the lead's clone, run
+the command in the background. Use `remote.py --cwd` for a remote clone.
+
+```bash
+python3 <bundle>/scripts/launch.py <profile> --lead-prompt --print \
+  --name <task> --session-id <uuid> --task-dir <task-folder> \
+  --prompt-file <task-folder>/lead-1.prompt.md --out <task-folder>/lead-1.json
+```
+
+The launcher checks the saved route and holds a lock for the task while
+the lead runs. It saves the result and metadata with the selected profile.
+Check the journal, PR and `REPORT:` on return. Start verification when the
+ready handoff passes its gate. Relay decisions and blockers from the
+saved report. A zero process exit can also come from a stop point.
+
+On restart, find the attempt with `log.py tail --project <repo> --event
+launch --task <task> -n 1` and read the saved result if present. Check the
+task's status events and clone before sending a new
+turn. If an active command remains, keep waiting. Retry an ended attempt
+in the same clone with the next result path, using the existing PR and
+recorded step. The task lock refuses a second live prompt attempt and the
+launcher keeps earlier results. For an escalation to a pane, record the
+new triage and hand off the saved brief, journal and output in that clone.
 
 ## Start
 

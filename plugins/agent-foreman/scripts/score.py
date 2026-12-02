@@ -6,10 +6,12 @@ or high. The foreman adds what paths cannot show and decides.
 Usage:
   score.py estimate --project OWNER/REPO [--issue N] [--paths P,...] [--lines N]
                     [--files N] [--bug] [--previous low|mid|high]
+                    [--approval-reason TEXT] [--complex]
   score.py diff [--base REF] [--cwd DIR] [--project OWNER/REPO] [--previous low|mid|high]
 
 `estimate` is for an issue before any code: the foreman gives the paths it
 expects and a size estimate; `--issue` reads the issue's labels and title.
+It adds the plan triage result: importance, approval mode and graph requirement.
 `diff` measures `git diff BASE...HEAD` in a checkout (default base
 `origin/main`) and the touched files' fix history. With --previous the
 difficulty never goes down.
@@ -29,17 +31,18 @@ import subprocess
 import sys
 
 LEVELS = ["low", "mid", "high"]
+IMPORTANCE = ("low", "normal", "high", "critical")
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 def settings(project=None):
-    """The `difficulty` settings: from the bundle this runs in, or merged."""
+    """The difficulty and launch settings from the active bundle or project."""
     marker = os.path.join(ROOT, "bundle.json")
     if os.path.isfile(marker) and os.path.isfile(os.path.join(ROOT, "config.json")):
         with open(os.path.join(ROOT, "config.json"), encoding="utf-8") as f:
-            return json.load(f)["difficulty"]
+            return json.load(f)
     from config import load
-    return load(project)["difficulty"]
+    return load(project)
 
 
 def matches(path, pattern):
@@ -154,8 +157,42 @@ def issue_facts(project, number, cfg):
         sys.exit(1)
     data = json.loads(out.stdout)
     words = fix_words(cfg)
-    texts = [data.get("title", "")] + [l.get("name", "") for l in data.get("labels", [])]
-    return any(words.search(t) for t in texts)
+    labels = [label["name"] for label in data.get("labels", [])]
+    return any(words.search(t) for t in [data.get("title", ""), *labels]), labels
+
+
+def label_name(label):
+    return re.sub(r"\s*:\s*", ":", label.strip().casefold())
+
+
+def triage(scored, labels, cfg, issue=None, approval_reasons=(), complex_task=False):
+    names = {label_name(label): label for label in labels}
+    importance = "normal"
+    matched_priority = []
+    for level in reversed(IMPORTANCE):
+        aliases = cfg.get("importance_labels", {}).get(level, [])
+        matches = [names[alias] for alias in dict.fromkeys(map(label_name, aliases)) if alias in names]
+        if matches:
+            importance, matched_priority = level, matches
+            break
+
+    reasons = list(approval_reasons)
+    if importance in ("high", "critical"):
+        reasons.append(f"{importance} importance: {', '.join(matched_priority)}")
+    approval_labels = set(map(label_name, cfg.get("approval_labels", [])))
+    reasons += [f"issue label: {label}" for normalized, label in names.items() if normalized in approval_labels]
+    if scored["difficulty"] == "high":
+        reasons.append("high difficulty")
+    graph_reasons = ["complex work"] if complex_task else []
+    for key in ("lines", "files", "dirs"):
+        value = scored["metrics"][key]
+        limit = cfg["top_dirs" if key == "dirs" else key]
+        if value is not None and (value >= limit if key == "dirs" else value > limit):
+            graph_reasons.append(f"estimated {key}: {value} (threshold {limit})")
+
+    return {"issue": issue, "labels": labels, "importance": importance, "importance_labels": matched_priority,
+            "mode": "pane" if reasons else "prompt", "approval_reasons": reasons,
+            "dag_required": bool(graph_reasons), "dag_reasons": graph_reasons}
 
 
 def main(argv):
@@ -170,15 +207,23 @@ def main(argv):
     ap.add_argument("--base", default="origin/main")
     ap.add_argument("--cwd", default=".")
     ap.add_argument("--previous", choices=LEVELS)
+    ap.add_argument("--approval-reason", action="append", default=[], metavar="TEXT")
+    ap.add_argument("--complex", action="store_true", help="estimate: plan an implementation graph")
     args = ap.parse_args(argv)
     if args.mode == "estimate" and not args.project:
         print("score.py: estimate needs --project", file=sys.stderr)
         return 2
-    cfg = settings(args.project)
+    if args.mode == "diff" and (args.complex or args.approval_reason):
+        ap.error("--complex and --approval-reason are only for estimate")
+    if any(not reason.strip() for reason in args.approval_reason):
+        ap.error("--approval-reason needs a nonempty reason")
+    active = settings(args.project)
+    cfg = active["difficulty"]
 
     if args.mode == "estimate":
         paths = [p.strip() for p in args.paths.split(",") if p.strip()]
-        bug = args.bug or (issue_facts(args.project, args.issue, cfg) if args.issue else False)
+        issue_bug, labels = issue_facts(args.project, args.issue, cfg) if args.issue else (False, [])
+        bug = args.bug or issue_bug
         files = args.files if args.files is not None else (len(paths) or None)
         dirs = len({p.split("/", 1)[0] if "/" in p else "." for p in paths}) if paths else None
         L, l_reasons = likelihood(args.lines, files, dirs, bug, [], cfg)
@@ -194,7 +239,18 @@ def main(argv):
         judge = ["user-visible behavior, a public API or a shared library the path patterns miss (impact 2)"]
         metrics = {"base": args.base, "lines": lines, "files": len(paths), "dirs": dirs, "bug": bug,
                    "recent_fixes": recent}
-    print(json.dumps(result(L, l_reasons, I, i_reasons, docs_only, args.previous, metrics, judge), indent=2))
+    scored = result(L, l_reasons, I, i_reasons, docs_only, args.previous, metrics, judge)
+    if args.mode == "estimate":
+        reasons = args.approval_reason
+        if active["launch"]["permission"] == "default":
+            reasons = [*reasons, "the project's launch permissions require a pane for approval prompts"]
+        route = triage(scored, labels, cfg, args.issue, reasons, args.complex)
+        scored["triage"] = route
+        if route["mode"] == "pane":
+            scored.update(difficulty="high", person_approves_merge=True, trivial_candidate=False)
+        elif route["dag_required"]:
+            scored["trivial_candidate"] = False
+    print(json.dumps(scored, indent=2))
     return 0
 
 

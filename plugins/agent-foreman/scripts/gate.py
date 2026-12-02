@@ -93,6 +93,7 @@ appends the result's summary to the task folder's gates.jsonl, for the retro;
 the lead can write there too, so nothing trusts it as proof of a pass.
 """
 import argparse
+from graphlib import CycleError, TopologicalSorter
 import fnmatch
 import glob
 import hashlib
@@ -359,6 +360,10 @@ def check_steps(pr, spec, ctx):
         problem = plan_round_problem(rows, step) if step in ("plan", "plan-check") else None
         if problem:
             return False, f"{step}: {problem}"
+    if route := spec.get("triage"):
+        problems = planning_problems(ctx, route, rows)
+        if problems:
+            return False, "; ".join(problems)
     return True, f"an end line for each of {', '.join(spec.get('ids', []))}"
 
 
@@ -371,6 +376,64 @@ def table(text, heading):
     lines = [l.strip() for l in body.splitlines() if l.strip().startswith("|")]
     cells = [[c.strip() for c in l.strip("|").split("|")] for l in lines]
     return (cells[0], cells[2:]) if len(cells) >= 2 else ([], [])
+
+
+def graph_problems(ctx):
+    text = read_task_file(ctx, "implementation-graph.json")
+    if text is None:
+        return ["no implementation-graph.json"]
+    try:
+        graph = json.loads(text)
+    except ValueError:
+        return ["implementation-graph.json is not valid JSON"]
+    if not isinstance(graph, list) or not graph:
+        return ["implementation graph must be a nonempty list of work items"]
+    deps = {}
+    for item in graph:
+        if not isinstance(item, dict) or not isinstance(item.get("id"), str) or not item["id"].strip():
+            return ["each implementation graph item needs a work item id"]
+        name, needs = item["id"], item.get("depends_on")
+        if name in deps:
+            return [f"duplicate implementation graph item {name}"]
+        if not isinstance(needs, list) or not all(isinstance(n, str) and n.strip() for n in needs):
+            return [f"{name}: depends_on must be a list of work item ids"]
+        if len(needs) != len(set(needs)):
+            return [f"{name}: duplicate dependency"]
+        deps[name] = needs
+    _, rows = table(read_task_file(ctx, "plan.md") or "", "Work breakdown") or ([], [])
+    planned = [row[0] for row in rows if row]
+    if len(planned) != len(set(planned)) or set(planned) != deps.keys():
+        return ["implementation graph must contain exactly the work item ids in plan.md"]
+    unknown = {n for needs in deps.values() for n in needs} - deps.keys()
+    if unknown:
+        return [f"unknown graph dependencies: {', '.join(sorted(unknown))}"]
+    try:
+        TopologicalSorter(deps).prepare()
+    except CycleError as error:
+        return [f"implementation graph has a cycle: {' → '.join(error.args[1])}"]
+    return []
+
+
+def planning_problems(ctx, route, rows):
+    ended = {row.get("step"): index for index, row in enumerate(rows) if row.get("event") == "end"}
+    plan_end = ended.get("plan", -1)
+    if plan_end < 0:
+        return ["complete plan before implementation"]
+    problem = plan_round_problem(rows, "plan")
+    if problem:
+        return [f"plan: {problem}"]
+    expected_round = rows[plan_end].get("round")
+    needed = ["implementation-graph"] if route["dag_required"] else []
+    if route["mode"] == "pane":
+        needed.append("plan-check")
+    previous = plan_end
+    for step in needed:
+        end = ended.get(step, -1)
+        if (end <= previous or rows[end].get("round") != expected_round
+                or plan_round_problem(rows, step) or (step == "plan-check" and rows[end].get("outcome") != "go")):
+            return [f"complete {step} for the current plan before implementation"]
+        previous = end
+    return graph_problems(ctx) if route["dag_required"] else []
 
 
 def plan_problems(plan_text):
@@ -603,6 +666,8 @@ def record_checks(task_loop, step_id, task_dir, cwd=None):
     for record, name in requirements:
         if record == "work-breakdown":
             problems = _breakdown_problems(plan_text)
+        elif record == "implementation-graph":
+            problems = graph_problems(ctx)
         elif record == "scenario-plan":
             scenario = read_task_file(ctx, "scenario.md")
             problems = [] if task_loop.get("trivial") else _scenario_plan_problems(scenario)
@@ -884,7 +949,10 @@ def template(task_loop, loop_sha=None, pr=None):
     checks = [{"check": "pr-open"}]
     if loop_sha:
         checks.append({"check": "loop-file", "sha256": loop_sha})
-    checks += [{"check": "steps", "ids": [s["id"] for s in work if s["stage"] != last_stage]},
+    steps = {"check": "steps", "ids": [s["id"] for s in work if s["stage"] != last_stage]}
+    if route := task_loop.get("triage"):
+        steps["triage"] = {key: route[key] for key in ("mode", "dag_required")}
+    checks += [steps,
                {"check": "docs", "trivial": task_loop["trivial"]}, {"check": "ci"}, {"check": "base-fresh"}]
     for which, at in (("work", None), ("check", "merge")):
         for role in dict.fromkeys(s["actor"] for s in task_loop[which] if s["actor"] in roles):

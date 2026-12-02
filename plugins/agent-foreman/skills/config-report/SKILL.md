@@ -16,7 +16,8 @@ points in [Agent Foreman](../../SKILL.md).
    file with `config.py paths --project <repo>`. If it is absent, label
    the report a preview of the user and bundled settings.
 2. Run `config.py show --project <repo>` and use its effective `work` and
-   `check` steps in order. Find the scripts under `../../scripts/` relative
+   `check` steps in order. Include the `triage` step from `loop.manage`
+   under `plan` when configured. Find the scripts under `../../scripts/` relative
    to this skill file and run them with `python3`. Use the saved settings
    paths to verify which values come from the project, the user, or the
    bundled defaults.
@@ -44,11 +45,19 @@ language. Describe every configured step under its stage.
   gates and what goes back for rework. Apply the same rules to project
   steps that extend the default workflow.
 
-For example, if the saved plan step requires a work breakdown and a
-scenario, explain that the Lead's `plan.md` covers the issue's completion
-conditions, and `scenario.md` records the expected result of each user
-action. If `plan-check` runs only for high difficulty, explain that the
-Foreman checks both records before the Lead starts building.
+For `plan`, describe the rules and expected records for the steps in the
+effective workflow.
+
+- **Triage.** Show `difficulty.importance_labels`,
+  `difficulty.approval_labels` and the launch permission policy. Explain
+  how Foreman records importance and selects pane or prompt mode in
+  `triage.json`. The selected mode belongs to each task.
+- **Implementation graph.** When the step uses `if-complex`, say that it
+  runs when triage requires a graph. Name the bound skill or the step's
+  instructions and describe the dependency checks for `implementation-graph.json`.
+- **Plan check.** When present, explain how Foreman checks `plan.md`,
+  `scenario.md` and any required graph. For a task triaged to a pane,
+  Foreman asks for approval before the Lead starts building.
 
 ## Show requested details
 

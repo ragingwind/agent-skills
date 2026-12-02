@@ -1,0 +1,105 @@
+from concurrent.futures import ThreadPoolExecutor
+import json
+from pathlib import Path
+import unittest
+
+from helpers import TempHome, run
+
+
+M5 = "M5 Observability and Monitoring"
+M7 = "M7 External channels"
+
+
+class IssueGraph(unittest.TestCase):
+    def setUp(self):
+        self.home = TempHome()
+        self.addCleanup(self.home.close)
+        self.data = {
+            "repo": "o/r", "guide": "docs/work-guide.md", "priority_milestones": [M5, M7],
+            "issues": [
+                {"issue": 30, "milestone": None, "depends_on": []},
+                {"issue": 11, "milestone": None, "depends_on": []},
+                {"issue": 20, "milestone": M7, "depends_on": [11]},
+                {"issue": 21, "milestone": M7, "depends_on": []},
+                {"issue": 10, "milestone": M5, "depends_on": [5]},
+                {"issue": 5, "milestone": M5, "depends_on": []},
+            ],
+            "states": {"5": {"state": "done", "evidence": "PR 50 merged to main"}},
+        }
+        self.graph = self.home.write("issue-graph.json", self.data)
+
+    def cli(self, command, *args):
+        if command == "claim" and "--owner" not in args:
+            args = (*args, "--owner", "first-foreman")
+        return run("issue_graph.py", command, "--file", self.graph, *args)
+
+    def call(self, command, *args):
+        result = self.cli(command, *args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)
+
+    def record(self, issue, state):
+        current = self.call("read")["claims"].get(str(issue))
+        token = ("--claim-id", current["claim_id"]) if current else ()
+        return self.call("record", "--issue", str(issue), "--state", state,
+                         "--evidence", f"verified source for #{issue}", *token)
+
+    def test_guide_order_and_dependencies_control_serial_dispatch(self):
+        initial = self.call("read")
+        self.assertEqual(initial["guide"], "docs/work-guide.md")
+        self.assertEqual(initial["remaining_order"], [10, 11, 20, 21, 30])
+        for issue in (10, 11, 20, 21, 30):
+            self.assertEqual(self.call("claim")["claimed"]["issue"], issue)
+            resumed = self.call("read")
+            self.assertEqual(resumed["active"], [issue])
+            self.assertIsNone(resumed["next"])
+            self.assertIsNone(self.call("claim")["claimed"])
+            after = self.record(issue, "done")
+        self.assertTrue(after["complete"])
+        self.assertEqual(after["remaining_order"], [])
+
+    def test_blocked_priority_leaves_other_eligible_work_available(self):
+        result = self.record(10, "blocked")
+        self.assertEqual(result["next"]["issue"], 11)
+        self.assertIn({"issue": 10, "depends_on": [], "evidence": "verified source for #10"}, result["waiting"])
+        self.assertEqual(self.record(11, "blocked")["next"]["issue"], 21)
+        self.assertEqual(self.record(10, "pending")["next"]["issue"], 10)
+
+    def test_invalid_graphs_leave_state_intact(self):
+        for needs, error in (([44], "unknown dependencies"), ([20], "dependency cycle")):
+            self.data["issues"][1]["depends_on"] = needs
+            self.home.write("issue-graph.json", self.data)
+            original = Path(self.graph).read_bytes()
+            result = self.cli("claim")
+            self.assertEqual(result.returncode, 2)
+            self.assertIn(error, result.stderr)
+            self.assertEqual(Path(self.graph).read_bytes(), original)
+
+    def test_parallel_claims_select_only_one_issue(self):
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            claims = [pool.submit(self.call, "claim") for _ in range(2)]
+            results = [claim.result()["claimed"] for claim in claims]
+        self.assertEqual([row["issue"] for row in results if row], [10])
+
+    def test_reclaim_rotates_the_token_and_rejects_stale_updates(self):
+        first = self.call("claim")["claims"]["10"]
+        current = self.call("claim", "--reclaim", first["claim_id"], "--owner", "new-foreman")
+        self.assertEqual(current["claimed"]["issue"], 10)
+        self.assertEqual(current["claims"]["10"]["owner"], "new-foreman")
+        self.assertNotEqual(current["claims"]["10"]["claim_id"], first["claim_id"])
+        stale = self.cli("claim", "--reclaim", first["claim_id"])
+        self.assertEqual(stale.returncode, 2)
+        stale = self.cli("record", "--issue", "10", "--state", "done", "--evidence", "old evidence",
+                         "--claim-id", first["claim_id"])
+        self.assertEqual(stale.returncode, 2)
+        self.assertEqual(self.record(10, "blocked")["next"]["issue"], 11)
+
+    def test_stood_down_work_does_not_promote_its_prerequisites(self):
+        self.record(10, "done")
+        result = self.record(20, "blocked")
+        self.assertEqual(result["next"]["issue"], 21)
+        self.data["issues"][4]["depends_on"] = [5, 11, 30]
+        self.home.write("issue-graph.json", self.data)
+        self.assertEqual(self.record(30, "blocked")["next"]["issue"], 11)  # #11 still enables #20 in M7
+        self.record(20, "blocked")
+        self.assertEqual(self.call("read")["next"]["issue"], 21)

@@ -85,6 +85,20 @@ in order:
    that step's `does` field. For a user-level setup, use the general step
    description. Keep the step's required records and outcomes.
 
+For `implementation-graph`, look specifically for a skill that breaks work
+into implementation items and identifies prerequisites. Check the project's
+skills and, when approved, personal skills. Propose the best fit for this
+step and confirm it can produce the dependency record from the work
+breakdown in `plan.md`. Bind the approved skill to `implementation-graph`
+so it runs only on tasks that triage marks as large or complex. When no
+skill fits, keep the built-in instructions for `implementation-graph.json`.
+
+Review the project's issue label conventions and propose mappings for
+`difficulty.importance_labels` and `difficulty.approval_labels`. Show
+which labels would open a pane for approval and which tasks would run in
+prompt mode through PR creation. Save the mappings with the approved
+settings.
+
 Check each candidate against this list, and show the person what you found:
 
 | The candidate | The rule |
@@ -210,7 +224,8 @@ Go into the chosen parts only.
   shows it. A step is removed with `{"id": "<id>", "remove": true}`. The
   order of existing steps stays.
 - **Difficulty**: per step, `run` at low, mid and high (`always`, `never`,
-  `if-not-trivial`). A stage whose steps all do not run is skipped.
+  `if-not-trivial`, `if-complex`). `if-complex` uses the saved triage graph
+  requirement. A stage whose steps all do not run is skipped.
 - **Roles**: `mode` (`prompt` or `pane`), `step` (tiers above the lead's),
   `no_edit` (`true`: the agent edits no file, whatever its kind), and the
   fixed prompt for the role. `loop.py prompt` appends the step's approved

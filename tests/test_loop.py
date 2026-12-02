@@ -27,11 +27,12 @@ class Validate(unittest.TestCase):
     def test_standard_loops_are_valid(self):
         std = config.standard()["loop"]
         self.assertEqual(loop.validate_loop(std), [])
-        self.assertEqual(loop.step_ids(std), WORK)
+        self.assertEqual(loop.step_ids(std), ["plan", "implementation-graph", *WORK[1:]])
         self.assertEqual(loop.stage_ids(std), STAGES)
         self.assertEqual(loop.step_ids(std, "check"), CHECK)
         self.assertEqual(loop.stage_ids(std, "check"), ["test"])
-        self.assertEqual(loop.stage_ids(std, "manage"), loop.step_ids(std, "manage"))  # a step without a stage is one
+        self.assertEqual(loop.stage_ids(std, "manage"),
+                         ["plan" if step == "triage" else step for step in loop.step_ids(std, "manage")])
 
     def test_defaults_have_no_skill_bindings(self):
         std = config.standard()["loop"]

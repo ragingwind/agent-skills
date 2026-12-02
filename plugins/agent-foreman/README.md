@@ -29,7 +29,7 @@ codex-foreman
 ```
 
 `codex-foreman` loads `$agent-foreman` with `--yolo`, which disables approval prompts and sandboxing. Pass Codex options directly, such as `codex-foreman -C "$PWD"`. On first launch, Codex may ask you to trust the checkout. Use `/resume` to reopen a conversation.
-To start a lead, run `codex-foreman` from a Herdr pane. Foreman opens a separate task tab on the local or remote machine you choose.
+Run `codex-foreman` from a Herdr pane to coordinate leads. Foreman opens a task tab when the plan needs your approval. Other leads run in prompt mode and return their result.
 
 **Claude Code**
 
@@ -86,7 +86,7 @@ A **stage** groups related steps under one name in status reports. Setup shows w
 
 The **foreman** starts a **lead agent** in its own clone and checks the evidence it submits. When the pull request is ready, the foreman starts the verification steps enabled for that task.
 
-- **`plan`** — The **lead** writes the work items and a scenario that tests the change from a user's perspective. On high-difficulty tasks, the foreman checks the plan against the issue before the lead starts building.
+- **`plan`** — The **foreman** checks the issue labels and scope, records its importance, and selects how to run the lead. The **lead** writes the work items and a user scenario. Large or complex tasks also get a dependency graph. When your approval is required, the lead waits before building.
 - **`build`** — The **lead** implements, tests, and commits each work item.
 - **`verify`** — The **lead** runs focused tests and a smoke test, then tries the user scenario in a fresh clone.
 - **Code review** (`review`) — The **lead** asks the **pair reviewer**, “Is the code correct?” The lead fixes any problems, and the reviewer checks the fixes.
@@ -111,14 +111,17 @@ The foreman saves the workflow you confirm and uses it when you assign a task.
   User             Foreman              Lead         Pair reviewer   Redteam reviewer      QA
     │ Delegate issue  │                   │                │                 │              │
     ├────────────────▶│                   │                │                 │              │
+   Foreman records importance and chooses a pane or prompt mode before starting the lead.
     │                 │    Start lead     │                │                 │              │
     │                 ├──────────────────▶│                │                 │              │
    Foreman checks progress and evidence as the lead works.
 ── plan. Lead breaks down the task and writes a user scenario ───────────────────────────────
-   High-difficulty tasks only
+   Lead adds an implementation graph for large or complex tasks.
+   When your plan approval is required
     │                 │    Submit plan    │                │                 │              │
     │                 │◀┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┤                │                 │              │
-    │                 │   Plan decision   │                │                 │              │
+    │◀┄┄ Plan approval ┤                   │                │                 │              │
+    ├┄┄ Decision ┄┄┄┄▶│    Relay decision │                │                 │              │
     │                 ├┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄▶│                │                 │              │
 ── build. Lead implements, tests, and commits ───────────────────────────────────────────────
 ── verify. Lead runs focused tests and tries the user scenario ──────────────────────────────
@@ -160,7 +163,21 @@ Give the foreman an issue in the same session (replace `#42` with yours).
 Work on issue #42 in this repository.
 ```
 
-The foreman records what will count as done for the issue, assesses its difficulty, and starts a lead agent in a separate clone. When tasks touch the same files, the foreman coordinates their order.
+The foreman records what will count as done, assesses the issue, and starts a lead in a separate clone. Prompt-mode leads carry the approved work through pull request creation. When tasks touch the same files, the foreman coordinates their order.
+
+### Run issues from a work guide
+
+Give the foreman the guide and the milestones to prioritize. It records
+the issue dependencies and starts one eligible issue at a time. It moves
+on when the issue meets the guide's completion criteria.
+
+```text
+Follow our work guide. Prioritize M5 Observability and Monitoring and
+M7 External channels. Map the remaining issue dependencies, then assign
+and finish eligible issues one at a time.
+```
+
+See [how Foreman sequences issues](SKILL.md#sequence-issues-from-a-work-guide).
 
 ### Check progress
 
@@ -173,9 +190,9 @@ What stage is issue #42 in? Does it need anything from me?
 ### Inspect the project workflow
 
 Use `/agent-foreman config` to see each stage's work, assigned skills or
-prompts, and expected results. Use `/agent-foreman config plan` for one
-stage or `/agent-foreman config prompt redteam-review` for a step's
-prompt template.
+prompts, and expected results. Use `/agent-foreman config plan` to see
+triage and when the implementation graph runs. Use `/agent-foreman config
+prompt redteam-review` for a step's prompt template.
 
 ## Documentation
 

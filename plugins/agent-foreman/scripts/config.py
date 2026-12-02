@@ -713,6 +713,17 @@ def validate(cfg, saved=None, skills=None, project=False):
         value = diff.get(key)
         if not isinstance(value, list) or not all(isinstance(x, str) and x for x in value):
             problems.append(f"difficulty: {key} must be a list of patterns or words")
+    approval = diff.get("approval_labels", [])
+    if not isinstance(approval, list) or not all(isinstance(label, str) and label.strip() for label in approval):
+        problems.append("difficulty: approval_labels must be a list of label names")
+    from score import IMPORTANCE
+    importance = diff.get("importance_labels", {})
+    if not isinstance(importance, dict) or any(
+        level not in IMPORTANCE or not isinstance(labels, list)
+        or not all(isinstance(label, str) and label.strip() for label in labels)
+        for level, labels in importance.items()
+    ):
+        problems.append(f"difficulty: importance_labels must map {', '.join(IMPORTANCE)} to lists of label names")
     stage_names = loops.stage_ids(cfg.get("loop", {})) if isinstance(cfg.get("loop"), dict) else []
 
     refs = list(cfg.get("bundle", {}).get("skills", []))

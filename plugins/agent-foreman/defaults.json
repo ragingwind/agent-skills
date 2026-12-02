@@ -36,6 +36,13 @@
     "files": 10,
     "top_dirs": 3,
     "fix_days": 90,
+    "importance_labels": {
+      "low": ["low priority", "priority:low", "p3", "p4"],
+      "normal": ["priority:normal", "priority:medium", "p2"],
+      "high": ["important", "high priority", "priority:high", "p1"],
+      "critical": ["critical", "priority:critical", "p0"]
+    },
+    "approval_labels": ["requires-approval", "needs-approval", "human-review", "critical-infrastructure", "critical infrastructure", "infra:critical", "database", "area:database", "db", "migration", "schema-change"],
     "fix_words": [
       "fix",
       "fixes",
@@ -56,6 +63,8 @@
       "**/billing/**",
       "**/migrations/**",
       "**/migration/**",
+      "**/database/**",
+      "**/db/**",
       "**/*.sql",
       "**/schema/**",
       "**/.github/workflows/**",
@@ -167,12 +176,22 @@
         "does": "Read task.md, the code and the project's guides. Write plan.md (the work breakdown) and scenario.md (the scenario script; for a bug, reproduce it first). A trivial task has no scenario.",
         "skills": [],
         "next": {
-          "done": "plan-check"
+          "done": "implementation-graph"
         },
         "records": [
           "work-breakdown",
           "scenario-plan"
         ]
+      },
+      {
+        "id": "implementation-graph",
+        "stage": "plan",
+        "actor": "lead",
+        "does": "Use the bound skill if available. Write implementation-graph.json as the dependency graph of the work items in plan.md. Check that every work item is covered and that no dependency is missing or cyclic. Use the graph to choose which work can start.",
+        "skills": [],
+        "next": {"done": "plan-check"},
+        "run": {"low": "if-complex", "mid": "if-complex", "high": "if-complex"},
+        "records": ["implementation-graph"]
       },
       {
         "id": "plan-check",
@@ -308,13 +327,21 @@
         "does": "Write the task as task.md (goal, done-when, out of scope) from the person's words, in a new task folder.",
         "skills": [],
         "next": {
-          "done": "brief"
+          "done": "triage"
         }
+      },
+      {
+        "id": "triage",
+        "stage": "plan",
+        "actor": "foreman",
+        "does": "Read the issue and GitHub labels, score importance, difficulty and scope, and save triage.json. Select a pane when human approval is required and prompt mode otherwise. Mark large or complex work for an implementation graph.",
+        "skills": [],
+        "next": {"done": "brief"}
       },
       {
         "id": "brief",
         "actor": "foreman",
-        "does": "Judge the difficulty and write loop.json (loop.py render --json), the gate file (gate.py template) and brief.md in the task folder, and record the gate file's hash in the ledger.",
+        "does": "Use the saved triage to write loop.json (loop.py render --json), the gate file (gate.py template) and brief.md in the task folder, and record the gate file's hash in the ledger.",
         "skills": [],
         "next": {
           "done": "launch"
@@ -323,7 +350,7 @@
       {
         "id": "launch",
         "actor": "foreman",
-        "does": "Make the lead's clone, open the task's tab and start the lead in its clone with launch.py --task-dir.",
+        "does": "Make the lead's clone and launch in the mode saved by triage. For a pane, open the task tab. For prompt mode, start the lead in the background and collect its saved result.",
         "skills": [],
         "next": {
           "done": "watch"

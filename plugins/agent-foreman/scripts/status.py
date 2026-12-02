@@ -333,6 +333,14 @@ def main(argv):
         round_number = args.round
         if round_number is None and entry is not None:
             round_number = active_round(list(stage_rows(path)), step) or 1
+        if (entry and args.event == "start" and entry["actor"] == "lead"
+                and (args.stage != "plan" or step in ("build", "finalize"))
+                and task_loop.get("triage")):
+            from gate import planning_problems
+            problems = planning_problems({"task_dir": os.path.dirname(path)}, task_loop["triage"], list(stage_rows(path)))
+            if problems:
+                print(f"status.py: {'; '.join(problems)}", file=sys.stderr)
+                return 2
         row = {"time": now_iso(), "stage": args.stage, "step": step,
                "event": args.event, "round": round_number, "done": args.done, "blocked": args.blocked}
         if entry is not None:

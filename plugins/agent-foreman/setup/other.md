@@ -10,7 +10,7 @@ at the person's level (every project) or a project's.
 | `labels` | `default` (the tab label), `events` (a label per stage, or for `blocked`, `exited`, `owner-decision`). Placeholders: `{task}`, `{stage}`, `{round}`, `{machine}`, `{profile}`, `{project}` | `{task} {stage}` |
 | `report` | `language` (free text in reports), `address` (how to address the person, or empty), `template` | the person's language, none, milestone or epic tables followed by Foreman did and For you |
 | `ops` | `check_minutes`, `report_minutes` (a lead's stage line at least this often), `stall_minutes` (more than `report_minutes`), `backoff` (`first_hours`, `factor`), `batch` (tasks at once, or null), `placement` (`least-busy` or `ask`), `disk_check`, `disk_min_free_gb`, `after_merge` (steps) | 10, 15, 30, 1 h ×2, none, `least-busy`, on, 20, 8 steps |
-| `difficulty` | `lines`, `files`, `top_dirs`, `fix_days`, `fix_words`, and the path patterns `critical`, `public`, `docs_tests`, `docs` | 400, 10, 3, 90; see `config.py show` |
+| `difficulty` | `lines`, `files`, `top_dirs`, `fix_days`, `fix_words`, path patterns and the issue-label mappings `importance_labels`, `approval_labels` | 400, 10, 3, 90; see `config.py show` |
 | `bundle` | `skills`: skills every agent carries besides the loop's | none |
 
 ## 1. Show and ask once

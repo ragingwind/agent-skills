@@ -36,6 +36,9 @@ when approved.
 
 ## Start a lead
 
+These steps are for a lead assigned to a pane. Use **Lead** in
+`terminals/prompt.md` when the saved triage selects prompt mode.
+
 1. Run the controller from a Herdr pane (`HERDR_ENV=1`). If the Foreman
    started outside Herdr, ask the person to resume it from a Herdr pane.
    Use **Place** in the main skill. Honor the person's chosen machine.

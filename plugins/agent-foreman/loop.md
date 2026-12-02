@@ -34,9 +34,12 @@ and the corrected `--done`. The last `end` line of a step counts.
 - **The gate file** (`gate.json` in the task folder). Do not edit it or
   `loop.json`; the gate blocks when either changed.
 
-You have approval for every step in the brief: do not stop between steps to
-ask whether to go on. The one exception is a step that the table gives to
-the foreman (`plan-check`, at high difficulty). At that step, stop and wait.
+The brief records the task's triage and the steps you can run. Continue
+through the approved steps without asking again. At `plan-check`, stop and
+wait for the Foreman to relay approval. If planning or implementation
+uncovers a database change, critical infrastructure or another decision
+the person must make, record the evidence and report `decision` before
+continuing or publishing. In prompt mode, return the report and exit.
 
 **At the start, and again after your conversation is summarized**: read the
 brief, `plan.md` if it exists, and the last lines of `status.jsonl`. When
@@ -77,6 +80,27 @@ gate blocks until every step before finalize has an `end` line.
 
 `--round` is the build session's pass: 1 at first; the foreman gives the next
 number when it sends the task back.
+
+## Implementation graph
+
+When the saved loop includes `implementation-graph`, run the skill bound
+to that step. Use the step's instructions when no skill is bound. Write
+`implementation-graph.json` in the task folder. Use one entry per work
+item from `plan.md` and list only its direct prerequisites by ID.
+
+```json
+[
+  {"id": "W1", "depends_on": []},
+  {"id": "W2", "depends_on": ["W1"]}
+]
+```
+
+Cite the file in the step's end evidence and run `gate.py record --step
+implementation-graph --task-dir "$AF_TASK_DIR"` from the bundle. Build an
+item only after its prerequisites pass their checks. When review or QA
+adds work items, update the graph to include them before starting build.
+If planning first reveals that a saved task needs a graph, write a
+`waiting` report with the dependencies so Foreman can add the graph step.
 
 ## Steps another agent does (the pair)
 
@@ -129,7 +153,12 @@ point.
 
 ## Finalize and the gate
 
-Rebase, write `handoff.md`, and push your task branch. On the first pass,
+Rebase and write `handoff.md`. Before pushing in prompt mode, check that
+the worktree is clean (`git status --porcelain`) and re-score the exact
+rebased change using `score.py diff --base origin/<base> --previous
+<difficulty>` from the bundle. If it scores high or the scope now needs
+the person's approval, write `REPORT: decision` with the evidence and
+return before any push or PR creation. Otherwise push your task branch. On the first pass,
 open a draft pull request. On later passes, update the existing pull request.
 Use handoff.md for the body unless the project provides its own format.
 For an issue-based task, include `Closes #N` in the body using the task's

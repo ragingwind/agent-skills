@@ -27,7 +27,7 @@ scripts with `python3`.
 | --- | --- | --- |
 | Models | `models.md` | Providers, their models and the low, mid and high tiers, in `providers.json`, which the person edits |
 | Project | `project.md` | The repository, the machines, the checkout path on each, the full test command |
-| Loop | `loop.md` | Skills and prompts for each step, stages, steps by difficulty, and project gate checks |
+| Loop | `loop.md` | Skills and prompts, triage labels, the implementation graph step, and project gate checks |
 | Other | `other.md` | Launch, permissions, tab labels, the report, check and stall times, disk, merge steps, difficulty thresholds, bundled skills |
 
 **`setup`, and a failed check, run every part**, in this order: models,

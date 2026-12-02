@@ -11,9 +11,10 @@ description: >-
   machines, paths, checked), models (providers such as a token factory,
   tiers, in providers.json), the loop and other settings. Use when the session was started
   with `claude --agent agent-foreman`, when the person asks this session to
-  run, watch or coordinate agents on herdr machines, inspect a project's
-  stage settings and prompts (`/agent-foreman config`), or set up or change
-  its settings (`/agent-foreman:agent-foreman setup`).
+  run, watch or coordinate agents on herdr machines, work through a guide
+  or milestone's issues, inspect a project's stage settings and prompts
+  (`/agent-foreman config`), or set up or change its settings
+  (`/agent-foreman:agent-foreman setup`).
 argument-hint: "[setup | config [stage] | config prompt <step>]"
 ---
 
@@ -53,7 +54,7 @@ When a step ends ("stage" under "Watch"):
    missing. When the lead cannot show it, send the lead back: "Go back to
    <step>: <what is missing>." Log the question or the send-back.
 4. After `build`, measure the change in the lead's clone (`score.py diff`,
-   "Difficulty"). When the difficulty rises, write the loop and the gate
+   "Triage in plan"). When the difficulty rises, write the loop and the gate
    again.
 
 **At high difficulty, the lead waits after plan.** This wait is
@@ -61,7 +62,12 @@ When a step ends ("stage" under "Watch"):
 Read `task.md`, `plan.md`, `scenario.md` and the plan step's evidence. Check
 two things. First, every done-when of `task.md` has a work item and a
 scenario step that would show it. Second, the plan stays inside the task's
-scope. Then write the step's `end` line yourself. `<N>` is the round on the
+scope. When the task requires an implementation graph, check its latest
+round with `gate.py record --step implementation-graph --task-dir <task folder>`.
+For a task with `triage.mode: pane`, give the person the plan, scope, reason for review and
+any graph, and ask for approval of that round before recording `go`. Log
+the person's decision with its round and evidence. Then write the step's
+`end` line yourself. `<N>` is the round on the
 plan step's `end` line:
 
 ```bash
@@ -92,7 +98,8 @@ foreman session. This session keeps the old path.
 | File | What it does |
 | --- | --- |
 | `scripts/config.py` | Settings: `providers` (the models file; `--init` makes it), `check` (`--models` also asks each provider for its model list), `show`, `paths`, `save`, `check-machine`, `machines`, `projects`, `profiles`, `tier`, `skills` |
-| `scripts/score.py` | A task's difficulty: `estimate` from an issue, `diff` from a change (only goes up) |
+| `scripts/score.py` | `estimate` records issue triage and difficulty; `diff` checks the actual change for escalation |
+| `scripts/issue_graph.py` | Validate a work guide's issue DAG, claim one eligible issue, and record completion or blockers |
 | `scripts/loop.py` | Loops: `show` the stages and steps, `render` one task's loop (`--json` for `loop.json`), `prompt` a role agent's prompt and launch commands from `loop.json`, `post` a saved answer on the pull request |
 | `scripts/gate.py` | Pass conditions as code: `record` checks one step's evidence when it ends, `template` writes a task's gate file from its `loop.json`, `hash` its hash for the ledger, `run` checks it |
 | `scripts/bundle.py` | `push <machine>`: the project's bundle (skills, scripts, lead guide), put on a machine once |
@@ -130,9 +137,9 @@ foreman session. This session keeps the old path.
   red team's `redteam-review` step and QA's `test` step. Each stage
   is a run of steps; `loop.py show [--loop check]` lists them.
 - **Task folder**: `status.py dir --project <repo> --task <task>` on the
-  task's machine: `task.md`, `brief.md`, `loop.json`, `gate.json`, `plan.md`,
-  `scenario.md`, `handoff.md`, `reviews/`, `status.jsonl`, `gates.jsonl`,
-  `gate-logs/`. The foreman makes it, reads it and archives it.
+  task's machine. It holds the brief, triage, loop, gate and task records,
+  including the implementation graph when required. The foreman creates
+  it, reads it and archives it. See [Records](ARCHITECTURE.md#11-records).
 - **Step instructions**: the paragraph in `does`, shown in the brief and
   given to the role agent. Setup fits an optional project or personal skill
   to each step and drafts a paragraph when none fits (`setup/loop.md`).
@@ -202,8 +209,9 @@ list --project <repo>` shows them.
    person with its fix (setup, loop).
 6. **Reconcile** the ledger with live state before acting: `status.py read
    --project <repo>`, each machine's `H agent list` kept to the workspace,
-   and `gh pr list --repo <repo> --state open`. Fix a row whose agent is
-   gone or whose pull request merged first.
+   and `gh pr list --repo <repo> --state open`. Fix a row whose pane agent
+   is gone or whose pull request merged first. Reconcile a prompt lead
+   from its saved launch event, result and journal.
 7. **Check timer**: a recurring `CronCreate` every `ops.check_minutes`. It
    lives only in this session and expires after 7 days; start it again then.
 
@@ -221,13 +229,17 @@ what the person asked and what waits on them; the whole conversation is in
 the file they name. Then, at the start of every session, one resumed with
 `--resume` included, and whenever the check timer is gone:
 
-1. `config.py projects`. For each project whose ledger has task rows, run
+1. `config.py projects`. For each project with task rows or a saved
+   `issue-graph.json`, run
    "Preflight, per project": it checks the machines and reconciles the
    ledger with live state.
 2. For each task row, read the saved brief to get the task's absolute bundle
    path. Use that bundle for its lead and role commands. Read the saved
    `loop.json` and gate rather than rebuilding them from the current setup.
    Then act on what the live state shows:
+   - **Prompt lead** (`loop.json` has `triage.mode: prompt`): use the saved
+     attempt path and the procedure in `terminals/prompt.md`. Recover the
+     result or continue waiting. A prompt lead has no pane to reattach.
    - **The lead works**: wait on it again (`H agent wait`, "Watch").
    - **The lead is at a stop point** (`status.py read` shows it `stopped`):
      act on its report as "Watch" says.
@@ -244,12 +256,88 @@ the file they name. Then, at the start of every session, one resumed with
    - **It waits on the person**: ask again.
 3. Start the check timer again (Preflight 7).
 4. Report once: each task, where it was, and what you resumed.
+5. For a saved work-guide batch, reconcile the claimed issue and continue
+   the queue under **Sequence issues from a work guide**.
 
 ## Manage loop
 
-The settings' `loop.manage` steps, in order: register, brief, launch,
+The settings' `loop.manage` steps, in order: register, triage, brief, launch,
 watch, coordinate, verify-session ("Verification session"), merge-gate,
 merge, cleanup. Each is a section below.
+
+### Sequence issues from a work guide
+
+When the person asks to work through a guide, several issues, or named
+milestones, read the guide and the matching GitHub issues first. Take the
+remaining issue set from that scope and use the guide to identify each
+issue's milestone. Capture direct dependencies from the guide and issue
+records, including completed prerequisites needed by the
+remaining work. Keep unresolved prerequisites outside the requested scope
+as blocked nodes with evidence. Use the guide's completion criteria and the
+issue's scope in each brief. Resolve conflicting requirements before
+starting the affected issue.
+
+Save one `issue-graph.json` for the active batch in the project state
+directory from `config.py paths`. `guide` is the path or URL to the work
+guide. List priority milestone titles in the requested order. The `issues`
+array breaks ties within a milestone. Each `depends_on` entry is another
+node, with completed prerequisites marked `done` and linked to evidence.
+
+```json
+{
+  "repo": "owner/name",
+  "guide": "docs/work-guide.md",
+  "priority_milestones": ["M5 Observability and Monitoring", "M7 External channels"],
+  "issues": [
+    {"issue": 42, "milestone": "M5 Observability and Monitoring", "depends_on": []},
+    {"issue": 57, "milestone": "M7 External channels", "depends_on": [42]}
+  ]
+}
+```
+
+Reconcile the graph with live PRs, existing ledger rows and their journals
+before claiming work. Record existing in-scope runs in `states` as
+`active`, keyed by issue number with an `evidence` field. Keep a task
+`active` while it is running or waiting on an approval, check or handoff.
+`read` shows the projected remaining order, ready issues and blockers.
+`claim` stores one eligible issue as active
+before you start its lead and returns it as `claimed`. Prerequisites inherit
+the highest milestone priority they unblock. Priority only ranks eligible
+issues, so dependencies still go first. Use a stable identifier for your
+Foreman session as `--owner`. On resume, inspect the active claim, its
+owner, the ledger and saved task files. If the owning session is gone,
+take over with `claim --owner <your-session> --reclaim <prior-claim-id>`.
+Continue existing work if a lead was already started. When a claim has no
+launch yet, only the session holding the current claim starts its lead.
+Existing runs imported without a claim ID are observed through their task
+records. Omit `--claim-id` when recording their verified result.
+
+```bash
+python3 <skill>/scripts/issue_graph.py read --file <issue-graph.json>
+python3 <skill>/scripts/issue_graph.py claim --file <issue-graph.json> --owner <foreman-session>
+python3 <skill>/scripts/issue_graph.py record --file <issue-graph.json> --issue 42 \
+  --claim-id <active-claim-id> --state done \
+  --evidence '<merged PR URL and verified base, or guide acceptance link>'
+```
+
+Send the lead the work guide reference and the applicable requirements in
+its task brief. Run the issue through Register, Triage, Launch, Watch and
+its configured verification and handoff. Record `done` after verifying
+merge to the intended base or another completion rule in the guide, with
+evidence. A draft, a ready PR, an unmerged closed PR or an issue closure
+alone leaves prerequisites unresolved. Record `blocked` only when the task
+has stood down and include what must change. Return it to `pending` when the
+blocker is cleared. Keep claiming and completing issues without a new
+request until the batch is `complete` or a real blocker prevents progress.
+Report each blocker with its issue or PR link and continue on its resolution.
+
+Example request:
+
+```text
+Follow our work guide. Prioritize issues aligned with M5 Observability and Monitoring
+and M7 External channels. Build the dependency graph for everything remaining in
+scope, then assign and finish eligible issues one at a time.
+```
 
 ### Register
 
@@ -264,16 +352,32 @@ it does, use that plan. Each unit is a task, and its order is the start
 order ("Place"). Start nothing through the project's own wave or batch
 runner. The foreman starts every lead, and the foreman merges.
 
-### Difficulty
+### Triage in plan
+
+Before starting the lead, read the issue, its GitHub labels and expected
+scope. Use the project's `difficulty.importance_labels` and
+`difficulty.approval_labels`. Critical or high importance, an approval
+label, or high-impact work such as critical infrastructure or a database
+change requires a pane and the person's plan approval. A task that scores
+high also uses a pane. Use `--approval-reason` for risks the labels and
+path patterns miss or when the person asks to approve the plan. Use prompt
+mode for other work when the launch settings permit unattended operations.
+Delegate it through
+pull request creation and the ready handoff. Resolve a failed issue lookup
+before classifying it.
 
 ```bash
 python3 <skill>/scripts/score.py estimate --project <repo> [--issue <N>] \
-  [--paths <expected paths>] [--lines <estimate>] [--files <estimate>] [--bug]
+  [--paths <comma-separated paths>] [--lines <estimate>] [--files <estimate>] \
+  [--bug] [--approval-reason <reason>] [--complex]
 ```
 
-It prints `difficulty`, the likelihood and impact with their reasons,
-`trivial_candidate` and `person_approves_merge`. Then judge: raise it when
-the reasons miss a risk you see, and say why in the brief; never lower it.
+Save the JSON as `triage.json` in the task folder and log a `triage` event
+for every task with its importance, difficulty, matching labels, mode and
+reason. When no priority label matches, record `normal`. Record the
+difficulty in the ledger. Large estimates and `--complex` enable the
+`implementation-graph` step under `plan`. Use `--complex` when work needs an
+explicit dependency order even if the estimated diff is small.
 Mark the task **trivial** only for docs or text only, a typo, or a rename
 that changes no behavior: a trivial task skips the scenario steps.
 
@@ -288,7 +392,13 @@ python3 <skill>/scripts/remote.py <machine> --cwd <lead's clone> -- \
 (`local`: run the `score.py` part there directly.) When it rises, write `loop.json`,
 `gate.json` and the brief's loop again (Brief) with the new difficulty and the
 same `--lead`, keep the checks you added, record the new gate hash, and tell
-the lead to read the brief's loop again.
+the lead to read the brief's loop again. If a prompt lead reports a new
+approval need, let its run end, record the reason, rebuild the brief with
+`--difficulty high`, and continue in a pane in the same clone. Send it
+back to plan for the person's approval before it resumes implementation.
+If planning only uncovers a need for a graph, re-run the estimate with
+`--complex` and keep the same approval route unless the risk also changed.
+Rebrief the lead and start a new plan round with the updated loop.
 
 ### Place
 
@@ -314,7 +424,8 @@ Write the task's files into its task folder on the lead's machine
 
 - `task.md` from "Register".
 - `loop.json`: `loop.py render --project <repo> --task <task> --difficulty
-  <d> --machine <machine> --base <base> --lead <profile> [--trivial] --json`.
+  <d> --machine <machine> --base <base> --lead <profile> --triage
+  <triage.json> [--trivial] --json`.
   The task's whole loop, the lead's profile and each role's prompt and
   profiles: `status.py note`, `loop.py prompt` and the gate read it, so the
   task keeps the settings it started with.
@@ -331,7 +442,8 @@ Write the task's files into its task folder on the lead's machine
   1. The removal rule: "Run commands from outside any directory you remove;
      a refused removal is reported, never retried or worked around."
   2. The task: "Read `<task folder>/task.md`.", the base branch, the
-     difficulty with its reasons, and trivial or not.
+     importance and difficulty with their reasons, launch mode, graph
+     requirement, and trivial or not.
   3. `repo`, `task` and the task folder, as `clone.py` and `status.py` take
      them.
   4. "Follow `<bundle>/loop.md`." (absolute path)
@@ -342,18 +454,22 @@ Write the task's files into its task folder on the lead's machine
      --before-ready`."
   7. "This brief confirms the whole loop."
 
-For a rebrief, keep the base, bundle path, and trivial setting from the old
-brief. Pass `--from-task <old loop.json>` to both render commands. Use a
+For a rebrief, keep the base and bundle path from the old brief. The
+renderer keeps the saved trivial setting unless the task now needs a graph
+or approval. Pass `--from-task <old loop.json>` to both render commands. Use a
 temporary copy of the old snapshot until both succeed, so a newly enabled
-step uses the approved instructions captured when the task started. Keep the
-existing task-specific gate checks when replacing the gate and record the new
-gate hash. If the old snapshot has no saved `workflow`, rebrief it with the
-release and settings that started the task.
+step uses the approved instructions captured when the task started. The
+saved triage follows the task. Pass `--triage <triage.json>` when updating
+the decision. Preserve any task-specific checks when replacing the gate and
+record its new hash. If the old snapshot has no saved `workflow`, rebrief
+it with the release and settings that started the task.
 
 ### Launch
 
-In Codex Foreman, follow **Start a lead** in `terminals/codex.md`. In Claude
-Code, use these steps.
+Use the mode in `loop.json`. For `prompt`, follow **Lead** in
+`terminals/prompt.md` and route its saved report to Watch. For a pane task,
+use **Start a lead** in `terminals/codex.md` when running Codex. In Claude
+Code, use these steps. Tasks saved before triage keep their original mode.
 
 1. Make the lead's clone and open the task's tab in it (`terminals/herdr.md`
    "Open a task tab").
@@ -385,11 +501,16 @@ value.
 
 ### Watch
 
-- Every message is sent as one background command that also waits:
+- Every pane message is sent as one background command that also waits:
   `H agent prompt <pane> "<line>" --wait --timeout 3600000`. When it times
   out while the agent works, re-arm `H agent wait <pane> --timeout 3600000`
   in the background. Never block on an agent: the person's messages come
   first.
+- For a prompt lead, keep the background command and its result path.
+  Process the saved report and journal when it returns. Continue the
+  verification session on a checked `ready`; handle a `decision`, `waiting`
+  or `blocked` result as a stop point. Use the pane exit check only for a
+  lead with a pane.
 - Every `ops.check_minutes` (the check timer): `status.py read --project
   <repo>`, each machine's `H agent list` and `H tab list --workspace <id>`,
   and `gh` for the pull requests. Then update the task rows with
@@ -441,6 +562,8 @@ value.
 
 ### Talk with the agents
 
+- For a prompt lead, put the follow-up in the next attempt's prompt file
+  and run it as described in `terminals/prompt.md` after the prior run ends.
 - One line with `H agent prompt`; longer content goes in a file next to the
   brief, with a one-line pointer. A note that needs no answer ends with "No
   reply needed."
@@ -616,6 +739,9 @@ When the person says to stop a task: exit its agents and close its tab
 --project <repo> --task <task> --machine <machine>`; a refusal names work
 that would be lost and goes to the person. Leave the issue and the pull request as they are unless the
 person says to close them. Log it and remove the ledger row with `ledger.py remove`.
+For an issue in the active work-guide batch, record `blocked` in its graph
+after archiving and removing the lead, with the stop decision as evidence.
+Requeue it only when the person asks to resume it.
 
 ## Retro
 

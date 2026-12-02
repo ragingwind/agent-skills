@@ -4,7 +4,7 @@
 Usage:
   python3 launch.py PROFILE [--name NAME] [--session-id UUID | --resume UUID] [--project OWNER/REPO]
                     [--task-dir DIR] [--status FILE] [--initial-prompt TEXT] [--no-edit] [--dry-run]
-  python3 launch.py PROFILE --print --prompt-file FILE --out FILE [--role ROLE] [--name NAME]
+  python3 launch.py PROFILE --print --prompt-file FILE --out FILE [--role ROLE | --lead-prompt] [--name NAME]
                     [--session-id UUID] [--task-dir DIR] [--status FILE] [--no-edit] [--dry-run]
 
 --resume UUID starts the agent again with its earlier conversation (the
@@ -59,6 +59,7 @@ Exit codes: 3 = setup needed, 4 = the gateway's token variable is not set,
 the tier's next profile), 2 = bad arguments.
 """
 import argparse
+import fcntl
 import json
 import re
 import os
@@ -94,6 +95,13 @@ def bundle_root():
     return None, None
 
 
+def prepare_adapter(adapter, bundle, kind):
+    try:
+        adapter.prepare(os.getcwd(), bundle)
+    except OSError as error:
+        fail(EXIT_SETUP_NEEDED, f"cannot prepare {os.getcwd()} for {kind}: {error}")
+
+
 def main():
     parser = argparse.ArgumentParser(description="Start a coding agent from a agent-foreman profile.")
     parser.add_argument("profile", help="the profile to run on (config.py tier picks it)")
@@ -112,6 +120,7 @@ def main():
     parser.add_argument("--status", metavar="FILE", help="the task's status file, for heartbeats and stage notes")
     parser.add_argument("--task-dir", metavar="DIR", help="the task folder; sets AF_TASK_DIR and its status file")
     parser.add_argument("--role", help="with --print: the loop role this agent plays, recorded for the gate")
+    parser.add_argument("--lead-prompt", action="store_true", help="with --print: run a lead selected by saved triage")
     parser.add_argument("--step", help="with --role: the workflow step this run belongs to")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
@@ -134,6 +143,32 @@ def main():
     task_dir = os.path.abspath(os.path.expanduser(args.task_dir)) if args.task_dir else None
     if args.step and not args.role:
         fail(2, "--step needs --role")
+    if args.lead_prompt:
+        if not (args.print_mode and task_dir and args.name and args.session_id) or args.role or args.lock_fd is not None:
+            fail(2, "--lead-prompt needs --print, --task-dir, --name and --session-id for a lead")
+        if args.no_edit or args.status:
+            fail(2, "--lead-prompt uses the task journal and an editable lead clone")
+        if (os.path.dirname(os.path.abspath(args.out)) != task_dir
+                or not re.fullmatch(r"lead-[1-9][0-9]*\.json", os.path.basename(args.out))):
+            fail(2, "--lead-prompt needs --out <task folder>/lead-<attempt>.json")
+        try:
+            saved = read_json(os.path.join(task_dir, "loop.json"))
+        except (OSError, ValueError) as error:
+            fail(2, str(error))
+        route = saved.get("triage") if isinstance(saved, dict) else None
+        if (not isinstance(route, dict) or route.get("mode") != "prompt" or saved.get("difficulty") not in ("low", "mid")
+                or saved.get("task") != args.name or saved.get("lead_profile") != args.profile):
+            fail(2, "the saved task must select this lead and allow prompt mode")
+        from clone import check as check_clone
+        try:
+            clone = check_clone(os.getcwd())
+        except (OSError, ValueError, TypeError) as error:
+            fail(2, f"cannot read the lead clone marker: {error}")
+        repo = saved.get("repo")
+        if (not isinstance(repo, str) or not REPO.fullmatch(repo) or not clone.get("ours")
+                or (clone.get("project"), clone.get("task"), clone.get("agent"), clone.get("push"))
+                != (repo.replace("/", "-"), args.name, "lead", True) or head_commit() is None):
+            fail(2, "--lead-prompt must run in the task's push-enabled Foreman lead clone")
     if args.role:
         if not (args.print_mode and task_dir and args.name):
             fail(2, "--role needs --print, --task-dir and --name: a verdict counts only when it is saved in the "
@@ -154,6 +189,8 @@ def main():
     problems = validate_launch(cfg)
     if problems:
         fail(EXIT_SETUP_NEEDED, f"settings problem ({where}): {problems[0]}")
+    if args.lead_prompt and cfg["launch"]["permission"] != "bypass":
+        fail(EXIT_SETUP_NEEDED, "this project's launch permissions require a pane; update the task triage")
 
     profile_name = args.profile
     profile = cfg["profiles"].get(profile_name)
@@ -166,7 +203,7 @@ def main():
     if args.managed_turn and kind != "codex":
         fail(EXIT_SETUP_NEEDED, f"{profile_name} is not a Codex profile")
     adapter = adapters.get(kind)
-    managed = {"managed_dir": task_dir} if args.managed_turn else {}
+    managed = {"managed_dir": task_dir} if args.managed_turn or (args.lead_prompt and kind == "codex") else {}
     plugin_dirs = [os.path.join(bundle, "plugins", n) for n in cfg.get("plugins", [])] if bundle else []
     gone = [d for d in plugin_dirs if not os.path.isfile(os.path.join(d, ".claude-plugin", "plugin.json"))]
     if gone:
@@ -201,10 +238,8 @@ def main():
         return 0
     if shutil.which(adapter.EXECUTABLE) is None:
         fail(EXIT_SETUP_NEEDED, f"{adapter.EXECUTABLE} is not on PATH")
-    try:
-        adapter.prepare(os.getcwd(), bundle)
-    except OSError as e:
-        fail(EXIT_SETUP_NEEDED, f"cannot prepare {os.getcwd()} for {kind}: {e}")
+    if not args.lead_prompt:
+        prepare_adapter(adapter, bundle, kind)
     child = {k: v for k, v in os.environ.items() if k not in clear}
     child.update(env)
     if not args.print_mode:
@@ -213,6 +248,18 @@ def main():
         os.execvpe(adapter.EXECUTABLE, argv, child)
     meta = {"role": args.role, "agent": args.name or profile_name, "profile": profile_name,
             "gateway": profile["gateway"], "model": profile["model"], "head": head_commit(), "harness": kind}
+    if args.lead_prompt:
+        meta.update(mode="prompt", session_alias=args.session_id)
+        path = os.path.join(task_dir, "lead-prompt.lock")
+        with open(path, "a") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                fail(EXIT_AGENT_ERROR, "this task already has a running prompt lead")
+            if os.path.lexists(args.out) or os.path.lexists(meta_path(args.out)):
+                fail(2, "this prompt attempt already has a result; inspect it before starting a new attempt")
+            prepare_adapter(adapter, bundle, kind)
+            return run_once(adapter, argv, child, args.prompt_file, args.out, meta, lock.fileno())
     if args.step:
         from status import active_round, stage_rows
         meta.update(step=args.step, round=active_round(list(stage_rows(child["AF_STATUS_FILE"])), args.step))

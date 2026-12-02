@@ -23,7 +23,8 @@ called `plugin:skill` and its plugin is loaded whole.
 
 A loop is a list of steps. A step: {"id", "stage", "actor", "does",
 "skills": [...], "next": {outcome: step id or "stop"}, and optionally "run":
-{difficulty: "always"|"never"|"if-not-trivial"}}. "if-not-trivial" runs unless the foreman
+{difficulty: "always"|"never"|"if-not-trivial"|"if-complex"}}. "if-complex" runs when task triage
+requires an implementation graph. "if-not-trivial" runs unless the foreman
 marked the task trivial: docs or text only, a typo, or a rename that changes
 no behavior. The last outcome in "next" is the success path, and from the
 work loop's first step and from each check step it must reach "stop"; a step
@@ -38,7 +39,7 @@ Usage:
   loop.py show [--project OWNER/REPO] [--loop work|check|manage|epic]
   loop.py skills --project OWNER/REPO --machine MACHINE
   loop.py render --project OWNER/REPO --task N --difficulty low|mid|high (--machine MACHINE | --from-task LOOP.json)
-                 [--base BRANCH] [--lead PROFILE] [--loop work|check] [--trivial] [--agent KIND] [--json]
+                 [--base BRANCH] [--lead PROFILE] [--triage FILE] [--loop work|check] [--trivial] [--agent KIND] [--json]
   loop.py prompt --step ID [--task-dir DIR] [--agent NAME]
   loop.py post --step ID --pr N [--task-dir DIR] [--agent NAME]
 
@@ -103,8 +104,9 @@ LEGACY_SKILLS = tuple(dict.fromkeys(
 SETTINGS_VERSION = 2
 PEOPLE = ["lead", "foreman", "person"]
 MODES = ["prompt", "pane"]
-RUNS = ["always", "never", "if-not-trivial"]
-RECORDS = ("work-breakdown", "scenario-plan", "commits", "focused-tests", "smoke", "scenario-run", "handoff")
+RUNS = ["always", "never", "if-not-trivial", "if-complex"]
+RECORDS = ("work-breakdown", "scenario-plan", "implementation-graph", "commits", "focused-tests",
+           "smoke", "scenario-run", "handoff")
 NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 REPLACED_NOTE = re.compile(r" \(flow and record: [^)]*\)$")
 STOP = "stop"
@@ -241,14 +243,15 @@ def stage_ids(loop, which="work"):
     return out
 
 
-def plan(loop, difficulty, trivial=False, which="work"):
+def plan(loop, difficulty, trivial=False, which="work", complex_task=False):
     """The steps that run for one task, with `next` rewired past the ones
     that do not run, and each step's stage."""
     steps = loop.get(which, [])
     runs = {}
     for s in steps:
         rule = s.get("run", {}).get(difficulty, "always")
-        runs[s["id"]] = rule == "always" or (rule == "if-not-trivial" and not trivial)
+        runs[s["id"]] = (rule == "always" or (rule == "if-not-trivial" and not trivial)
+                         or (rule == "if-complex" and complex_task))
     by_id = {s["id"]: s for s in steps}
 
     def land(target, seen=()):
@@ -268,6 +271,77 @@ def plan(loop, difficulty, trivial=False, which="work"):
         item["next"] = {k: land(v) for k, v in s["next"].items()}
         out.append(item)
     return out
+
+
+def triage_route(file, previous, difficulty):
+    from score import IMPORTANCE
+    route = copy.deepcopy(previous) if previous else None
+    if file:
+        with open(file, encoding="utf-8") as f:
+            data = json.load(f)
+        route = data["triage"]
+        if data["difficulty"] not in LEVELS or LEVELS.index(data["difficulty"]) > LEVELS.index(difficulty):
+            raise ValueError("--difficulty cannot be lower than the saved triage")
+    if route is None:
+        return None
+    if (not isinstance(route, dict) or route.get("importance") not in IMPORTANCE
+            or route.get("mode") not in MODES or type(route.get("dag_required")) is not bool
+            or any(not isinstance(route.get(key), list) or not all(isinstance(item, str) for item in route[key])
+                   for key in ("labels", "approval_reasons", "dag_reasons"))):
+        raise ValueError("expected triage from score.py estimate")
+    if previous and previous["dag_required"]:
+        route["dag_required"] = True
+        route["dag_reasons"] = list(dict.fromkeys(previous["dag_reasons"] + route["dag_reasons"]))
+    if previous and previous["mode"] == "pane":
+        route["mode"] = "pane"
+        route["approval_reasons"] = list(dict.fromkeys(previous["approval_reasons"] + route["approval_reasons"]))
+    if difficulty == "high" and route["mode"] == "prompt":
+        route["mode"] = "pane"
+        route["approval_reasons"].append("high difficulty")
+    if route["mode"] == "pane" and difficulty != "high":
+        raise ValueError("pane triage needs --difficulty high")
+    return route
+
+
+def check_plan_route(steps, route):
+    """Require the selected planning steps on every path into implementation."""
+    required = ["plan"]
+    if route["dag_required"]:
+        required.append("implementation-graph")
+    if route["mode"] == "pane":
+        required.append("plan-check")
+    by_id = {step["id"]: step for step in steps}
+    for name in required:
+        step = by_id.get(name)
+        owner = "foreman" if name == "plan-check" else "lead"
+        if step is None or step["stage"] != "plan" or step["actor"] != owner:
+            raise ValueError(f"triage needs {name} in the plan stage, owned by {owner}")
+    pending, seen = [(steps[0]["id"], 0, True)], set()
+    while pending:
+        name, completed, success_path = pending.pop()
+        if name == STOP:
+            if success_path and completed < len(required):
+                raise ValueError(f"the work loop's success path skips {required[completed]}")
+            continue
+        state = (name, completed, success_path)
+        if state in seen:
+            continue
+        seen.add(state)
+        step = by_id[name]
+        if (step["stage"] != "plan" or name in ("build", "finalize")) and completed < len(required):
+            raise ValueError(f"the work loop reaches {name} before {required[completed]}")
+        if name == "plan":
+            completed = 1
+        success_outcome = next(reversed(step["next"]))
+        for outcome, following in step["next"].items():
+            advances = name in required[1:] and completed < len(required) and name == required[completed]
+            passed = advances and outcome == ("go" if name == "plan-check" else success_outcome)
+            pending.append((following, completed + int(passed), success_path and outcome == success_outcome))
+
+
+def task_steps(cfg, difficulty, trivial, which):
+    route = cfg.get("triage")
+    return plan(cfg["loop"], difficulty, trivial, which, complex_task=bool(route and route["dag_required"]))
 
 
 def shell_path(path):
@@ -397,8 +471,10 @@ def as_data(cfg, task, difficulty, trivial, resolved, call_name, repo, base, lea
     out["workflow"] = copy.deepcopy({"loop": loop, "skills": resolved, "labels": cfg["labels"], "ops": cfg["ops"],
                                      "workspace": cfg.get("workspace", ""), "tiers": cfg["tiers"],
                                      "profiles": list(cfg["profiles"])})
+    if cfg.get("triage"):
+        out["triage"] = cfg["triage"]
     for which in ("work", "check"):
-        steps = plan(loop, difficulty, trivial, which)
+        steps = task_steps(cfg, difficulty, trivial, which)
         labels = stage_labels(cfg, task, steps)
         out[which] = [{"id": s["id"], "stage": s["stage"], "label": labels[s["stage"]], "actor": s["actor"],
                        "does": s["does"],
@@ -594,11 +670,14 @@ def render(cfg, task, difficulty, trivial, resolved, profiles, call_name, which=
     the name the agent calls it by.
     """
     loop = cfg["loop"]
-    steps = plan(loop, difficulty, trivial, which)
+    steps = task_steps(cfg, difficulty, trivial, which)
     stage = {s["id"]: s["stage"] for s in steps}
     labels = stage_labels(cfg, task, steps)
     title = "Loop" if which == "work" else "Verification session"
     lines = [f"# {title} for {task} (difficulty {difficulty}{', trivial' if trivial else ''})", ""]
+    if route := cfg.get("triage"):
+        graph = "required" if route["dag_required"] else "not required"
+        lines += [f"**Triage**: {route['importance']} importance · {route['mode']} · implementation graph {graph}", ""]
     ops = cfg["ops"]
     lines += [f"**Status**: a `start` and an `end` line for every step you run (`status.py note`, as loop.md says), "
               f"and a `progress` line at least every {ops['report_minutes']} minutes in a long step; "
@@ -735,6 +814,7 @@ def _cli(argv):
     ap.add_argument("--lead", metavar="PROFILE", help="render: the profile the lead runs on")
     ap.add_argument("--json", action="store_true", help="render: the task's loop as data, for loop.json")
     ap.add_argument("--from-task", metavar="LOOP.json", help="render a revised brief from the task's saved workflow")
+    ap.add_argument("--triage", metavar="FILE", help="render: saved JSON from score.py estimate")
     ap.add_argument("--step", help="prompt, post: the step a role agent runs")
     ap.add_argument("--task-dir", help="prompt, post: the task folder (default: AF_TASK_DIR)")
     ap.add_argument("--agent", help="render: the agent kind; prompt: the role agent's name (default <role>-1); "
@@ -758,6 +838,9 @@ def _cli(argv):
         return 2
     if args.from_task and args.command != "render":
         ap.error("--from-task is only for render")
+    if args.triage and args.command != "render":
+        ap.error("--triage is only for render")
+    saved_triage = None
     cfg = {} if args.from_task else load(args.project)
     if args.from_task:
         try:
@@ -779,6 +862,7 @@ def _cli(argv):
             args.base = previous["base"]
             args.trivial = previous["trivial"]
             args.lead = args.lead or previous["lead_profile"]
+            saved_triage = previous.get("triage")
         except (OSError, ValueError, KeyError, TypeError) as e:
             print(f"loop.py: cannot read the saved workflow: {e}", file=sys.stderr)
             return 2
@@ -827,6 +911,15 @@ def _cli(argv):
         return 2
     if args.json and not args.base:
         print("loop.py: render --json needs --base, the branch the task starts from", file=sys.stderr)
+        return 2
+    try:
+        cfg["triage"] = triage_route(args.triage, saved_triage, args.difficulty)
+        if cfg["triage"]:
+            if cfg["triage"]["dag_required"] or cfg["triage"]["mode"] == "pane":
+                args.trivial = False
+            check_plan_route(task_steps(cfg, args.difficulty, args.trivial, "work"), cfg["triage"])
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        print(f"loop.py: invalid triage: {error}", file=sys.stderr)
         return 2
     lead = args.lead or lead_profile(cfg, args.difficulty)
     if lead not in cfg["profiles"]:
