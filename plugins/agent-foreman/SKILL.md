@@ -97,7 +97,7 @@ foreman session. This session keeps the old path.
 
 | File | What it does |
 | --- | --- |
-| `scripts/config.py` | Settings: `providers` (the models file; `--init` makes it), `check` (`--models` also asks each provider for its model list), `show`, `paths`, `save`, `check-machine`, `machines`, `projects`, `profiles`, `tier`, `skills` |
+| `scripts/config.py` | Settings: `providers` (the models file; `--init` makes it), `check` (`--models` also asks each provider for its model list), `show`, `report`, `paths`, `save`, `check-machine`, `machines`, `projects`, `profiles`, `tier`, `skills` |
 | `scripts/score.py` | `estimate` records issue triage and difficulty; `diff` checks the actual change for escalation |
 | `scripts/issue_graph.py` | Validate a work guide's issue DAG, claim one eligible issue, and record completion or blockers |
 | `scripts/loop.py` | Loops: `show` the stages and steps, `render` one task's loop (`--json` for `loop.json`), `prompt` a role agent's prompt and launch commands from `loop.json`, `post` a saved answer on the pull request |
@@ -812,27 +812,33 @@ the person asks, run one.
 
 ## Report to the person
 
-- Write to the person in `report.language`. The default is the language
-  the person writes in. Use `report.address` when it is set.
+- For each project, run `config.py report --project <repo> --language <code>`.
+  Pass the language of the person's latest message, such as `en` or `ko`.
+  Use the latest message for timer-triggered reports too. The
+  command uses that language when the setting is `auto` and honors a
+  fixed language or a custom template in the settings. Write in the
+  returned language and use the returned address when set.
 - Query live state (`status.py read`, `H agent list`, `gh pr view`) in the
   same turn before reporting status.
-- On every check, print one report per project using its `report.template`.
-- In the work table's `상태` cell, show the current stage or step, its
-  state, and its elapsed time from `status.py read` (for example,
-  `QA 진행 중 · 23분 5초`). Show each active step's time when steps run
-  in parallel. If the start time is unknown, show the stage or step and state.
+- On every check, print one report per project using the returned
+  template's headings and columns.
+- In the status column, show the current stage or step, its state, and
+  its elapsed time from `status.py read`. Show each active step's time
+  when steps run in parallel. If the start time is unknown, show the
+  stage or step and state.
 - Before sending each project status report, run `log.py add --project
   <repo> --event status-report` once. Use its `seconds_since_previous`
   for the report interval. The first report has no previous interval.
 
 1. **Milestone or epic.** Use each milestone or epic name as a heading
-   and list its work in a table with `항목 | 상태 | 경과/예상 | 비고`.
+   and list its work in the table from the template.
    Use the project name for work without a group. Give each work item one
    row. Put the whole work item's elapsed time and recorded estimate in
-   `경과/예상`. Use `-` before work starts and for an unknown estimate.
-   In `비고`, give a short note and link its PR, issue, or other relevant
-   record. When work is taking longer, include the last update or the time
-   since it from `status.py read` and the reason if known.
+   the elapsed and estimate column. Use `-` before work starts and for an
+   unknown estimate. In the notes column, give a short note and link its
+   PR, issue, or other relevant record. When work is taking longer, use
+   `status.py read` to report the latest update or its age. Include the
+   reason when known.
 2. **Foreman did.** List what the foreman did or decided since the last
    report. State the result or the decision.
 3. **For you.** List the PRs, ADRs, issues, reviews, status updates, and
@@ -841,7 +847,7 @@ the person asks, run one.
    PR action, include the gate result or the check that blocks it. For a
    local prompt or dialog, name its tab and link the related PR, issue, or
    project.
-- If either list has no entries, say so in `report.language`. For other
+- If either list has no entries, say so in the returned language. For other
   answers, give the result first and refer to PRs by number.
 
 ## Ask the person

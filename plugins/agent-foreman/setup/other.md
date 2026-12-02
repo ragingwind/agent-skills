@@ -8,7 +8,7 @@ at the person's level (every project) or a project's.
 | --- | --- | --- |
 | `launch` | `permission` (`bypass` or `default`) | `bypass` |
 | `labels` | `default` (the tab label), `events` (a label per stage, or for `blocked`, `exited`, `owner-decision`). Placeholders: `{task}`, `{stage}`, `{round}`, `{machine}`, `{profile}`, `{project}` | `{task} {stage}` |
-| `report` | `language` (free text in reports), `address` (how to address the person, or empty), `template` | the person's language, none, milestone or epic tables followed by Foreman did and For you |
+| `report` | `language`, `address` (how to address the person, or empty), optional custom `template` | automatic language selection, empty address, and the [English](../i18n/en.json) or [Korean](../i18n/ko.json) template |
 | `ops` | `check_minutes`, `report_minutes` (a lead's stage line at least this often), `stall_minutes` (more than `report_minutes`), `backoff` (`first_hours`, `factor`), `batch` (tasks at once, or null), `placement` (`least-busy` or `ask`), `disk_check`, `disk_min_free_gb`, `after_merge` (steps) | 10, 15, 30, 1 h ×2, none, `least-busy`, on, 20, 8 steps |
 | `difficulty` | `lines`, `files`, `top_dirs`, `fix_days`, `fix_words`, path patterns and the issue-label mappings `importance_labels`, `approval_labels` | 400, 10, 3, 90; see `config.py show` |
 | `bundle` | `skills`: skills every agent carries besides the loop's | none |
@@ -33,6 +33,17 @@ with `Keep: <its value now>` first. Notes:
   answers them in the agent's tab, never the foreman.
 - A label per stage uses the loop's stage names (`loop.py show`).
 - A `bundle` skill must be one `config.py skills` lists.
+- Set `report.language` to `auto` to follow the person's language or
+  use `en` or `ko` to fix it. Other languages use the English template
+  with the report written in the chosen language. A saved custom
+  `report.template` takes precedence. Set it to `null` to use the
+  bundled templates, including when a custom template is inherited.
+
+Preview the template Foreman uses:
+
+```bash
+python3 <skill>/scripts/config.py report --project <repo> --language ko
+```
 
 ## 3. Save
 

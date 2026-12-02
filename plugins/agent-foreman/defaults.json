@@ -507,9 +507,12 @@
     }
   },
   "report": {
-    "language": "the person's language",
+    "language": "auto",
     "address": "",
-    "template": "# <마일스톤/에픽 이름 또는 그룹이 없는 작업의 프로젝트 이름>\n\n| 항목 | 상태 | 경과/예상 | 비고 |\n| --- | --- | --- | --- |\n| <작업 이름> | <현재 단계와 상태 · 단계 경과 시간> | <작업 전체 경과 / 예상 시간> | <짧은 맥락과 관련 URL> |\n\n# Foreman did\n- <이전 보고 이후 Foreman이 한 일 또는 내린 결정>\n\n# For you\n- <지금 확인하거나 결정할 내용과 이유> - <관련 기록의 전체 URL>"
+    "templates": {
+      "en": "i18n/en.json",
+      "ko": "i18n/ko.json"
+    }
   },
   "ops": {
     "check_minutes": 10,

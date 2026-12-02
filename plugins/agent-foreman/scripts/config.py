@@ -37,6 +37,7 @@ Usage:
   config.py paths [--project OWNER/REPO]
   config.py providers [--init]   (the models file: its path and problems; --init copies the sample when missing)
   config.py show [--project OWNER/REPO]
+  config.py report [--project OWNER/REPO] [--language LANGUAGE]   (resolve the report template)
   config.py check [--project OWNER/REPO] [--models]
   config.py save user|project [--project OWNER/REPO] [--dry-run]   (full settings as JSON on stdin)
   config.py check-machine MACHINE PATH --project OWNER/REPO   (is the machine ready for the project's agents)
@@ -596,6 +597,50 @@ def load(repo=None, *, warnings=None):
     return cfg
 
 
+def report_problems(report):
+    if not isinstance(report, dict):
+        return ["report: must be an object"]
+    problems = [f"report: {key} must be text" for key in ("language", "address")
+                if not isinstance(report.get(key, ""), str)]
+    template = report.get("template")
+    if template is not None and (not isinstance(template, str) or not template.strip()):
+        problems.append("report: template must be non-empty text or null")
+    templates = report.get("templates")
+    if template is None and (not isinstance(templates, dict) or "en" not in templates):
+        problems.append("report: templates must include an English fallback (en)")
+    elif templates is not None and (not isinstance(templates, dict) or any(
+            not isinstance(path, str) or not re.fullmatch(r"i18n/[A-Za-z0-9_-]+\.json", path)
+            for path in templates.values())):
+        problems.append("report: template paths must name JSON files in i18n/")
+    return problems
+
+
+def report_settings(report, language=None):
+    """Select the template at report time so a settings preview can be saved as-is."""
+    problems = report_problems(report)
+    if problems:
+        raise ValueError(problems[0])
+    selected = report.get("language", "").strip()
+    if selected.casefold() in ("", "auto", "the person's language"):
+        selected = (language or "").strip() or "en"
+    template = report.get("template")
+    if template is None:
+        templates = report["templates"]
+        code = selected.casefold().replace("_", "-").split("-", 1)[0]
+        locale = {"english": "en", "korean": "ko", "한국어": "ko", "한글": "ko"}.get(code, code)
+        ref = templates.get(locale, templates["en"])
+        try:
+            data = read_json(os.path.join(SKILL_DIR, ref))
+        except (OSError, ValueError) as error:
+            raise ValueError(f"{ref}: {error}") from error
+        lines = data.get("template") if isinstance(data, dict) else None
+        if (not isinstance(lines, list) or not all(isinstance(line, str) for line in lines)
+                or not any(line.strip() for line in lines)):
+            raise ValueError(f"{ref}: template must contain text lines")
+        template = "\n".join(lines)
+    return {"language": selected, "address": report.get("address", ""), "template": template}
+
+
 def _placeholders(fmt):
     return [field for _, field, _, _ in string.Formatter().parse(fmt) if field is not None]
 
@@ -759,12 +804,7 @@ def validate(cfg, saved=None, skills=None, project=False):
                 problems.append(f"labels: {event} uses {{{field}}}; use only "
                                 + ", ".join("{" + p + "}" for p in PLACEHOLDERS))
 
-    report = cfg.get("report", {})
-    if not str(report.get("template", "")).strip():
-        problems.append("report: template is empty")
-    for key in ("language", "address"):
-        if not isinstance(report.get(key, ""), str):
-            problems.append(f"report: {key} must be text")
+    problems += report_problems(cfg.get("report", {}))
 
     ops = cfg.get("ops", {})
     for key in ("check_minutes", "report_minutes", "stall_minutes"):
@@ -1243,7 +1283,7 @@ def plugin_dirs(cfg):
 
 def _cli(argv):
     ap = argparse.ArgumentParser(prog="config.py", description="agent-foreman settings")
-    ap.add_argument("command", choices=["paths", "providers", "show", "check", "save", "check-machine", "profiles",
+    ap.add_argument("command", choices=["paths", "providers", "show", "report", "check", "save", "check-machine", "profiles",
                                         "projects", "machines", "skills", "plugin-dir-candidates", "tier"])
     ap.add_argument("--init", action="store_true", help="providers: write the file from the standard when missing")
     ap.add_argument("rest", nargs="*", help="save: user or project; check-machine: MACHINE PATH")
@@ -1254,6 +1294,7 @@ def _cli(argv):
     ap.add_argument("--lead", metavar="PROFILE", help="tier: the profile the task's lead runs on")
     ap.add_argument("--skip", default="", metavar="PROFILE,...")
     ap.add_argument("--task", default="<task>")
+    ap.add_argument("--language", help="report: the person's language when report.language is auto")
     ap.add_argument("--agent", default=adapters.DEFAULT, choices=adapters.KINDS)
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--kind", choices=adapters.KINDS, help="tier: restrict the candidate agents to one runtime")
@@ -1295,6 +1336,13 @@ def _cli(argv):
         print(json.dumps(load(args.project, warnings=warnings), indent=2, ensure_ascii=False))
         for warning in warnings:
             print(f"config.py: {warning}", file=sys.stderr)
+    elif args.command == "report":
+        try:
+            report = report_settings(load(args.project)["report"], args.language)
+        except ValueError as error:
+            print(f"config.py: {error}", file=sys.stderr)
+            return EXIT_SETUP_NEEDED
+        print(json.dumps(report, indent=2, ensure_ascii=False))
     elif args.command == "check":
         cfg = load(args.project)
         problems = settings_problems(cfg, repo=args.project, saved=settings_machines(cfg), project=bool(args.project),

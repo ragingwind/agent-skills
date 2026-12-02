@@ -1,0 +1,15 @@
+{
+  "template": [
+    "# <Milestone or epic name, or project name for ungrouped work>",
+    "",
+    "| Item | Status | Elapsed / estimate | Notes |",
+    "| --- | --- | --- | --- |",
+    "| <Task name> | <Current stage and state · elapsed time in that stage> | <Total elapsed time / estimate> | <Brief context and relevant URL> |",
+    "",
+    "# Foreman did",
+    "- <Action taken or decision made since the last report>",
+    "",
+    "# For you",
+    "- <What needs your attention now and why> — <Full URL of the relevant record>"
+  ]
+}

@@ -668,6 +668,69 @@ class Labels(unittest.TestCase):
         self.assertEqual(config.label(self.cfg, "blocked", task="634"), "634 blocked")
 
 
+class ReportSettings(unittest.TestCase):
+    def setUp(self):
+        self.home = TempHome()
+        self.addCleanup(self.home.close)
+
+    def report(self, *options):
+        result = run("config.py", "report", *options)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)
+
+    def test_auto_selects_localized_template_and_falls_back_to_english(self):
+        english = self.report()
+        self.assertEqual(english["language"], "en")
+        self.assertIn("| Item | Status |", english["template"])
+        self.assertIn("# For you", english["template"])
+        korean = self.report("--language", "ko-KR")
+        self.assertEqual(korean["language"], "ko-KR")
+        self.assertIn("| 항목 | 상태 | 경과/예상 | 비고 |", korean["template"])
+        self.assertIn("# 지금 확인할 일", korean["template"])
+        other = self.report("--language", "fr")
+        self.assertEqual(other["language"], "fr")
+        self.assertEqual(other["template"], english["template"])
+
+    def test_project_language_takes_precedence_over_the_conversation_language(self):
+        self.home.write("config/agent-foreman/config.json", {"report": {"language": "en"}})
+        self.home.write("state/agent-foreman/projects/o-r/project.json",
+                        {"report": {"language": "한국어", "address": "팀장님"}})
+        report = self.report("--project", "o/r", "--language", "en")
+        self.assertEqual(report["language"], "한국어")
+        self.assertEqual(report["address"], "팀장님")
+        self.assertIn("# 지금 확인할 일", report["template"])
+
+    def test_custom_template_and_legacy_auto_language_survive_until_reset(self):
+        self.home.write("config/agent-foreman/config.json",
+                        {"report": {"language": "the person's language", "template": "# Custom report"}})
+        custom = self.report("--language", "ko")
+        self.assertEqual(custom["language"], "ko")
+        self.assertEqual(custom["template"], "# Custom report")
+        self.home.write("state/agent-foreman/projects/o-r/project.json", {"report": {"template": None}})
+        localized = self.report("--project", "o/r", "--language", "ko")
+        self.assertIn("# 지금 확인할 일", localized["template"])
+
+    def test_changing_language_in_a_settings_preview_does_not_pin_the_template(self):
+        shown = run("config.py", "show")
+        self.assertEqual(shown.returncode, 0, shown.stderr)
+        settings = json.loads(shown.stdout)
+        self.assertNotIn("template", settings["report"])
+        settings["report"]["language"] = "ko"
+        saved = run("config.py", "save", "user", stdin=json.dumps(settings))
+        self.assertEqual(saved.returncode, 0, saved.stdout + saved.stderr)
+        self.assertEqual(json.loads(saved.stdout)["written"]["report"], {"language": "ko"})
+        self.assertIn("# 지금 확인할 일", self.report()["template"])
+
+    def test_invalid_template_links_and_missing_locale_files_explain_the_problem(self):
+        for ref, error in (("../ko.json", "must name JSON files in i18n/"),
+                           ("i18n/missing.json", "i18n/missing.json: template must contain text lines")):
+            with self.subTest(ref=ref):
+                self.home.write("config/agent-foreman/config.json", {"report": {"templates": {"ko": ref}}})
+                result = run("config.py", "report", "--language", "ko")
+                self.assertEqual(result.returncode, config.EXIT_SETUP_NEEDED)
+                self.assertIn(error, result.stderr)
+
+
 class Cli(unittest.TestCase):
     def setUp(self):
         self.home = TempHome()
