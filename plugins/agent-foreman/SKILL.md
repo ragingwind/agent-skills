@@ -111,7 +111,7 @@ foreman session. This session keeps the old path.
 | `scripts/retro.py` | `facts`: what the project's finished tasks show (steps gone back to, minutes, findings, gate blocks, stops, stalls), for the retro |
 | `scripts/transcript.py` | A session's last answers, whole |
 | `scripts/remote.py` | A command on a machine, inside its login shell |
-| `scripts/fulltest.py` | The full test command, one run at a time on a machine, and none under the disk floor; the gate and QA run it |
+| `scripts/fulltest.py` | Runs the full test command under the machine's lock and disk floor. Records QA results for projects that enable replay |
 | `scripts/errors.py` | Error reports: `new`, `collect` (the task's records into the report), `set`, `add`, `list`, `show`, `check` |
 | `scripts/session.py` | The plugin's hooks: each turn's end notes where this conversation is; a new foreman session starts with the earlier one's last exchanges |
 | `terminals/herdr.md`, `terminals/prompt.md` | How to open, start, send to, read, wait on and close an agent, in a herdr pane or in prompt mode |
@@ -452,7 +452,8 @@ Write the task's files into its task folder on the lead's machine
      as printed.
   6. The gate: "In finalize, run `<bundle>/scripts/gate.py run <task
      folder>/gate.json --pr <N> --cwd <your clone> --task-dir <task folder>
-     --before-ready`."
+     --before-ready`." Use `--before-qa` for a task that saved
+     `"tests_full_mode": "qa-replay"`.
   7. "This brief confirms the whole loop."
 
 For a rebrief, keep the base and bundle path from the old brief. The
@@ -589,9 +590,19 @@ value.
 
 ### Verification session
 
-On `REPORT: ready`, check the claim first: run the gate with `--before-ready`
-as the lead did (the command in "Merge gate", plus `--before-ready`). When it
-blocks, send the lead what it lists. When it passes and the task's
+On `REPORT: ready`, check the claim first. Run the command in "Merge gate"
+with the flag the lead used:
+
+- With `tests_full_mode: qa-replay` in `loop.json`, the report gives a draft
+  PR and a checked head. Run `--before-qa` and use the head and base in the
+  request it writes to `<task folder>/full-tests/request.json`. If the report
+  and request name different heads, reconcile the draft and confirm the
+  current head before starting QA. Run only one QA attempt at a time for
+  the task. Use the generated full-test command, which records QA's run
+  under the machine's full-test lock.
+- For other tasks, run `--before-ready`.
+
+When the gate blocks, send the lead what it lists. When it passes and the task's
 `loop.json` has no check steps, proceed to the merge gate. Otherwise read the free disk of
 the task's machine (`status.py read`, `disk`). When it is `low`, free space
 first, as for a `low` machine in "Watch", and start the roles after it is
@@ -617,7 +628,8 @@ when recording status. By default both steps belong to the `test` stage.
    <bundle>/scripts/status.py note ...` for a remote), then run the first
    command in the clone in
    the background (`terminals/prompt.md`). Exit 5: the next command. Exit
-   0 with an empty `verdict`: read the answer (`result` in the `out` file).
+   0 with an empty `verdict`: read the answer (`result` in the `out` file
+   named by that launch's summary).
    When it shows `fulltest.py: not run`, the disk was under the floor: free
    space and start the role again (below); another profile on the same disk
    would stop the same way. Otherwise, with no `Verdict` anywhere in it, the
@@ -645,8 +657,14 @@ steps above. Use the new verdict as evidence and keep any QA pass at
 that head. Add approved deferrals that Redteam confirms are still open to
 the same follow-up issue the lead uses for the pair.
 
-When all enabled steps print `stop`, run the merge gate. When a step sends
-the task back, copy the blocking findings with their evidence to
+When all enabled steps print `stop`, run the merge gate. For
+`tests_full_mode: qa-replay`, first run the hashed gate with `--before-ready`
+after posting QA's answer if required. Confirm the PR still has the checked
+head with `gh pr view <N> --repo <repo> --json headRefOid,isDraft`, then run
+`gh pr ready <N> --repo <repo>` and check its head again. If the head moved,
+return the PR to draft and repeat the draft handoff for that head.
+
+When a step sends the task back, copy the blocking findings with their evidence to
 `<task folder>/reviews/findings-r<round>.md`. Under the default policy,
 send Redteam `must-fix` findings, `should-fix` findings without approved
 deferrals, and QA failures or mismatches that require another pass. For
@@ -685,13 +703,23 @@ python3 <skill>/scripts/remote.py <machine> --cwd <lead's clone> -- \
 lead, except in two cases. `gate-file` or `loop-file` blocked means the lead
 changed a file it must not: tell the person, and merge nothing.
 
-The full tests run one at a time on a machine (`scripts/fulltest.py`), so
+With `tests_full_mode: qa-replay`, the ready and merge gates reuse the
+successful full-test log for the exact PR head, base and command. The
+accepted QA answer must match the execution or a reuse recorded by that QA
+attempt. QA runs the scenario as usual. The lead can write to the task
+folder, so the log digest and QA linkage support reuse but provide no
+independent proof. If evidence is missing or mismatched, return the PR
+to draft and repeat the QA handoff. A new head requires new QA even after a
+clean rebase. Keep other still-valid role answers when only QA needs a retry.
+
+In the default mode, the full tests run one at a time on a machine
+(`scripts/fulltest.py`), so
 the gate may wait for another task's run. When `command` blocks with
 `fulltest.py: not run`, the disk is under the floor: free space on the
 machine, as for a `low` machine in "Watch", and run the gate again. Do not
 send it to the lead.
 
-When the full tests (`command`) fail, find the failed tests in the log named
+In the default mode, when the full tests (`command`) fail, find the failed tests in the log named
 in the gate's evidence. Read it on the task's machine and rerun those tests
 alone at the head in the lead's clone. Send repeat failures to the lead.
 When the tests pass alone, tell the person
@@ -711,9 +739,9 @@ Exit 0: before you merge, log the pass: `log.py add --project <repo> --event
 merge-gate --task <task> --data '{"head": "<head SHA>", "pass": true,
 "gate_hash": "<the ledger's hash>"}'`.
 This log is yours, and the lead cannot write it. The lead can write the task
-folder's `gates.jsonl`. A clean rebase after approval keeps
-its verdicts when the change is the same: the gate compares patches with
-`--cwd`.
+folder's `gates.jsonl`. A clean rebase after approval keeps eligible
+review verdicts when the change is the same. The gate compares patches with
+`--cwd`. QA replay requires the exact head.
 
 ### Merge
 

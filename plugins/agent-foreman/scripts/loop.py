@@ -448,14 +448,15 @@ def stage_labels(cfg, task, steps):
     return out
 
 
-def full_test_command(task_loop):
+def full_test_command(task_loop, role=None):
     """The project's full test command as a role runs it: through fulltest.py, next to this file, which runs
     one at a time on the machine and not under the disk floor."""
     command = task_loop.get("tests_full")
     if not command:
         return "none is set; write `not run: no full test command`"
     script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fulltest.py")
-    return (f"python3 {shlex.quote(script)} --min-free-gb {task_loop.get('disk_min_free_gb', 0):g} -- "
+    record = " --record-qa" if role == "qa" and task_loop.get("tests_full_mode") == "qa-replay" else ""
+    return (f"python3 {shlex.quote(script)} --min-free-gb {task_loop.get('disk_min_free_gb', 0):g}{record} -- "
             f"{shlex.quote(command)}")
 
 
@@ -476,6 +477,8 @@ def as_data(cfg, task, difficulty, trivial, resolved, call_name, repo, base, lea
                                      "profiles": list(cfg["profiles"])})
     if cfg.get("triage"):
         out["triage"] = cfg["triage"]
+    if cfg.get("tests", {}).get("full_mode") == "qa-replay":
+        out["tests_full_mode"] = "qa-replay"
     for which in ("work", "check"):
         steps = task_steps(cfg, difficulty, trivial, which)
         labels = stage_labels(cfg, task, steps)
@@ -597,6 +600,7 @@ def role_run(task_loop, task_dir, step_id, agent, head, launch):
         ids = [s["id"] for w in ("work", "check") for s in task_loop.get(w, [])]
         raise ValueError(f"step {step_id!r} is not in this task's loop; its steps are {', '.join(ids)}")
     r = step["actor"]
+    qa_replay = r == "qa" and task_loop.get("tests_full_mode") == "qa-replay"
     role = task_loop.get("roles", {}).get(r)
     if role is None:
         raise ValueError(f"step {step_id} is done by the {r}, not by a role agent")
@@ -639,10 +643,15 @@ def role_run(task_loop, task_dir, step_id, agent, head, launch):
 
     values = {"task": task_loop["task"], "repo": task_loop["repo"], "base": base, "head": head, "diff": diff,
               "task folder": task_dir, "skill": skills or "none", "skills": skills or "none",
-              "full test command": full_test_command(task_loop),
+              "full test command": full_test_command(task_loop, r),
               "trivial": "yes" if task_loop.get("trivial") else "no"}
     for key, value in values.items():
         text = text.replace(f"<{key}>", value)
+    if qa_replay:
+        text += ("\n\nRun the rendered full test command in this clone. The wrapper saves combined output "
+                 "in the log path it prints. Read that log for failures. An exit of 75 with "
+                 "`fulltest.py: QA full test exit 75` is a test failure. Only the wrapper's "
+                 "`fulltest.py: not run` line means it skipped the run for low disk.")
     if previous_answer:
         text += (
             f"\n\nRead your previous answer at `{previous_answer}`. Check unresolved must-fix "
@@ -660,10 +669,12 @@ def role_run(task_loop, task_dir, step_id, agent, head, launch):
     preferred = [profile for profile in candidates if profile not in fallback]
     first = (int(m.group(1)) - 1) % len(preferred) if m and preferred else 0
     no_edit = role.get("no_edit", bool(role.get("deny_tools")))  # a loop.json written before no_edit
-    commands = [shlex.join(["python3", launch, p, "--print", "--role", r, "--step", step_id,
-                            "--name", agent, "--task-dir", task_dir,
-                            "--prompt-file", prompt_file, "--out", out] + (["--no-edit"] if no_edit else []))
-                for p in preferred[first:] + preferred[:first] + fallback]
+    commands = []
+    for i, profile in enumerate(preferred[first:] + preferred[:first] + fallback):
+        answer = os.path.join(reviews, f"{agent}-{n}-{i + 1}.json") if qa_replay and i else out
+        commands.append(shlex.join(["python3", launch, profile, "--print", "--role", r, "--step", step_id,
+                                    "--name", agent, "--task-dir", task_dir, "--prompt-file", prompt_file,
+                                    "--out", answer] + (["--no-edit"] if no_edit else [])))
     return {"agent": agent, "text": text, "prompt": prompt_file, "out": out, "commands": commands}
 
 
@@ -684,6 +695,8 @@ def render(cfg, task, difficulty, trivial, resolved, profiles, call_name, which=
     if route := cfg.get("triage"):
         graph = "required" if route["dag_required"] else "not required"
         lines += [f"**Triage**: {route['importance']} importance · {route['mode']} · implementation graph {graph}", ""]
+    if cfg.get("tests", {}).get("full_mode") == "qa-replay":
+        lines += ["**Full tests**: QA runs the suite. Use `--before-qa` for the draft handoff.", ""]
     ops = cfg["ops"]
     lines += [f"**Status**: a `start` and an `end` line for every step you run (`status.py note`, as loop.md says), "
               f"and a `progress` line at least every {ops['report_minutes']} minutes in a long step; "
@@ -860,7 +873,8 @@ def _cli(argv):
             resolved = workflow["skills"]
             cfg.update(loop=workflow["loop"], labels=workflow["labels"], ops=workflow["ops"],
                        workspace=workflow["workspace"], tiers=workflow["tiers"], profiles=workflow["profiles"],
-                       tests={"full": previous["tests_full"]}, gate=previous["gate"],
+                       tests={"full": previous["tests_full"], "full_mode": previous.get("tests_full_mode", "inline")},
+                       gate=previous["gate"],
                        post_answers=previous["post_answers"])
             cfg["difficulty"] = {"lines": previous["max_lines"]}
             if args.base and args.base != previous["base"]:

@@ -6,7 +6,7 @@ it merges.
 Usage:
   gate.py template --loop LOOP.json [--pr N]
   gate.py hash GATE.json
-  gate.py run GATE.json [--pr N] [--cwd CLONE] [--task-dir DIR] [--skip CHECK,...] [--before-ready] [--sha HEX]
+  gate.py run GATE.json [--pr N] [--cwd CLONE] [--task-dir DIR] [--skip CHECK,...] [--before-ready | --before-qa] [--sha HEX]
   gate.py record --step ID --task-dir DIR [--cwd CLONE]
 
 `record` checks one step's evidence when it ends, before the task goes on:
@@ -83,7 +83,10 @@ when the disk has less than "min_free_gb" free (exit 75, `fulltest.py: not
 run`).
 
 --before-ready skips `ready` and every check marked "at": "merge": the lead
-runs the gate before the verification session. --skip names checks to leave
+runs the gate before the verification session. For QA-owned full tests,
+--before-qa defers the QA verdict and full-test record, then saves the test
+request on a passing draft. --before-ready then requires both at the exact
+head. --skip names checks to leave
 out; a verdict check is named with its role, `verdict:qa`, and only when the
 person said so.
 
@@ -542,12 +545,19 @@ def check_verdict(pr, spec, ctx):
     accept = [a.lower() for a in spec.get("accept", ["approved"])]
     banned = set(spec.get("not_profiles", []))
     comments = [c.get("body") or "" for c in pr.get("comments") or [] if isinstance(c, dict)]
+    qa_scope = ctx.get("qa_scope") if spec["role"] == "qa" else None
     good, seen = 0, []
     for agent, meta, text in latest_answers(ctx["task_dir"], spec["role"]):
         verdict = last_verdict(text)
-        head = meta.get("head") or ""
-        at_head = bool(head) and (same_sha(head, pr["headRefOid"]) or bool(
-            ctx.get("cwd") and same_change(ctx["cwd"], pr["baseRefName"], head, pr["headRefOid"])))
+        head = str(meta.get("head") or "")
+        if qa_scope:
+            from fulltest import qa_proof
+            launch = meta.get("launch_id")
+            at_head = (head == pr["headRefOid"] and bool(launch)
+                       and qa_proof(ctx["task_dir"], qa_scope, launch=launch) is not None)
+        else:
+            at_head = bool(head) and (same_sha(head, pr["headRefOid"]) or bool(
+                ctx.get("cwd") and same_change(ctx["cwd"], pr["baseRefName"], head, pr["headRefOid"])))
         posted = not spec.get("posted") or any(
             same_body(c, answer_comment(spec["role"], agent, pr.get("number"), meta, text)) for c in comments)
         ok = (verdict in accept and at_head and meta.get("profile") not in banned and meta.get("ok") is True
@@ -556,6 +566,7 @@ def check_verdict(pr, spec, ctx):
         seen.append(f"{agent} {meta.get('profile')} {head[:7] or '?'} {verdict or 'no verdict'}"
                     + ("" if meta.get("ok") is True else " (the run failed)")
                     + ("" if meta.get("profile") not in banned else " (the lead's profile)")
+                    + (" (no matching QA full-test evidence at this head)" if qa_scope and not at_head else "")
                     + ("" if posted else " (not on the pull request as saved)"))
     return good > 0, f"{good} accepted {spec['role']} answer(s) at the head; seen: {', '.join(seen) or 'none'}"
 
@@ -791,7 +802,19 @@ def command_log(pr, spec, task_dir):
     )
 
 
+def qa_test_scope(pr, spec, ctx):
+    from fulltest import command_digest
+    return {"repo": ctx["repo"], "task": ctx.get("task"), "pr": pr.get("number"), "base": pr.get("baseRefName"),
+            "base_sha": pr.get("baseRefOid"), "head": pr.get("headRefOid"), "command_sha256": command_digest(spec["run"])}
+
+
 def check_command(pr, spec, ctx):
+    if spec.get("replay") == "qa":
+        from fulltest import qa_proof
+        proof = qa_proof(ctx.get("task_dir"), qa_test_scope(pr, spec, ctx))
+        if proof:
+            return True, f"reused QA full tests at {pr['headRefOid']} (log: {proof['log']})"
+        return False, "no valid QA full-test record at this head; run QA with the generated full test command"
     if not ctx.get("cwd"):
         return False, "needs --cwd"
     env = {**os.environ, "AF_REPO": ctx.get("repo") or "", "AF_PR": str(pr.get("number") or ""),
@@ -836,12 +859,25 @@ def check_name(spec):
     return spec.get("name") or spec["check"]
 
 
-def evaluate(pr, gate, cwd=None, skip=(), task_dir=None, before_ready=False):
+def qa_replay_check(gate):
+    return next((spec for spec in gate["checks"] if spec.get("replay") == "qa"), None)
+
+
+def evaluate(pr, gate, cwd=None, skip=(), task_dir=None, before_ready=False, before_qa=False):
     results = []
     ctx = {"cwd": cwd, "task_dir": task_dir, "repo": gate["repo"], "task": gate.get("task")}
+    replay = qa_replay_check(gate)
+    if replay:
+        ctx["qa_scope"] = qa_test_scope(pr, replay, ctx)
+    if before_qa and not pr.get("isDraft"):
+        results.append({"check": "draft-before-qa", "ok": False, "severity": "block",
+                        "evidence": "return the pull request to draft before handing off to QA"})
     for spec in gate["checks"]:
         name = check_name(spec)
-        if name in skip or (before_ready and (spec.get("at") == "merge" or name == "ready")):
+        qa_verdict = replay and name == "verdict:qa"
+        if (name in skip or ((before_ready or before_qa) and name == "ready")
+                or (before_qa and (spec is replay or qa_verdict))
+                or ((before_ready or before_qa) and spec.get("at") == "merge" and not qa_verdict)):
             continue
         ok, evidence = CHECKS[spec["check"]](pr, spec, ctx)
         results.append({"check": name, "ok": ok, "severity": spec.get("severity", "block"), "evidence": evidence})
@@ -867,7 +903,12 @@ def validate_gate(gate):
         elif name == "loop-file" and not spec.get("sha256"):
             problems.append(f"gate: loop-file check {i + 1} needs sha256")
         if isinstance(spec, dict):
+            if "replay" in spec and not (name == "command" and spec.get("full") is True
+                                         and spec.get("replay") == "qa" and isinstance(spec.get("run"), str)):
+                problems.append(f"gate: check {i + 1} replay needs the QA full test command")
             problems += _severity_at_problems(spec, i)
+    if sum(isinstance(spec, dict) and spec.get("replay") == "qa" for spec in gate.get("checks", [])) > 1:
+        problems.append("gate: only one full test check can replay QA evidence")
     problems += _name_problems([s for s in gate.get("checks", []) if isinstance(s, dict) and "name" in s])
     if not gate.get("checks"):
         problems.append("gate: no checks")
@@ -966,8 +1007,13 @@ def template(task_loop, loop_sha=None, pr=None):
                     spec["posted"] = True
             checks.append(spec)
     if task_loop.get("tests_full"):
-        checks.append({"check": "command", "run": task_loop["tests_full"], "full": True,
-                       "min_free_gb": task_loop.get("disk_min_free_gb", 0)})
+        full = {"check": "command", "run": task_loop["tests_full"], "full": True,
+                "min_free_gb": task_loop.get("disk_min_free_gb", 0)}
+        if task_loop.get("tests_full_mode") == "qa-replay":
+            if not any(c.get("check") == "verdict" and c.get("role") == "qa" and c.get("at") == "merge" for c in checks):
+                raise ValueError("QA full-test replay needs an enabled QA verification step")
+            full["replay"] = "qa"
+        checks.append(full)
     checks += [dict(spec) for spec in task_loop.get("gate") or []]
     checks += [{"check": "tests-weakened", "allow": []},
                {"check": "size", "max_lines": task_loop.get("max_lines", 400), "severity": "warn"},
@@ -976,13 +1022,15 @@ def template(task_loop, loop_sha=None, pr=None):
             "trivial": task_loop["trivial"], "checks": checks}
 
 
-def append_gate_run(task_dir, report, before_ready, skip=(), sha_checked=False):
+def append_gate_run(task_dir, report, before_ready, skip=(), sha_checked=False, before_qa=False):
     import datetime
     row = {"time": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-           "head": report["head"], "before_ready": before_ready, "pass": report["pass"],
+           "head": report["head"], "before_ready": before_ready or before_qa, "pass": report["pass"],
            "blocked": report["blocked"],
            "warned": [r["check"] for r in report["checks"] if not r["ok"] and r["severity"] == "warn"],
            "skipped": sorted(skip), "sha_checked": sha_checked}
+    if before_qa:
+        row["before_qa"] = True
     try:
         with open(os.path.join(task_dir, "gates.jsonl"), "a", encoding="utf-8") as f:
             f.write(json.dumps(row) + "\n")
@@ -1000,7 +1048,9 @@ def main(argv):
     ap.add_argument("--cwd")
     ap.add_argument("--task-dir", help="the task folder (status.py dir): reviews/ and the records")
     ap.add_argument("--skip", default="")
-    ap.add_argument("--before-ready", action="store_true")
+    phase = ap.add_mutually_exclusive_group()
+    phase.add_argument("--before-ready", action="store_true")
+    phase.add_argument("--before-qa", action="store_true", help="check a draft before QA-owned full tests")
     ap.add_argument("--sha", metavar="HEX", help="run: the gate file's hash the foreman recorded with the brief")
     args = ap.parse_args(argv)
 
@@ -1059,20 +1109,34 @@ def main(argv):
         print("gate.py: --skip names a verdict check with its role, such as verdict:qa", file=sys.stderr)
         return 2
     task_dir = os.path.abspath(os.path.expanduser(args.task_dir)) if args.task_dir else None
+    replay = qa_replay_check(gate)
+    if args.before_qa and not (replay and task_dir):
+        print("gate.py: --before-qa needs a QA-replay gate and --task-dir", file=sys.stderr)
+        return 2
     if args.sha and sha256_file(path) != args.sha.strip().lower():
         report = {"repo": gate["repo"], "pr": gate["pr"], "head": None, "pass": False, "blocked": ["gate-file"],
                   "checks": [{"check": "gate-file", "ok": False, "severity": "block",
                               "evidence": "the gate file changed after the brief"}]}
         print(json.dumps(report, indent=2))
         if task_dir:
-            append_gate_run(task_dir, report, args.before_ready, skip, sha_checked=True)
+            append_gate_run(task_dir, report, args.before_ready, skip, sha_checked=True, before_qa=args.before_qa)
         return EXIT_GATE_FAILED
     cwd = os.path.expanduser(args.cwd) if args.cwd else None
     comments = any(s.get("posted") for s in gate["checks"] if isinstance(s, dict))
-    report = evaluate(fetch(gate["repo"], gate["pr"], comments), gate, cwd, skip, task_dir, args.before_ready)
+    pr = fetch(gate["repo"], gate["pr"], comments)
+    report = evaluate(pr, gate, cwd, skip, task_dir, args.before_ready, args.before_qa)
+    if args.before_qa and report["pass"]:
+        from config import write_json
+        from fulltest import QA_RESULTS
+        scope = qa_test_scope(pr, replay, gate)
+        try:
+            write_json(os.path.join(task_dir, QA_RESULTS, "request.json"), scope)
+        except OSError as error:
+            print(f"gate.py: cannot save the QA full-test request: {error}", file=sys.stderr)
+            return 2
     print(json.dumps(report, indent=2, ensure_ascii=False))
     if task_dir:
-        append_gate_run(task_dir, report, args.before_ready, skip, sha_checked=bool(args.sha))
+        append_gate_run(task_dir, report, args.before_ready, skip, sha_checked=bool(args.sha), before_qa=args.before_qa)
     return 0 if report["pass"] else EXIT_GATE_FAILED
 
 

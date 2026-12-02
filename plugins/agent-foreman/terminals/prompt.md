@@ -72,6 +72,9 @@ summary is the last line of stdout.
 
 - The prompt is a file, so its length does not matter. Nobody writes or
   edits it by hand.
+- With QA full-test replay, fallback commands save separate answer files.
+  Read `out` from the executed command's summary. Render a new prompt
+  before retrying a command that already saved its answer.
 - `launch.py --role` refuses a run without `--task-dir` and `--name`, with an
   `--out` outside the task folder's `reviews/`, or outside a git checkout:
   the gate counts only answers saved there with their model and head.

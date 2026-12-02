@@ -332,9 +332,10 @@ again without reading the diff.
  actors: redteam = redteam-review · qa = test
 ```
 
-- On `REPORT: ready` the foreman runs the gate with `--before-ready` on the
-  lead's claim, then starts the enabled check steps in parallel, each in its own clone at the
-  lead's head, through `loop.py prompt` (models other than the lead's).
+- On `REPORT: ready` the foreman checks the lead's claim with
+  `--before-ready` in the default flow or `--before-qa` for QA replay.
+  Then it starts the enabled check steps in parallel, each in its own
+  clone at the checked head, through `loop.py prompt`.
 - The answer's verdict is the outcome, except when QA's `fail` comes only
   from `mismatch (script)` lines: then it is `script`.
 - The person can agree to defer a `should-fix`. The foreman records the
@@ -398,7 +399,7 @@ None of them runs on the lead's profile (section 4).
 
 | Stop | Who | When | Held by |
 | --- | --- | --- | --- |
-| Ready | Lead | finalize passed `gate.py run --before-ready`, the pull request is marked ready, and finalize ends with `done` | A script: `status.py note` prints `next: stop` and `status.py read` counts the task stopped. The foreman runs the gate on the claim before the verification session |
+| Ready | Lead | Finalize passed the gate and ends with `done`. The PR is ready by default and stays in draft for QA replay | `status.py note` prints `next: stop`. The foreman checks the claim before the verification session |
 | A decision for the person | Lead | A choice the task does not settle that changes what a user or caller sees, an interface, a schema or file format, or a core module | A prompt (`loop.md`); the lead writes the stop line with `status.py note --event stop` |
 | Blocked | Lead | Something it cannot get or do, after trying once more | A prompt; the stop line with `--blocked` |
 | Waiting for the foreman | Lead | At high difficulty, after plan: `plan-check` is the foreman's step | A script: `status.py note` says that the next step is the foreman's, and that the lead stops. The foreman writes `plan-check`'s end line and tells the lead where to go on |
@@ -514,8 +515,19 @@ Pass conditions are code, not prose (`scripts/gate.py`).
 - The foreman records `gate.py hash <gate.json>` in the ledger and passes it
   to every gate run of its own with `--sha`; a changed gate file blocks as
   `gate-file`.
+- With project setting `tests.full_mode: qa-replay`, the lead's draft
+  handoff and foreman's preflight use `--before-qa`. The gate saves the
+  PR's head, base and full-command hash as a QA request. Under the
+  machine's full-test lock, QA records its exit status and log digest in
+  the task folder's `full-tests/`. The ready and merge gates match that
+  record or a recorded reuse to the exact head and the accepted QA
+  answer. QA checks that tracked files match the head and the restored
+  instructions match the base before and after the suite. Missing evidence
+  blocks the gate. The shared task folder is writable by the lead, so
+  these records support reuse.
 - The lead runs `gate.py run --before-ready` in finalize before it marks the
-  pull request ready; that skips `ready` and every check marked `at: merge`.
+  pull request ready in the default flow. That skips `ready` and every
+  check marked `at: merge`.
   The foreman runs the same on the lead's report, and every check before it
   merges. Exit 6 lists what blocks. Each run with `--task-dir` adds a line to
   the task folder's `gates.jsonl`. The line holds the head, what blocked and

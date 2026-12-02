@@ -157,8 +157,11 @@ the worktree is clean (`git status --porcelain`) and re-score the exact
 rebased change using `score.py diff --base origin/<base> --previous
 <difficulty>` from the bundle. If it scores high or the scope now needs
 the person's approval, write `REPORT: decision` with the evidence and
-return before any push or PR creation. Otherwise push your task branch. On the first pass,
-open a draft pull request. On later passes, update the existing pull request.
+return before any push or PR creation. Otherwise push your task branch and
+open a draft pull request on the first pass. On later passes, update the
+existing pull request. With `tests_full_mode: qa-replay`, return an existing
+ready PR to draft with `gh pr ready <N> --undo` before pushing a replacement
+head.
 Use handoff.md for the body unless the project provides its own format.
 For an issue-based task, include `Closes #N` in the body using the task's
 issue number and the project's closing-keyword convention. Once the pull
@@ -172,9 +175,15 @@ python3 <bundle>/scripts/gate.py run <task folder>/gate.json --pr <N> --cwd <you
   --task-dir <task folder> --before-ready
 ```
 
-Exit 0: `gh pr ready <N>`, end the finalize step with `done`, and report
-`ready`. Exit 6: fix what it lists under `blocked` and run it again. A check
-you think is wrong goes in your report.
+With `tests_full_mode: qa-replay` in `loop.json`, use `--before-qa` in that
+command. On exit 0, leave the PR in draft, end finalize with `done`, and report
+`REPORT: ready` with the draft PR number, checked head SHA and QA pending.
+The foreman marks the checked head ready after verification.
+
+With the default `--before-ready` flow, on exit 0 run `gh pr ready <N>`,
+end finalize with `done`, and report `ready`. On exit 6 in either mode,
+fix what it lists under `blocked` and run the gate again. Report any check
+you think is wrong.
 
 ## When the verification session finds something
 
@@ -224,8 +233,9 @@ review answer.
 
 Stop only at these, and report:
 
-1. **Ready**: finalize passed the gate and the pull request is marked ready.
-   The finalize `end` line is the stop line.
+1. **Ready**: finalize passed the gate. The pull request is ready in the
+   default flow and stays in draft for the QA replay handoff. The finalize
+   `end` line is the stop line.
 2. **A decision for the person**: a proposed `should-fix` deferral, or a
    choice that the task leaves open about behavior, an interface, a schema
    or file format, or a core module. Write the question with your recommended

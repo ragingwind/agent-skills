@@ -181,7 +181,7 @@ class Problems(unittest.TestCase):
         self.assertEqual(self.problems({**base, "tests": {"full": "make test"}}, project=True), [])
         self.assertIn("project: tests.full must be a command",
                       self.problems({**base, "tests": {"full": " "}}, project=True))
-        self.assertIn("project: tests may only name full, the project's full test command",
+        self.assertIn("project: tests may only name full and full_mode",
                       self.problems({**base, "tests": {"unit": "x"}}, project=True))
 
     def test_project_gate(self):

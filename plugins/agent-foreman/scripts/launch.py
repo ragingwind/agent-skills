@@ -78,7 +78,7 @@ from gate import last_verdict
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STATUS_VARS = ("AF_STATUS_FILE", "AF_AGENT", "AF_TASK_DIR", "AF_LAUNCH_ID", "AF_FOREMAN_CHECKOUT",
-               "AF_FOREMAN_CODEX_MODELS")
+               "AF_FOREMAN_CODEX_MODELS", "AF_ROLE", "AF_ROLE_HEAD")
 
 
 def fail(code, message):
@@ -225,6 +225,9 @@ def main():
     if task_dir:
         env["AF_TASK_DIR"] = task_dir
         clear.discard("AF_TASK_DIR")
+    if args.role == "qa":
+        env.update(AF_ROLE="qa", AF_ROLE_HEAD=head_commit() or "")
+        clear -= {"AF_ROLE", "AF_ROLE_HEAD"}
 
     if args.dry_run:
         print(f"profile: {profile_name}")
@@ -247,7 +250,11 @@ def main():
             argv += ["--", args.initial_prompt]
         os.execvpe(adapter.EXECUTABLE, argv, child)
     meta = {"role": args.role, "agent": args.name or profile_name, "profile": profile_name,
-            "gateway": profile["gateway"], "model": profile["model"], "head": head_commit(), "harness": kind}
+            "gateway": profile["gateway"], "model": profile["model"],
+            "head": env.get("AF_ROLE_HEAD") or head_commit(), "harness": kind}
+    if args.role == "qa":
+        import socket
+        meta.update(launch_id=env["AF_LAUNCH_ID"], host=socket.gethostname())
     if args.lead_prompt:
         meta.update(mode="prompt", session_alias=args.session_id)
         path = os.path.join(task_dir, "lead-prompt.lock")

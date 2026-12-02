@@ -105,3 +105,17 @@ repository's name unless the person says otherwise. `tests.full` is the
 full test command; leave `tests` out when there is none. For an existing
 project, start from its `config.py show --project <repo>` output and change
 only `machines` and `tests`.
+
+To avoid running the same full suite in QA and in the gates, add
+`"full_mode": "qa-replay"` inside the project's `tests` object and keep the
+existing `full` command:
+
+```json
+{"tests": {"full": "make test", "full_mode": "qa-replay"}}
+```
+
+This requires a prompt-mode QA step for every task variant and
+`<full test command>` in its prompt or step instructions. Preview the
+complete settings with `config.py save project --project <repo> --dry-run`
+before saving. New tasks use the mode saved in their `loop.json`. Set
+`full_mode` back to `inline` to restore the default for new tasks.
