@@ -157,7 +157,7 @@ def utc_now():
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
 
-def run_qa(command, lock, min_free_gb):
+def run_qa(command, min_free_gb):
     task_dir = os.environ.get("AF_TASK_DIR")
     launch = os.environ.get("AF_LAUNCH_ID", "")
     agent = os.environ.get("AF_AGENT", "")
@@ -190,8 +190,11 @@ def run_qa(command, lock, min_free_gb):
     fd = os.open(log, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, "wb") as output:
         print(f"fulltest.py: running QA full tests at {head} (log: {log})", flush=True)
-        code = subprocess.run(command, shell=True, env=env, stdout=output, stderr=subprocess.STDOUT,
-                              pass_fds=(lock.fileno(),)).returncode
+        # The lock stays with this process. Handing its descriptor to the command would keep it
+        # open in every test process, and a test that runs a program at a four-descriptor limit
+        # then cannot load a shared library.
+        code = subprocess.run(command, shell=True, env=env, stdout=output,
+                              stderr=subprocess.STDOUT).returncode
     if current_head() != head or json_object(folder / "request.json") != scope:
         raise ValueError("QA full-test head or request changed during the test; retest the current head")
     check_worktree(scope)
@@ -247,7 +250,7 @@ def main(argv=None):
         lock.flush()
         if args.record_qa:
             try:
-                code = run_qa(command, lock, args.min_free_gb)
+                code = run_qa(command, args.min_free_gb)
             except (OSError, ValueError) as error:
                 print(f"fulltest.py: {error}", file=sys.stderr)
                 code = 2
