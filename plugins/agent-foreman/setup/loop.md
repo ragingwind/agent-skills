@@ -22,6 +22,19 @@ Use `/agent-foreman config` to read the saved workflow and the expected
 results of its stages. The [config-report skill](../skills/config-report/SKILL.md)
 defines this report.
 
+## Tester routing
+
+Set `ops.qa.default` to `before-merge` to use the PR Tester and require a current
+test handoff in the PR body. To allow after-merge QA, set
+`ops.qa.staging_environment` to the name of a working staging environment.
+Set `ops.qa.default` to `after-merge` to prefer staging for ordinary tasks.
+Foreman explicitly selects it in triage after checking the latest deployment.
+High-risk work requiring human approval
+and work targeting a branch other than `main` use pre-merge QA. Give every
+step a skill or short instructions whose inputs, outputs and permitted
+actions fit the role. Keep the Builder's scenario format separate from the
+Tester's execution instructions. See [the Tester skill](../skills/assign-tester/SKILL.md#choose-the-route).
+
 ## 1. Detect
 
 - `python3 <skill>/scripts/loop.py show [--project <repo>] --loop work` (and

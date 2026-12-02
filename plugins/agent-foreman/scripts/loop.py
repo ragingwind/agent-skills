@@ -84,6 +84,8 @@ import shlex
 import subprocess
 import sys
 
+from score import QA_TIMINGS
+
 LEVELS = ["low", "mid", "high"]
 LOOPS = ["work", "check", "manage", "epic"]
 LEGACY_STEP_SKILLS = {
@@ -343,7 +345,39 @@ def check_plan_route(steps, route):
 
 def task_steps(cfg, difficulty, trivial, which):
     route = cfg.get("triage")
-    return plan(cfg["loop"], difficulty, trivial, which, complex_task=bool(route and route["dag_required"]))
+    workflow = cfg["loop"]
+    if which == "check" and (cfg.get("qa_route") or {}).get("timing") == "after-merge":
+        # Rewire steps that point to the QA step the same way as an ordinary disabled step.
+        workflow = {**workflow, "check": [
+            {**step, "run": dict.fromkeys(LEVELS, "never")} if step["actor"] == "qa" else step
+            for step in workflow.get("check", [])]}
+    return plan(workflow, difficulty, trivial, which, complex_task=bool(route and route["dag_required"]))
+
+
+def task_qa_route(policy, route, previous, base):
+    if policy is None:
+        return None
+    qa = (route or {}).get("qa")
+    if qa is None:
+        return {"timing": "before-merge", "reason": "no saved Tester decision"}
+    if (not isinstance(qa, dict) or qa.get("timing") not in QA_TIMINGS
+            or not isinstance(qa.get("reason"), str) or not qa["reason"].strip()):
+        raise ValueError("expected a Tester timing and reason from score.py estimate")
+    if qa["timing"] == "before-merge":
+        return qa
+    if route["mode"] == "pane":
+        return {"timing": "before-merge", "reason": "the task requires human approval"}
+    if base != "main":
+        return {"timing": "before-merge", "reason": "the target branch is not main"}
+    environment = policy.get("staging_environment")
+    if not isinstance(environment, str) or not environment.strip() or qa.get("environment") != environment:
+        raise ValueError("staging must match the task's configured ops.qa.staging_environment")
+    if previous and previous["timing"] == "before-merge":
+        return previous
+    deployment = qa.get("deployment")
+    if not isinstance(deployment, dict) or not all(deployment.get(key) for key in ("id", "sha", "url")):
+        raise ValueError("after-merge QA needs the staging deployment recorded by score.py estimate")
+    return qa
 
 
 def shell_path(path):
@@ -477,7 +511,11 @@ def as_data(cfg, task, difficulty, trivial, resolved, call_name, repo, base, lea
                                      "profiles": list(cfg["profiles"])})
     if cfg.get("triage"):
         out["triage"] = cfg["triage"]
-    if cfg.get("tests", {}).get("full_mode") == "qa-replay":
+    qa = cfg.get("qa_route")
+    if qa:
+        out["qa"] = {**qa, "profiles": profiles.get("qa", [])}
+        out["workflow"]["tests"] = cfg.get("tests", {})
+    if (not qa or qa["timing"] == "before-merge") and cfg.get("tests", {}).get("full_mode") == "qa-replay":
         out["tests_full_mode"] = "qa-replay"
     for which in ("work", "check"):
         steps = task_steps(cfg, difficulty, trivial, which)
@@ -587,7 +625,7 @@ def incremental_diff(base, head, previous):
     return scope
 
 
-def role_run(task_loop, task_dir, step_id, agent, head, launch):
+def role_run(task_loop, task_dir, step_id, agent, head, launch, preview=None):
     """One run of a role agent: {"agent", "text", "prompt", "out", "commands"},
     the launch commands in the order to try. Raises ValueError for a step no role agent
     runs, a role with no profile, or a re-check with nothing to check against."""
@@ -600,6 +638,13 @@ def role_run(task_loop, task_dir, step_id, agent, head, launch):
         ids = [s["id"] for w in ("work", "check") for s in task_loop.get(w, [])]
         raise ValueError(f"step {step_id!r} is not in this task's loop; its steps are {', '.join(ids)}")
     r = step["actor"]
+    if preview:
+        from config import url_ok
+        preview_url, preview_head = preview
+        if r != "qa" or not url_ok(preview_url) or any(c.isspace() for c in preview_url):
+            raise ValueError("--qa-preview needs a QA step and a deployment URL")
+        if preview_head != head:
+            raise ValueError("--qa-preview SHA must match the QA checkout's head")
     qa_replay = r == "qa" and task_loop.get("tests_full_mode") == "qa-replay"
     role = task_loop.get("roles", {}).get(r)
     if role is None:
@@ -652,6 +697,14 @@ def role_run(task_loop, task_dir, step_id, agent, head, launch):
                  "in the log path it prints. Read that log for failures. An exit of 75 with "
                  "`fulltest.py: QA full test exit 75` is a test failure. Only the wrapper's "
                  "`fulltest.py: not run` line means it skipped the run for low disk.")
+    if preview and not task_loop.get("trivial"):
+        text += (
+            f"\n\nThe foreman verified Preview at {preview_url} for {head}. "
+            "Run any configured source tests in this checkout. Run the user scenario only "
+            "on that deployed Preview using the PR's How to test steps and the assigned test account. "
+            "Use the existing deployment and report a blocker if its version or the user steps "
+            "cannot be confirmed."
+        )
     if previous_answer:
         text += (
             f"\n\nRead your previous answer at `{previous_answer}`. Check unresolved must-fix "
@@ -695,7 +748,10 @@ def render(cfg, task, difficulty, trivial, resolved, profiles, call_name, which=
     if route := cfg.get("triage"):
         graph = "required" if route["dag_required"] else "not required"
         lines += [f"**Triage**: {route['importance']} importance · {route['mode']} · implementation graph {graph}", ""]
-    if cfg.get("tests", {}).get("full_mode") == "qa-replay":
+    qa = cfg.get("qa_route")
+    if qa:
+        lines += [f"**Tester**: {qa['timing']} ({qa['reason']}).", ""]
+    if (not qa or qa["timing"] == "before-merge") and cfg.get("tests", {}).get("full_mode") == "qa-replay":
         lines += ["**Full tests**: QA runs the suite. Use `--before-qa` for the draft handoff.", ""]
     ops = cfg["ops"]
     lines += [f"**Status**: a `start` and an `end` line for every step you run (`status.py note`, as loop.md says), "
@@ -749,7 +805,7 @@ def prompt_cli(args):
         return 2
     launch = os.path.join(os.path.dirname(os.path.abspath(__file__)), "launch.py")
     try:
-        found = role_run(task_loop, task_dir, args.step, args.agent, head.stdout.strip(), launch)
+        found = role_run(task_loop, task_dir, args.step, args.agent, head.stdout.strip(), launch, args.qa_preview)
     except (ValueError, KeyError) as e:
         print(f"loop.py: {e}", file=sys.stderr)
         return 2
@@ -839,7 +895,11 @@ def _cli(argv):
     ap.add_argument("--agent", help="render: the agent kind; prompt: the role agent's name (default <role>-1); "
                                     "post: only this agent's answer")
     ap.add_argument("--pr", type=int, help="post: the pull request number")
+    ap.add_argument("--qa-preview", nargs=2, metavar=("URL", "SHA"),
+                    help="prompt: a Preview deployment verified at the QA checkout's head")
     args = ap.parse_args(argv)
+    if args.qa_preview and args.command != "prompt":
+        ap.error("--qa-preview is only for prompt")
     if args.command == "prompt":
         return prompt_cli(args)
     if args.command == "post":
@@ -860,6 +920,7 @@ def _cli(argv):
     if args.triage and args.command != "render":
         ap.error("--triage is only for render")
     saved_triage = None
+    saved_qa = None
     cfg = {} if args.from_task else load(args.project)
     if args.from_task:
         try:
@@ -873,7 +934,8 @@ def _cli(argv):
             resolved = workflow["skills"]
             cfg.update(loop=workflow["loop"], labels=workflow["labels"], ops=workflow["ops"],
                        workspace=workflow["workspace"], tiers=workflow["tiers"], profiles=workflow["profiles"],
-                       tests={"full": previous["tests_full"], "full_mode": previous.get("tests_full_mode", "inline")},
+                       tests=workflow.get("tests", {"full": previous["tests_full"],
+                                                   "full_mode": previous.get("tests_full_mode", "inline")}),
                        gate=previous["gate"],
                        post_answers=previous["post_answers"])
             cfg["difficulty"] = {"lines": previous["max_lines"]}
@@ -883,6 +945,7 @@ def _cli(argv):
             args.trivial = previous["trivial"]
             args.lead = args.lead or previous["lead_profile"]
             saved_triage = previous.get("triage")
+            saved_qa = previous.get("qa")
         except (OSError, ValueError, KeyError, TypeError) as e:
             print(f"loop.py: cannot read the saved workflow: {e}", file=sys.stderr)
             return 2
@@ -934,7 +997,10 @@ def _cli(argv):
         return 2
     try:
         cfg["triage"] = triage_route(args.triage, saved_triage, args.difficulty)
+        cfg["qa_route"] = task_qa_route(cfg["ops"].get("qa"), cfg["triage"], saved_qa, args.base or "main")
         if cfg["triage"]:
+            if cfg["qa_route"]:
+                cfg["triage"]["qa"] = cfg["qa_route"]
             if cfg["triage"]["dag_required"] or cfg["triage"]["mode"] == "pane":
                 args.trivial = False
             check_plan_route(task_steps(cfg, args.difficulty, args.trivial, "work"), cfg["triage"])

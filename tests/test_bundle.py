@@ -56,6 +56,21 @@ class Bundle(unittest.TestCase):
             r = run(name, "--help", cwd=os.path.join(path, "scripts"))
             self.assertEqual(r.returncode, 0, f"{name}: {r.stderr[-300:]}")
 
+    def test_tester_is_a_skill_in_qa_bundles(self):
+        skill_path = "skills/assign-tester/SKILL.md"
+        _, files, _, _ = bundle.build("o/r", [])
+        self.assertNotIn(skill_path, files)
+
+        self.home.write("state/agent-foreman/projects/o-r/project.json", {
+            "repo": "o/r", "machines": {"local": "/src/r"},
+            "ops": {"qa": {"default": "before-merge"}},
+        })
+        _, files, skills, warnings = bundle.build("o/r", [])
+        self.assertIn("foreman-kit:assign-tester", skills)
+        self.assertIn(b"name: assign-tester", files[skill_path])
+        self.assertNotIn("tester.md", files)
+        self.assertEqual(warnings, [])
+
     def test_a_script_that_a_bundled_script_runs_is_bundled(self):
         here = os.path.dirname(os.path.abspath(bundle.__file__))
         scripts = {n for n in os.listdir(here) if n.endswith(".py")}

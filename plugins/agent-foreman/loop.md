@@ -163,12 +163,17 @@ existing pull request. With `tests_full_mode: qa-replay`, return an existing
 ready PR to draft with `gh pr ready <N> --undo` before pushing a replacement
 head.
 Use handoff.md for the body unless the project provides its own format.
+When the task's `loop.json` contains `qa`, load the `foreman-kit:assign-tester`
+skill and follow **Publish the handoff**. Use the pushed head and current
+verification evidence.
 For an issue-based task, include `Closes #N` in the body using the task's
 issue number and the project's closing-keyword convention. Once the pull
 request has its number, record approved pair deferrals that are still
 open under "Follow-up issue" below.
 If the rebase needs a conflict fix, end the step with `conflict` so the
-task returns to build and tests the fix. Once CI finishes, run the gate:
+task returns to build and tests the fix. Run the gate once CI finishes.
+For `qa-replay` with a saved before-merge Tester route, run the draft
+handoff while CI runs so the Tester can start.
 
 ```bash
 python3 <bundle>/scripts/gate.py run <task folder>/gate.json --pr <N> --cwd <your clone> \

@@ -31,6 +31,7 @@ import subprocess
 import sys
 
 LEVELS = ["low", "mid", "high"]
+QA_TIMINGS = ("before-merge", "after-merge")
 IMPORTANCE = ("low", "normal", "high", "critical")
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -165,6 +166,25 @@ def label_name(label):
     return re.sub(r"\s*:\s*", ":", label.strip().casefold())
 
 
+def staging_deployment(project, environment):
+    from config import REPO, url_ok
+    from gate import gh_json
+    if not REPO.fullmatch(project):
+        raise ValueError("--project must look like owner/name")
+    deployments = gh_json("api", "--method", "GET", f"repos/{project}/deployments",
+                          "-f", f"environment={environment}", "-F", "per_page=1")
+    if deployments:
+        deployment = deployments[0]
+        number, sha = deployment.get("id"), deployment.get("sha", "")
+        if (type(number) is int and number > 0 and isinstance(sha, str)
+                and re.fullmatch(r"[a-f0-9]{40}|[a-f0-9]{64}", sha)):
+            states = gh_json("api", "--method", "GET", f"repos/{project}/deployments/{number}/statuses",
+                             "-F", "per_page=1")
+            if states and states[0].get("state") == "success" and url_ok(states[0].get("environment_url")):
+                return {"id": number, "sha": sha, "url": states[0]["environment_url"]}
+    raise ValueError(f"{environment} needs a successful deployment with its SHA and URL")
+
+
 def triage(scored, labels, cfg, issue=None, approval_reasons=(), complex_task=False):
     names = {label_name(label): label for label in labels}
     importance = "normal"
@@ -209,12 +229,14 @@ def main(argv):
     ap.add_argument("--previous", choices=LEVELS)
     ap.add_argument("--approval-reason", action="append", default=[], metavar="TEXT")
     ap.add_argument("--complex", action="store_true", help="estimate: plan an implementation graph")
+    ap.add_argument("--qa-timing", choices=QA_TIMINGS, help="estimate: when the Tester verifies the change")
+    ap.add_argument("--qa-reason", help="estimate: why this Tester route was selected")
     args = ap.parse_args(argv)
     if args.mode == "estimate" and not args.project:
         print("score.py: estimate needs --project", file=sys.stderr)
         return 2
-    if args.mode == "diff" and (args.complex or args.approval_reason):
-        ap.error("--complex and --approval-reason are only for estimate")
+    if args.mode == "diff" and (args.complex or args.approval_reason or args.qa_timing or args.qa_reason):
+        ap.error("--complex, --approval-reason, --qa-timing and --qa-reason are only for estimate")
     if any(not reason.strip() for reason in args.approval_reason):
         ap.error("--approval-reason needs a nonempty reason")
     active = settings(args.project)
@@ -250,6 +272,28 @@ def main(argv):
             scored.update(difficulty="high", person_approves_merge=True, trivial_candidate=False)
         elif route["dag_required"]:
             scored["trivial_candidate"] = False
+        qa = active.get("ops", {}).get("qa")
+        if (args.qa_timing or args.qa_reason) and not isinstance(qa, dict):
+            ap.error("QA timing options need a project qa policy")
+        if isinstance(qa, dict):
+            timing = args.qa_timing or "before-merge"
+            default_reason = "project default" if qa.get("default", "before-merge") == timing else (
+                "foreman selected the test timing" if args.qa_timing else "staging has not been verified for this task")
+            reason = (args.qa_reason or default_reason).strip()
+            if timing not in QA_TIMINGS or not reason:
+                ap.error("choose a valid QA timing and a nonempty reason")
+            if timing == "after-merge" and route["mode"] == "pane":
+                timing, reason = "before-merge", "the task requires human approval"
+            route["qa"] = {"timing": timing, "reason": reason}
+            if timing == "after-merge":
+                environment = qa.get("staging_environment")
+                if not isinstance(environment, str) or not environment.strip():
+                    ap.error("after-merge QA needs ops.qa.staging_environment")
+                route["qa"]["environment"] = environment
+                try:
+                    route["qa"]["deployment"] = staging_deployment(args.project, environment)
+                except (OSError, ValueError) as error:
+                    ap.error(str(error))
     print(json.dumps(scored, indent=2))
     return 0
 

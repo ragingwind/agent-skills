@@ -190,7 +190,7 @@ def gh_json(*args):
 def fetch(repo, pr, comments=False):
     """Everything the checks read about one pull request; its comments too when a check needs them."""
     view = gh_json("pr", "view", str(pr), "--repo", repo, "--json",
-                   "number,state,isDraft,baseRefName,baseRefOid,headRefOid,additions,deletions,statusCheckRollup")
+                   "number,state,isDraft,baseRefName,baseRefOid,headRefOid,additions,deletions,statusCheckRollup,body")
     files = gh_json("api", "--paginate", f"repos/{repo}/pulls/{pr}/files?per_page=100")
     compare = gh_json("api", f"repos/{repo}/compare/{view['baseRefName']}...{view['headRefOid']}")
     view["files"] = files
@@ -504,7 +504,26 @@ def check_ci(pr, spec, ctx):
         if not done or result not in PASSED:
             bad.append(f"{c.get('name') or c.get('context')}: {result or c.get('status')}")
     total = len(pr.get("statusCheckRollup") or [])
+    if not total and spec.get("required"):
+        return False, "waiting for pull request CI checks"
     return not bad, "; ".join(bad) if bad else f"{total} check(s) passed"
+
+
+def check_qa_handoff(pr, spec, ctx):
+    body = section(pr.get("body"), "How to test")
+    if not body:
+        return False, "add a How to test section to the pull request"
+    fields = dict(re.findall(r"(?im)^[ \t]*(?:-[ \t]+)?(Head|Steps|Expected|Evidence):[ \t]*([^\n]+)", body))
+    fields = {key.lower(): value.strip() for key, value in fields.items()}
+    missing = [key for key in ("head", "steps", "expected", "evidence")
+               if not fields.get(key) or re.fullmatch(r"<[^>]+>|TBD|TODO|-", fields[key], re.I)]
+    if missing:
+        return False, f"How to test needs {', '.join(missing)}"
+    if fields["head"].strip("`") != pr["headRefOid"]:
+        return False, "How to test must name the current pull request head"
+    if not spec.get("trivial") and not re.search(r"https?://[^\s<>]+", fields["evidence"]):
+        return False, "How to test needs a URL for the test evidence"
+    return True, "How to test records the current head, steps, expected result and evidence"
 
 
 def check_base_fresh(pr, spec, ctx):
@@ -848,7 +867,7 @@ def check_command(pr, spec, ctx):
 
 
 CHECKS = {"pr-open": check_pr_open, "loop-file": check_loop_file, "steps": check_steps, "docs": check_docs,
-          "ci": check_ci, "base-fresh": check_base_fresh, "verdict": check_verdict,
+          "ci": check_ci, "base-fresh": check_base_fresh, "verdict": check_verdict, "qa-handoff": check_qa_handoff,
           "tests-weakened": check_tests_weakened, "size": check_size, "ready": check_ready, "command": check_command}
 
 
@@ -876,7 +895,7 @@ def evaluate(pr, gate, cwd=None, skip=(), task_dir=None, before_ready=False, bef
         name = check_name(spec)
         qa_verdict = replay and name == "verdict:qa"
         if (name in skip or ((before_ready or before_qa) and name == "ready")
-                or (before_qa and (spec is replay or qa_verdict))
+                or (before_qa and (spec is replay or qa_verdict or (name == "ci" and spec.get("after_qa"))))
                 or ((before_ready or before_qa) and spec.get("at") == "merge" and not qa_verdict)):
             continue
         ok, evidence = CHECKS[spec["check"]](pr, spec, ctx)
@@ -987,6 +1006,7 @@ def template(task_loop, loop_sha=None, pr=None):
     shared_profile = task_loop.get("roles_may_share_lead_profile") is True
     roles = task_loop.get("roles", {})
     work = task_loop["work"]
+    qa = task_loop.get("qa")
     last_stage = work[-1]["stage"]
     checks = [{"check": "pr-open"}]
     if loop_sha:
@@ -994,8 +1014,12 @@ def template(task_loop, loop_sha=None, pr=None):
     steps = {"check": "steps", "ids": [s["id"] for s in work if s["stage"] != last_stage]}
     if route := task_loop.get("triage"):
         steps["triage"] = {key: route[key] for key in ("mode", "dag_required")}
-    checks += [steps,
-               {"check": "docs", "trivial": task_loop["trivial"]}, {"check": "ci"}, {"check": "base-fresh"}]
+    ci = {"check": "ci"}
+    if qa:
+        ci["required"] = True
+    if qa and qa["timing"] == "before-merge":
+        ci["after_qa"] = True
+    checks += [steps, {"check": "docs", "trivial": task_loop["trivial"]}, ci, {"check": "base-fresh"}]
     for which, at in (("work", None), ("check", "merge")):
         for role in dict.fromkeys(s["actor"] for s in task_loop[which] if s["actor"] in roles):
             spec = {"check": "verdict", "role": role, "accept": roles[role].get("accept", ["approved"])}
@@ -1006,7 +1030,9 @@ def template(task_loop, loop_sha=None, pr=None):
                 if task_loop.get("post_answers"):
                     spec["posted"] = True
             checks.append(spec)
-    if task_loop.get("tests_full"):
+    if qa:
+        checks.append({"check": "qa-handoff", "trivial": task_loop["trivial"], "at": "merge"})
+    if task_loop.get("tests_full") and (not qa or qa["timing"] == "before-merge"):
         full = {"check": "command", "run": task_loop["tests_full"], "full": True,
                 "min_free_gb": task_loop.get("disk_min_free_gb", 0)}
         if task_loop.get("tests_full_mode") == "qa-replay":

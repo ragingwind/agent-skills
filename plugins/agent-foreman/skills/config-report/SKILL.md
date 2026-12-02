@@ -51,7 +51,9 @@ effective workflow.
 - **Triage.** Show `difficulty.importance_labels`,
   `difficulty.approval_labels` and the launch permission policy. Explain
   how Foreman records importance and selects pane or prompt mode in
-  `triage.json`. The selected mode belongs to each task.
+  `triage.json`. When `ops.qa` is set, show its preferred Tester timing
+  and configured staging environment. Foreman selects the timing for
+  each task during triage.
 - **Implementation graph.** When the step uses `if-complex`, say that it
   runs when triage requires a graph. Name the bound skill or the step's
   instructions and describe the dependency checks for `implementation-graph.json`.

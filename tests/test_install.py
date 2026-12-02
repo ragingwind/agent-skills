@@ -66,6 +66,7 @@ class TestInstall(unittest.TestCase):
         self.assertFalse((self.bin / "claude-foreman").exists())
         self.assertTrue((self.skill / "SKILL.md").is_file())
         self.assertTrue((self.skill / "skills" / "config-report" / "SKILL.md").is_file())
+        self.assertTrue((self.skill / "skills" / "assign-tester" / "SKILL.md").is_file())
         self.assertTrue((self.skill / "terminals" / "codex.md").is_file())
         self.assertFalse((self.skill / ".claude-plugin").exists())
         arguments = ["-C", str(self.home / "project with spaces"), "--model", "example-model"]

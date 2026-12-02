@@ -133,8 +133,10 @@ foreman session. This session keeps the old path.
   step: the **pair** (the lead starts it in the build session), the **red
   team** and **QA** (the foreman starts them in the verification session).
 - **Build session** (`loop.work`): plan, build, verify, review, finalize.
-  **Verification session** (`loop.check`): the default `test` stage groups the
-  red team's `redteam-review` step and QA's `test` step. Each stage
+  The Builder team includes the Lead, Pair and Redteam. The Tester owns
+  independent scenario verification. The default `test` stage in
+  `loop.check` runs Redteam and Tester on the pull request. Project QA
+  routing can move Tester to the merged build. Each stage
   is a run of steps; `loop.py show [--loop check]` lists them.
 - **Task folder**: `status.py dir --project <repo> --task <task>` on the
   task's machine. It holds the brief, triage, loop, gate and task records,
@@ -255,9 +257,12 @@ the file they name. Then, at the start of every session, one resumed with
      session" 4). Otherwise its run ended with the old session: run that step
      again; `loop.py prompt` writes the next prompt.
    - **It waits on the person**: ask again.
-3. Start the check timer again (Preflight 7).
-4. Report once: each task, where it was, and what you resumed.
-5. For a saved work-guide batch, reconcile the claimed issue and continue
+3. Check each project's log for unresolved `tester-handoff` records,
+   including projects with an empty Builder ledger. When a handoff is
+   pending, load `assign-tester` and follow **Test a merged change**.
+4. Start the check timer again (Preflight 7).
+5. Report once: each task, where it was, and what you resumed.
+6. For a saved work-guide batch, reconcile the claimed issue and continue
    the queue under **Sequence issues from a work guide**.
 
 ## Manage loop
@@ -370,7 +375,7 @@ before classifying it.
 ```bash
 python3 <skill>/scripts/score.py estimate --project <repo> [--issue <N>] \
   [--paths <comma-separated paths>] [--lines <estimate>] [--files <estimate>] \
-  [--bug] [--approval-reason <reason>] [--complex]
+  [--bug] [--approval-reason <reason>] [--complex] [--qa-timing <route>] [--qa-reason <reason>]
 ```
 
 Save the JSON as `triage.json` in the task folder and log a `triage` event
@@ -381,6 +386,13 @@ difficulty in the ledger. Large estimates and `--complex` enable the
 explicit dependency order even if the estimated diff is small.
 Mark the task **trivial** only for docs or text only, a typo, or a rename
 that changes no behavior: a trivial task skips the scenario steps.
+
+Before briefing the Lead, choose the Builder roles and Tester route.
+For a project with `ops.qa` settings, load `agent-foreman:assign-tester`
+with the Skill tool in Claude Code or `$assign-tester` in Codex. Follow
+**Choose the route**. The saved loop's `qa` entry gives the
+timing, reason and Tester profiles. Tell both teams which evidence they
+must supply. Recheck the route whenever planning or the diff raises risk.
 
 When build ends ("Evidence at every step"), and again when the pull request
 exists, measure the real change in the lead's clone, on its machine:
@@ -515,8 +527,8 @@ value.
   lead with a pane.
 - Every `ops.check_minutes` (the check timer): `status.py read --project
   <repo>`, each machine's `H agent list` and `H tab list --workspace <id>`,
-  and `gh` for the pull requests. Then update the task rows with
-  `ledger.py upsert` and report.
+  and `gh` for the pull requests. Update the task rows with `ledger.py upsert`,
+  reconcile Tester handoffs as in **Resume**, and report queued or blocked work.
 - When a task starts or resumes, also arm one background status watcher
   on its machine. Use the current bundle's monitoring scripts and the
   task's saved journal path. For a remote task use `remote.py <machine> --`
@@ -600,6 +612,8 @@ with the flag the lead used:
   current head before starting QA. Run only one QA attempt at a time for
   the task. Use the generated full-test command, which records QA's run
   under the machine's full-test lock.
+  With a saved `qa.timing: before-merge` route, start QA while CI runs.
+  The ready and merge gates still require passing CI.
 - For other tasks, run `--before-ready`.
 
 When the gate blocks, send the lead what it lists. When it passes and the task's
@@ -608,6 +622,10 @@ the task's machine (`status.py read`, `disk`). When it is `low`, free space
 first, as for a `low` machine in "Watch", and start the roles after it is
 above the floor. Start the steps in the task's `check` list in parallel. Use each entry's `stage` for `<stage>` and its `id` for `<step>`
 when recording status. By default both steps belong to the `test` stage.
+For a PR tested on Preview, load `assign-tester` and follow **Test a pull
+request** before starting the Tester. For `qa.timing: after-merge`, the saved
+check steps contain only the pre-merge review roles. The Tester starts from
+the staging handoff.
 
 1. A clone at the lead's head, whose agent-instruction files come from the
    base: `clone.py make --project <repo> --task <task> --agent <role>-1
@@ -659,7 +677,8 @@ the same follow-up issue the lead uses for the pair.
 
 When all enabled steps print `stop`, run the merge gate. For
 `tests_full_mode: qa-replay`, first run the hashed gate with `--before-ready`
-after posting QA's answer if required. Confirm the PR still has the checked
+after posting QA's answer if required. If CI is still running, wait for the
+checks on that head and rerun the gate. Confirm the PR still has the checked
 head with `gh pr view <N> --repo <repo> --json headRefOid,isDraft`, then run
 `gh pr ready <N> --repo <repo>` and check its head again. If the head moved,
 return the PR to draft and repeat the draft handoff for that head.
@@ -744,6 +763,9 @@ review verdicts when the change is the same. The gate compares patches with
 `--cwd`. QA replay requires the exact head.
 
 ### Merge
+
+For `qa.timing: after-merge`, load `assign-tester` and follow **Save the
+staging handoff** after the gate passes and before the PR is merged.
 
 - **Low and mid**: merge as the project's memory says, once the gate
   passes.

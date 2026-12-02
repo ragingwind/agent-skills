@@ -1,0 +1,156 @@
+import json
+import os
+import unittest
+from pathlib import Path
+
+from helpers import TempHome, run
+from test_gate import HEAD, pr
+
+import config
+import gate
+import loop
+
+
+class TesterRoutes(unittest.TestCase):
+    def setUp(self):
+        self.home = TempHome()
+        self.addCleanup(self.home.close)
+        self.project = {"repo": "o/r", "machines": {"local": self.home.root}, "post_answers": True,
+                        "tests": {"full": "make test", "full_mode": "qa-replay"},
+                        "ops": {"qa": {"default": "before-merge", "staging_environment": "dev-staging"}}}
+        gh = Path(self.home.write("bin/gh", "#!/usr/bin/env python3\n"
+                                  "import os, sys\n"
+                                  "endpoint = sys.argv[4]\n"
+                                  "if endpoint.endswith('/statuses'):\n"
+                                  "    print('[{\"state\":\"success\",\"environment_url\":\"https://qa.example.test\"}]')\n"
+                                  "elif os.getenv('NO_STAGE'):\n"
+                                  "    print('[]')\n"
+                                  "else:\n"
+                                  f"    print('[{{\"id\": 42,\"sha\": \"{HEAD}\"}}]')\n"))
+        gh.chmod(0o700)
+        self.env = {"PATH": f"{gh.parent}{os.pathsep}{os.environ['PATH']}"}
+        self.write_project()
+
+    def write_project(self):
+        self.home.write("state/agent-foreman/projects/o-r/project.json", self.project)
+
+    def estimate(self, *options):
+        result = run("score.py", "estimate", "--project", "o/r", *options, env=self.env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return self.home.write("triage.json", json.loads(result.stdout))
+
+    def render(self, triage=None, base="main", difficulty="mid", previous=None):
+        options = ["--from-task", previous] if previous else ["--machine", "local"]
+        if triage:
+            options += ["--triage", triage]
+        result = run("loop.py", "render", "--project", "o/r", "--task", "7", "--difficulty", difficulty,
+                     "--base", base, "--json", *options)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return json.loads(result.stdout)
+
+    def checks(self, task):
+        return {gate.check_name(spec): spec for spec in gate.template(task)["checks"]}
+
+    def test_before_and_after_routes_leave_ci_redteam_and_handoff_in_place(self):
+        before = self.render(self.estimate())
+        after = self.render(self.estimate("--qa-timing", "after-merge", "--qa-reason", "verified staging"))
+        self.assertEqual(before["qa"]["timing"], "before-merge")
+        self.assertEqual(after["qa"]["environment"], "dev-staging")
+        self.assertEqual(after["qa"]["timing"], "after-merge")
+        self.assertEqual(after["qa"]["deployment"]["sha"], HEAD)
+        self.assertTrue(after["qa"]["profiles"])
+        self.assertEqual(after["tests_full"], "make test")
+        self.assertNotIn("tests_full_mode", after)
+        before_checks, after_checks = self.checks(before), self.checks(after)
+        self.assertEqual(before_checks["command"]["replay"], "qa")
+        self.assertTrue(before_checks["verdict:qa"]["posted"])
+        self.assertEqual(set(before_checks) - set(after_checks), {"verdict:qa", "command"})
+        self.assertIn("ci", after_checks)
+        for name in ("verdict:redteam", "qa-handoff", "base-fresh"):
+            self.assertEqual(before_checks[name], after_checks[name])
+
+    def test_before_merge_can_start_qa_while_ci_runs_but_cannot_pass_ready(self):
+        before = self.checks(self.render(self.estimate()))
+        spec = {"repo": "o/r", "pr": 7, "checks": [before["ci"], before["command"]]}
+        pending = pr(isDraft=True, statusCheckRollup=[{"name": "ci", "status": "IN_PROGRESS"}])
+        self.assertTrue(gate.evaluate(pending, spec, before_qa=True)["pass"])
+        self.assertIn("ci", gate.evaluate(pending, spec, before_ready=True)["blocked"])
+        self.assertIn("ci", gate.evaluate(pending, spec)["blocked"])
+        self.assertFalse(gate.check_ci(pr(statusCheckRollup=[]), before["ci"], {})[0])
+
+    def test_new_risk_escalates_and_a_saved_premerge_route_cannot_be_lowered(self):
+        triage = self.estimate("--qa-timing", "after-merge")
+        after = self.render(triage)
+        path = self.home.write("old-loop.json", after)
+        self.project["ops"].pop("qa")
+        self.write_project()  # --from-task still uses the saved project policy and full command
+        raised = self.render(difficulty="high", previous=path)
+        self.assertEqual(raised["qa"]["timing"], "before-merge")
+        self.assertEqual(raised["triage"]["qa"]["timing"], "before-merge")
+        self.assertEqual(self.checks(raised)["command"]["replay"], "qa")
+        self.project["ops"]["qa"] = {"staging_environment": "dev-staging"}
+        self.write_project()
+        before = self.render(self.estimate())
+        attempt = self.render(triage, previous=self.home.write("before.json", before))
+        self.assertEqual(attempt["qa"]["timing"], "before-merge")
+        self.assertEqual(self.render(triage, base="epic/7")["qa"]["timing"], "before-merge")
+
+    def test_unconfigured_staging_does_not_remove_premerge_checks(self):
+        self.project["ops"]["qa"] = {"default": "after-merge", "staging_environment": "dev-staging"}
+        self.write_project()
+        self.assertEqual(self.render(self.estimate())["qa"]["timing"], "before-merge")
+        result = run("score.py", "estimate", "--project", "o/r", "--qa-timing", "after-merge",
+                     env={**self.env, "NO_STAGE": "1"})
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("needs a successful deployment", result.stderr)
+        self.project["ops"]["qa"] = {"default": "before-merge"}
+        self.write_project()
+        result = run("score.py", "estimate", "--project", "o/r", "--qa-timing", "after-merge")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("qa.staging_environment", result.stderr)
+        self.assertIn("verdict:qa", self.checks(self.render()))
+        self.project["ops"].pop("qa")
+        self.write_project()
+        legacy = self.render()
+        self.assertNotIn("qa", legacy)
+        self.assertNotIn("qa-handoff", self.checks(legacy))
+        self.assertIn("verdict:qa", self.checks(legacy))
+
+    def test_final_gate_needs_a_test_handoff_for_the_live_head(self):
+        spec = self.checks(self.render())["qa-handoff"]
+        review = {"repo": "o/r", "pr": 7, "checks": [spec]}
+        handoff = (f"## How to test\n\n- Head: `{HEAD}`\n- Steps: Start a run in Preview.\n"
+                   "- Expected: The run completes.\n- Evidence: https://example.test/pr/7#manual\n")
+        self.assertTrue(gate.evaluate(pr(body=handoff), review)["pass"])
+        for body in ("", handoff.replace(HEAD, "a" * 40), handoff.replace("Start a run in Preview.", "<steps>"),
+                     handoff.replace("https://example.test/pr/7#manual", "local log")):
+            self.assertEqual(gate.evaluate(pr(body=body), review)["blocked"], ["qa-handoff"])
+        trivial = handoff.replace("Start a run in Preview.", "Not applicable. Typo in docs.")
+        trivial = trivial.replace("https://example.test/pr/7#manual", "None. Documentation only.")
+        self.assertTrue(gate.check_qa_handoff(pr(body=trivial), {"trivial": True}, {})[0])
+
+    def test_preview_applies_to_the_qa_scenario_and_keeps_the_full_command(self):
+        task = self.render()
+        where = str(Path(self.home.root) / "task")
+        preview = ("https://preview.example.test", HEAD)
+        text = loop.role_run(task, where, "test", None, HEAD, "/launch.py", preview)["text"]
+        self.assertIn("https://preview.example.test", text)
+        self.assertIn(HEAD, text)
+        self.assertIn("--record-qa", text)
+        with self.assertRaisesRegex(ValueError, "--qa-preview"):
+            loop.role_run(task, where, "review", None, HEAD, "/launch.py", preview)
+        with self.assertRaisesRegex(ValueError, "SHA must match"):
+            loop.role_run(task, where, "test", None, HEAD, "/launch.py", (preview[0], "a" * 40))
+
+    def test_after_merge_default_requires_a_staging_environment(self):
+        cfg = config.load("o/r")
+        self.assertEqual(config.validate(cfg, project=True), [])
+        cfg["ops"]["qa"] = {"default": "after-merge"}
+        self.assertIn("project: after-merge QA needs ops.qa.staging_environment", config.validate(cfg, project=True))
+
+    def test_inline_opt_in_cannot_skip_the_before_merge_tester(self):
+        cfg = config.load("o/r")
+        cfg["tests"]["full_mode"] = "inline"
+        cfg["loop"]["check"] = [step for step in cfg["loop"]["check"] if step["actor"] != "qa"]
+        self.assertIn("project: ops.qa needs one prompt QA step for every task variant",
+                      config.validate(cfg, project=True))

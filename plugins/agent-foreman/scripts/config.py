@@ -832,6 +832,19 @@ def validate(cfg, saved=None, skills=None, project=False):
         problems.append("ops: after_merge must be a list of steps")
 
     if project:
+        qa_policy = ops.get("qa")
+        if "qa" in ops:
+            if not isinstance(qa_policy, dict) or qa_policy.keys() - {"default", "staging_environment"}:
+                problems.append("project: ops.qa may only name default and staging_environment")
+            else:
+                timing = qa_policy.get("default", "before-merge")
+                environment = qa_policy.get("staging_environment", "")
+                if timing not in loops.QA_TIMINGS:
+                    problems.append("project: ops.qa.default must be before-merge or after-merge")
+                if not isinstance(environment, str):
+                    problems.append("project: ops.qa.staging_environment must be text")
+                elif timing == "after-merge" and not environment.strip():
+                    problems.append("project: after-merge QA needs ops.qa.staging_environment")
         tests = cfg.get("tests", {})
         if not isinstance(tests, dict) or tests.keys() - {"full", "full_mode"}:
             problems.append("project: tests may only name full and full_mode")
@@ -841,8 +854,8 @@ def validate(cfg, saved=None, skills=None, project=False):
             mode = tests.get("full_mode", "inline")
             if mode not in ("inline", "qa-replay"):
                 problems.append("project: tests.full_mode must be inline or qa-replay")
-            elif mode == "qa-replay":
-                if "full" not in tests:
+            elif mode == "qa-replay" or isinstance(qa_policy, dict):
+                if mode == "qa-replay" and "full" not in tests:
                     problems.append("project: qa-replay needs tests.full")
                 workflow = cfg.get("loop", {})
                 if not loops.validate_loop(workflow):
@@ -852,8 +865,10 @@ def validate(cfg, saved=None, skills=None, project=False):
                                if step["actor"] == "qa"] for difficulty in TIERS for trivial in (False, True)
                               for complex_task in (False, True)]
                     if qa.get("mode") != "prompt" or any(len(steps) != 1 for steps in checks):
-                        problems.append("project: qa-replay needs one prompt QA step for every task variant")
-                    elif any("<full test command>" not in prompt + steps[0]["does"] for steps in checks):
+                        label = "qa-replay" if mode == "qa-replay" else "ops.qa"
+                        problems.append(f"project: {label} needs one prompt QA step for every task variant")
+                    elif mode == "qa-replay" and any(
+                            "<full test command>" not in prompt + steps[0]["does"] for steps in checks):
                         problems.append("project: qa-replay needs <full test command> in the QA prompt or step instructions")
         problems += [f"project: {p}" for p in gates.project_check_problems(cfg.get("gate", []))]
         if not isinstance(cfg.get("post_answers", False), bool):

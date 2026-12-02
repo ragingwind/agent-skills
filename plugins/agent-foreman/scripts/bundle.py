@@ -47,6 +47,7 @@ REMOTE_CACHE = "~/.cache/agent-foreman"
 SKIP_DIRS = {".git", "__pycache__", "node_modules", ".venv"}
 SKIP_FILES = {".DS_Store"}
 SSH = ["ssh", "-o", "BatchMode=yes"]
+TESTER_SKILL = "assign-tester"
 # The scripts an agent runs, and every module they import (config imports loop).
 BUNDLED = ("config.py", "loop.py", "launch.py", "transcript.py", "score.py", "gate.py", "status.py", "heartbeat.py",
            "hook.py", "clone.py", "fulltest.py", "events.py", "timing.py")
@@ -178,6 +179,7 @@ def build(repo, extra, project_names=()):
     plugin into the bundle; otherwise the person's skill of that name is
     bundled. A loop skill found nowhere is
     a warning; a skill named in `extra` or in bundle.skills must exist.
+    Projects with Tester routing also carry the built-in Tester skill.
     """
     if not os.path.exists(project_path(repo)):
         fail(EXIT_SETUP_NEEDED, f"project {repo} has no settings yet; run /agent-foreman:agent-foreman setup")
@@ -191,6 +193,10 @@ def build(repo, extra, project_names=()):
     whole = whole_plugins(cfg, plugins) if names else {}
     required = set(extra) | set(cfg.get("bundle", {}).get("skills", []))
     refs, plugin_refs, carried, warnings = [], [], {}, []
+    if "qa" in cfg.get("ops", {}):
+        tester_ref = f"agent-foreman:{TESTER_SKILL}"
+        available[tester_ref] = os.path.join(SKILL_DIR, "skills", TESTER_SKILL)
+        refs.append(tester_ref)
     for name in names:
         source, value = loops.resolve_skill(name, project_names, available, whole)
         if source == "plugin" and value not in plugin_refs:

@@ -82,78 +82,45 @@ Use the local machine. Open a separate tab for the Codex lead, plan issue #42, a
 
 ### Default task stages
 
-A **stage** groups related steps under one name in status reports. Setup shows who performs each step and suggests matching skills or commands from your project and your own collection. When nothing fits, the foreman drafts a short prompt using your project guides and confirmed commands. The step's required evidence stays the same.
+| Stage | Owner | Result |
+| --- | --- | --- |
+| Triage | Foreman | Chooses the Builder roles, approval needs, and Tester timing before the Lead starts. |
+| Plan | Lead | Work breakdown and test scenario. Complex tasks include a dependency graph. |
+| Build | Lead | Implementation, related tests, and commits. |
+| Verify | Lead | Focused tests and a smoke test with evidence from the scenario. |
+| Review | Pair reviewer and Lead | The reviewer reports findings. The Lead fixes them and asks for a recheck. |
+| Finalize | Lead | A pull request with **How to test**, expected results, and links to evidence. |
+| Test | Redteam reviewer and Tester | Redteam checks the PR. Tester independently runs the user scenario on the selected version. |
 
-The **foreman** starts a **lead agent** in its own clone and checks the evidence it submits. When the pull request is ready, the foreman starts the verification steps enabled for that task.
-
-- **`plan`** — The **foreman** checks the issue labels and scope, records its importance, and selects how to run the lead. The **lead** writes the work items and a user scenario. Large or complex tasks also get a dependency graph. When your approval is required, the lead waits before building.
-- **`build`** — The **lead** implements, tests, and commits each work item.
-- **`verify`** — The **lead** runs focused tests and a smoke test, then tries the user scenario in a fresh clone.
-- **Code review** (`review`) — The **lead** asks the **pair reviewer**, “Is the code correct?” The lead fixes any problems, and the reviewer checks the fixes.
-- **`finalize`** — The **lead** rebases and opens a draft pull request. When the checks pass, the lead marks it ready and tells the foreman.
-- **`test`** — By default, the **foreman** starts a reviewer and a QA agent in parallel. Both report back to the foreman.
-  - **Redteam review.** The reviewer looks for cases where the finished change fails to meet the issue's requirements.
-  - **QA** runs the configured test suite and repeats the user scenario when present.
-
-For trivial changes such as typo fixes, the lead skips pair review and the user scenario. If verification finds a defect, the foreman sends the findings to the lead. If work needs your decision, the foreman asks you.
-
-During setup you can regroup steps into stages and choose when each step runs. To run Redteam review only for high-difficulty tasks, tell the foreman.
-
-```text
-Run QA on every task. Run Redteam review only on high-difficulty tasks.
-```
-
-The foreman saves the workflow you confirm and uses it when you assign a task.
+Setup matches skills to each step's job. Foreman writes a short instruction
+when no skill fits.
 
 ### Default task flow by role
 
 ```text
-  User             Foreman              Lead         Pair reviewer   Redteam reviewer      QA
-    │ Delegate issue  │                   │                │                 │              │
-    ├────────────────▶│                   │                │                 │              │
-   Foreman records importance and chooses a pane or prompt mode before starting the lead.
-    │                 │    Start lead     │                │                 │              │
-    │                 ├──────────────────▶│                │                 │              │
-   Foreman checks progress and evidence as the lead works.
-── plan. Lead breaks down the task and writes a user scenario ───────────────────────────────
-   Lead adds an implementation graph for large or complex tasks.
-   When your plan approval is required
-    │                 │    Submit plan    │                │                 │              │
-    │                 │◀┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┤                │                 │              │
-    │◀┄┄ Plan approval ┤                   │                │                 │              │
-    ├┄┄ Decision ┄┄┄┄▶│    Relay decision │                │                 │              │
-    │                 ├┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄▶│                │                 │              │
-── build. Lead implements, tests, and commits ───────────────────────────────────────────────
-── verify. Lead runs focused tests and tries the user scenario ──────────────────────────────
-── review. Lead requests a pair review when enabled ─────────────────────────────────────────
-    │                 │                   │  Review diff   │                 │              │
-    │                 │                   ├───────────────▶│                 │              │
-    │                 │                   │    Findings    │                 │              │
-    │                 │                   │◀┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┤                 │              │
-   Lead fixes the findings and asks the same reviewer to recheck.
-    │                 │                   │ Recheck fixes  │                 │              │
-    │                 │                   ├───────────────▶│                 │              │
-    │                 │                   │    Verdict     │                 │              │
-    │                 │                   │◀┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┤                 │              │
-── finalize. Lead prepares the pull request and runs the required checks ────────────────────
-    │                 │     PR ready      │                │                 │              │
-    │                 │◀┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┤                │                 │              │
-── test. Foreman checks readiness and starts the enabled checks in parallel ─────────────────
-    │                 │          Check the change against the issue          │              │
-    │                 ├───────────────────┼────────────────┼────────────────▶│              │
-    │                 │                    Run tests and the user scenario   │              │
-    │                 ├───────────────────┼────────────────┼─────────────────┼─────────────▶│
-    │                 │             Review findings and verdict              │              │
-    │                 │◀┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┼┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┼┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┤              │
-    │                 │                   │  Test results and verdict        │              │
-    │                 │◀┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┼┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┼┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┼┄┄┄┄┄┄┄┄┄┄┄┄┄┄┤
-── Result ───────────────────────────────────────────────────────────────────────────────────
-   If changes are needed
-    │                 │   Send findings   │                │                 │              │
-    │                 ├──────────────────▶│                │                 │              │
-    │  Report status  │                   │                │                 │              │
-    │◀┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┤                   │                │                 │              │
+Foreman   Register → triage → brief the Lead
+── plan. Lead defines the work and scenario
+── build. Lead implements, tests, and commits
+── verify. Lead records the test evidence
+── review. Pair reviewer reports findings and Lead fixes them
+── finalize. Lead opens the PR and publishes How to test
+── test. Redteam reviewer checks the PR
+   Before merge   Tester checks the PR version → fix and retest on the same PR → CI and merge
+   After merge    CI and merge → staging deployment → Tester checks the deployed version
+                  A defect opens an issue → a new fix PR → Tester verifies the fix
 ```
+
+Before-merge QA is the default. A project with verified staging can enable
+after-merge QA for eligible tasks. Foreman records the route per task and
+checks that the PR meets its merge conditions.
+
+```text
+During triage, choose whether Tester should check the PR before merge or
+the deployed main commit after merge. Show the route and its reason in
+the brief. Put the test steps and expected results in the pull request.
+```
+
+[Set up Tester routing](setup/loop.md#tester-routing) · [Tester skill](skills/assign-tester/SKILL.md)
 
 ## Run a task
 
