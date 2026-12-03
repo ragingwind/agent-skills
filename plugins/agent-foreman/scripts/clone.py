@@ -355,7 +355,7 @@ def archive(label, key, task, dest, saved=None, repo=None):
         want = sorted(os.path.relpath(os.path.join(d, n), root) for d, _, ns in os.walk(root) for n in ns)
     else:
         from config import machine_target, project_machines
-        target = machine_target(project_machines(repo) if saved is None else saved, label)
+        target = machine_target(project_machines(repo, machine=label) if saved is None else saved, label)
         quoted = src.replace("~/", "$HOME/", 1)
         listing = subprocess.run(["ssh", "-o", "BatchMode=yes", target, f'cd "{quoted}" && find . -type f'],
                                  capture_output=True, text=True)
@@ -408,7 +408,7 @@ def main(argv):
     args.machine = args.machine or "local"
 
     def catalog():
-        return project_machines(args.project) if args.machine != "local" else {}
+        return project_machines(args.project, machine=args.machine) if args.machine != "local" else {}
 
     if args.command == "check":
         if not args.path:
@@ -419,7 +419,7 @@ def main(argv):
             return bad("trust needs the clone's path and --pane")
         if args.timeout < 1:
             return bad("--timeout must be at least 1")
-        if args.project and terminal_settings(load(args.project)).get("backend") == "rex":
+        if args.project and terminal_settings(load(args.project), args.machine).get("backend") == "rex":
             return bad("use terminal.py trust for a Rex task")
         import adapters
         if args.kind not in adapters.KINDS:

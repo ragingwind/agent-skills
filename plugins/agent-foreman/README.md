@@ -68,7 +68,7 @@ The foreman reads your project guides, skills, and test commands. You confirm th
 Use our review skill for code review. For verification, draft a short prompt using the test commands in our project guide. Show me the workflow before saving.
 ```
 
-Interactive leads use Herdr by default. To use an existing Rex server, name it during setup. For a remote checkout, provide the SSH host that holds the checkout and task files. See [terminal settings](setup/project.md#interactive-terminal).
+Interactive leads use Herdr by default. During setup you can select Rex for the whole project or for individual machines. For each remote Rex machine, provide its Rex server and the SSH host that holds its checkout and task files. See [terminal settings](setup/project.md#interactive-terminal).
 
 ```text
 Use Rex for interactive leads. Our builder uses Rex server rex-builder and SSH host builder-ssh. Show me the project settings before saving.

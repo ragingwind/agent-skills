@@ -80,12 +80,34 @@ class Terminal(unittest.TestCase):
         self.call("close")
         config_path = Path(config.project_path("o/r"))
         cfg = json.loads(config_path.read_text())
-        cfg["terminal"]["server"] = "different-server"
+        cfg["terminal"] = {"backend": "rex", "backends": {"local": "herdr"}}
         config_path.write_text(json.dumps(cfg))
         resumed = self.call("resume")
+        self.assertEqual(resumed["backend"], "rex")
         self.assertEqual(resumed["server"], self.ref["server"])
         self.assertEqual(resumed["session_id"], self.ref["session_id"])
         self.assertNotEqual(resumed["launch_id"], self.launch)
+
+    def test_start_records_the_selected_machine_backend_and_ssh_target(self):
+        self.call("close")
+        cfg = {"repo": "o/r", "machines": {"local": "/r", "worker": "/r"}}
+        path = config.project_path("o/r")
+        for local, remote in [("rex", "herdr"), ("herdr", "rex")]:
+            with self.subTest(local=local, remote=remote):
+                rex_machine = "local" if local == "rex" else "worker"
+                config.write_json(path, {**cfg, "terminal": {"backend": remote, "backends": {"local": local},
+                                                              "servers": {rex_machine: "rex-server"}},
+                                         "ssh_targets": {"worker": "rex-ssh"} if remote == "rex" else {}})
+                ref = self.call("start", *self.start_args)
+                self.assertEqual(ref["backend"], local)
+                self.assertEqual(self.adapter.open_terminal.call_args.args[0], "rex-server" if local == "rex" else "local")
+                self.call("close")
+                with patch.object(config, "herdr_machines", return_value={"worker": {"target": "herdr-ssh", "enabled": True}}), \
+                        patch.object(terminal, "sync_worker"):
+                    ref = self.call("start", *self.start_args[2:], "--machine", "worker")
+                self.assertEqual((ref["backend"], ref["ssh_target"]), (remote, remote + "-ssh"))
+                self.assertEqual(self.adapter.open_terminal.call_args.args[0], "rex-server" if remote == "rex" else "worker")
+                self.call("close")
 
     def test_lost_start_acknowledgement_requires_reconciliation(self):
         self.call("close")

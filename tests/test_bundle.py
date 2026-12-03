@@ -183,6 +183,18 @@ class Bundle(unittest.TestCase):
         probe.assert_called_once_with("r1", "~/src/r", expected)
         self.assertEqual(push.call_args.args[0], "build-r1")
 
+    def test_mixed_project_pushes_to_the_herdr_machine(self):
+        self.home.write("state/agent-foreman/projects/o-r/project.json",
+                        {"repo": "o/r", "machines": {"local": "/r", "worker": "/r"},
+                         "terminal": {"backends": {"local": "rex"}, "servers": {"local": "socket"}}})
+        catalog = {"worker": {"target": "herdr-ssh", "enabled": True}}
+        with mock.patch("config.herdr_machines", return_value=catalog), \
+                mock.patch("loop.project_skill_names", return_value=[]) as probe, \
+                mock.patch.object(bundle, "push_remote", return_value=("/cache/bundles/id", "uploaded")) as push:
+            self.assertEqual(bundle.main(["push", "worker", "--project", "o/r"]), 0)
+            probe.assert_called_once_with("worker", "/r", catalog)
+            self.assertEqual(push.call_args.args[0], "herdr-ssh")
+
     def test_bad_arguments(self):
         for argv in (["push", "--project", "o/r"], ["build", "--project", "bad"]):
             with self.assertRaises(SystemExit) as e:

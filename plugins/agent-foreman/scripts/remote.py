@@ -53,7 +53,7 @@ def main(argv):
     if args.machine == LOCAL:
         return subprocess.run(command, cwd=args.cwd).returncode
     try:
-        target = machine_target(project_machines(args.project), args.machine)
+        target = machine_target(project_machines(args.project, machine=args.machine), args.machine)
     except ValueError as e:
         print(f"remote.py: {e}", file=sys.stderr)
         return 2

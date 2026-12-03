@@ -883,7 +883,6 @@ def validate(cfg, saved=None, skills=None, project=False):
         if not isinstance(hosts, dict) or not hosts:
             problems.append("project: machines must name at least one machine and the project path there")
             hosts = {}
-        backend = terminal_settings(cfg).get("backend")
         problems += terminal_problems(cfg, hosts)
         targets = cfg.get("ssh_targets", {})
         if not isinstance(targets, dict):
@@ -899,6 +898,7 @@ def validate(cfg, saved=None, skills=None, project=False):
                 problems.append(f"project: machine {label}: project path must start with / or ~")
             if label == LOCAL:
                 continue
+            backend = terminal_settings(cfg, label).get("backend")
             if backend == "rex":
                 if label not in targets:
                     problems.append(f"project: machine {label} needs an entry in ssh_targets")
@@ -931,7 +931,10 @@ def terminal_settings(cfg, machine=LOCAL):
     item = cfg.get("terminal", {})
     if not isinstance(item, dict):
         return {}
-    backend = item.get("backend", "herdr")
+    overrides = item.get("backends", {})
+    if not isinstance(overrides, dict):
+        return {}
+    backend = overrides.get(machine, item.get("backend", "herdr"))
     if backend != "rex":
         return {"backend": backend}
     hosts = cfg.get("machines")
@@ -947,15 +950,23 @@ def valid_rex_server(server):
 
 def terminal_problems(cfg, hosts):
     terminal = cfg.get("terminal", {})
-    if not isinstance(terminal, dict) or terminal.keys() - {"backend", "server", "servers"}:
-        return ["project: terminal may only name backend, server and servers"]
+    if not isinstance(terminal, dict) or terminal.keys() - {"backend", "backends", "server", "servers"}:
+        return ["project: terminal may only name backend, backends, server and servers"]
     backend = terminal.get("backend", "herdr")
     if backend not in ("herdr", "rex"):
         return ["project: terminal.backend must be herdr or rex"]
-    if backend == "herdr":
-        return ["project: terminal.server and terminal.servers are only used by Rex"] if (
-            terminal.keys() & {"server", "servers"}) else []
+    overrides = terminal.get("backends", {})
+    if not isinstance(overrides, dict):
+        return ["project: terminal.backends must map machine labels to herdr or rex"]
     problems = []
+    for machine, selected in overrides.items():
+        if machine not in hosts:
+            problems.append(f"project: terminal.backends: {machine} must name a machine in machines")
+        if selected not in ("herdr", "rex"):
+            problems.append(f"project: terminal.backends.{machine} must be herdr or rex")
+    rex_hosts = {machine for machine in hosts if terminal_settings(cfg, machine).get("backend") == "rex"}
+    if not rex_hosts and terminal.keys() & {"server", "servers"}:
+        return [*problems, "project: terminal.server and terminal.servers are only used by Rex"]
     if "server" in terminal and not valid_rex_server(terminal["server"]):
         problems.append("project: terminal.server must be a Rex server selector")
     servers = terminal.get("servers", {})
@@ -964,9 +975,11 @@ def terminal_problems(cfg, hosts):
     for machine, server in servers.items():
         if machine not in hosts:
             problems.append(f"project: terminal.servers: {machine} must name a machine in machines")
+        elif machine not in rex_hosts:
+            problems.append(f"project: terminal.servers.{machine} requires the Rex backend")
         elif not valid_rex_server(server):
             problems.append(f"project: terminal.servers: {machine} must name a Rex server")
-    for machine in hosts:
+    for machine in sorted(rex_hosts):
         if valid_rex_server(terminal_settings(cfg, machine)["server"]):
             continue
         setting = f"terminal.servers.{machine}" if machine != LOCAL and len(hosts) > 1 else "terminal.server"
@@ -978,18 +991,33 @@ def valid_ssh_target(target):
     return isinstance(target, str) and SSH_TARGET.fullmatch(target) is not None
 
 
-def project_machines(repo=None, *, cfg=None):
-    """SSH targets for this project's backend, or the legacy Herdr catalog."""
+def project_machines(repo=None, *, cfg=None, machine=None):
+    """Resolve SSH targets from each machine's backend, or list the legacy catalog."""
     cfg = cfg if cfg is not None else load(repo) if repo else {}
-    backend = terminal_settings(cfg).get("backend")
-    if backend == "herdr":
-        return herdr_machines()
-    remotes = cfg.get("machines")
-    targets = cfg.get("ssh_targets")
-    if backend != "rex" or not isinstance(remotes, dict) or not isinstance(targets, dict):
+    terminal = cfg.get("terminal", {})
+    if not isinstance(terminal, dict):
         return {}
-    return {label: {"target": targets[label], "enabled": True} for label in remotes
-            if label != LOCAL and valid_ssh_target(targets.get(label))}
+    if terminal.get("backends", {}) == {} and terminal.get("backend", "herdr") == "herdr":
+        return herdr_machines()
+    hosts = cfg.get("machines", {})
+    if not isinstance(hosts, dict) or (machine is not None and machine not in hosts):
+        return {}
+    labels = hosts if machine is None else [machine]
+    targets = cfg.get("ssh_targets", {})
+    catalog = None
+    result = {}
+    for label in labels:
+        if label == LOCAL:
+            continue
+        backend = terminal_settings(cfg, label).get("backend")
+        if backend == "herdr":
+            if catalog is None:
+                catalog = herdr_machines()
+            if label in catalog:
+                result[label] = catalog[label]
+        elif backend == "rex" and isinstance(targets, dict) and valid_ssh_target(targets.get(label)):
+            result[label] = {"target": targets[label], "enabled": True}
+    return result
 
 
 def settings_machines(cfg):
@@ -1049,7 +1077,7 @@ def machine_state(label, path, repo, cfg, machines=None):
     if label == LOCAL:
         argv = [sys.executable, "-c", MACHINE_PROBE, *args]
     else:
-        machines = project_machines(cfg=cfg) if machines is None else machines
+        machines = project_machines(cfg=cfg, machine=label) if machines is None else machines
         argv = remote_argv(machine_target(machines, label), ["python3", "-c", MACHINE_PROBE, *args])
     out = subprocess.run(argv, capture_output=True, text=True)
     if out.returncode != 0:

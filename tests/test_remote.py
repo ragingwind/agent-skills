@@ -38,6 +38,18 @@ class Remote(unittest.TestCase):
             self.assertEqual(remote.main(argv), 9)
         ssh.assert_called_once_with(remote.remote_argv("remote-r1", ["python3", "-V"], "/src dir"))
 
+    def test_rex_machine_in_mixed_project_connects_even_without_herdr(self):
+        home = TempHome()
+        self.addCleanup(home.close)
+        home.write("state/agent-foreman/projects/o-r/project.json",
+                   {"machines": {"tester": "/r", "builder": "/r"},
+                    "terminal": {"backends": {"tester": "rex"}, "servers": {"tester": "rex-server"}},
+                    "ssh_targets": {"tester": "rex-ssh"}})
+        with patch.object(config, "herdr_machines", side_effect=AssertionError("unrelated Herdr lookup")), \
+                patch.object(remote.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as ssh:
+            self.assertEqual(remote.main(["tester", "--project", "o/r", "--", "pwd"]), 0)
+        ssh.assert_called_once_with(remote.remote_argv("rex-ssh", ["pwd"]))
+
 
 if __name__ == "__main__":
     unittest.main()

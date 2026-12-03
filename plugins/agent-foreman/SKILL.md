@@ -162,7 +162,8 @@ foreman session. This session keeps the old path.
 
 Use `scripts/terminal.py` on the controller for an interactive lead. Address
 every operation with `--project <repo> --task <task>`. The task record holds
-the machine, backend, terminal IDs, launch ID and conversation alias.
+the machine, backend, terminal IDs, launch ID and conversation alias. New
+tasks use the assigned machine’s configured backend. Resume uses the saved record.
 `list --project <repo>` shows saved terminals. Use `inspect` to reconcile a
 specific terminal with its journal on startup or after a lost connection.
 An `opening` record means the server did not acknowledge the start. Check

@@ -161,7 +161,7 @@ def launch(path, args, cfg, old):
                "workspace_label": cfg["workspace"], "bundle": args.bundle, "profile": args.profile, "kind": adapters.kind_of(cfg["profiles"][args.profile]),
                "session_id": str(uuid.UUID(args.session_id)) if args.session_id else str(uuid.uuid4())}
         if machine != "local":
-            target = config.settings_machines(cfg).get(machine)
+            target = config.project_machines(cfg=cfg, machine=machine).get(machine)
             if not target or not target["enabled"]:
                 raise ValueError("remote machine is unavailable")
             ref["ssh_target"] = target["target"]

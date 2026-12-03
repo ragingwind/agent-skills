@@ -301,6 +301,18 @@ class Trust(Repo):
         self.assertEqual((out["ready"], out["answered"]), (True, False))
         self.assertEqual(self.herdr()["keys"], [])
 
+    def test_legacy_trust_checks_the_selected_machine_backend(self):
+        self.home.write("state/agent-foreman/projects/o-r/project.json",
+                        {"machines": {"local": "/r", "worker": "/r"},
+                         "terminal": {"backends": {"local": "rex"}, "servers": {"local": "socket"}}})
+        args = ["trust", self.path, "--pane", "p", "--project", "o/r"]
+        with patch("config.herdr_machines", return_value={"worker": {"target": "ssh-worker", "enabled": True}}), \
+                patch.object(clone, "trust", return_value={"ready": True}) as trust:
+            self.assertEqual(clone.main([*args, "--machine", "local"]), 2)
+            trust.assert_not_called()
+            self.assertEqual(clone.main([*args, "--machine", "worker"]), 0)
+            self.assertEqual(trust.call_args.args[0], "worker")
+
     def test_rex_trust_checks_once_and_answers_only_in_the_verified_clone(self):
         ref = {"backend": "rex", "machine": "local", "pane": "block:1"}
         backend = Mock()

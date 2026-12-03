@@ -9,10 +9,11 @@ and the project's full test command. Saved at the project's level.
   `setup` name, else the current directory's (`gh repo view --json
   nameWithOwner -q .nameWithOwner` and `git rev-parse --show-toplevel`).
   Outside a checkout and with no name, there is no guess.
-- The terminal backend and machines. For a saved project, use
-  `config.py machines --project <repo>`. For a new Herdr project use
-  `config.py machines`. For a new Rex project, use the Rex server and SSH
-  host the person supplies as described in **Interactive terminal**.
+- The machines and the backend for each. For a saved project, use
+  `config.py show --project <repo>` and `config.py machines --project <repo>`.
+  To discover Herdr remotes, use `config.py machines`. For each Rex machine,
+  use the server the person supplies and, for a remote, its SSH host.
+  See **Interactive terminal**.
 - Whether the project exists (`config.py projects`); if it does, its
   settings: `python3 <skill>/scripts/config.py show --project <repo>`.
 - For each selected machine, a guessed checkout path: this machine's
@@ -127,29 +128,48 @@ before saving. New tasks use the mode saved in their `loop.json`. Set
 
 ## Interactive terminal
 
-New pane tasks default to Herdr. To run them in Superlogical Rex, set
-`terminal.backend` to `rex` and name the server where the project's
-checkout and bundle are available. The controller needs the Rex CLI on
-PATH or the CLI distributed inside Rex.app. Verify the selected server
-is running. For a remote machine, set its SSH target for delivering the
-bundle and streaming task events. When multiple machines are configured,
-set `terminal.servers` for each remote machine.
+New pane tasks use Herdr by default. Set `terminal.backend` to choose the
+project default and `terminal.backends` to override it for a named machine.
+The keys match the labels in `machines`, including `local`. For example,
+this Mac can use Rex while every remote continues to use Herdr:
 
 ```json
 {
   "terminal": {
-    "backend": "rex",
-    "server": "unix:///absolute/path/to/local-rex.sock",
-    "servers": {"builder": "rex-builder"}
-  },
-  "ssh_targets": {"builder": "builder-ssh"}
+    "backend": "herdr",
+    "backends": {"local": "rex"},
+    "servers": {"local": "unix:///absolute/path/to/local-rex.sock"}
+  }
 }
 ```
+
+Each Rex machine needs a running server that can access its checkout and
+bundle. Put its selector in `terminal.servers.<machine>`. The existing
+`terminal.server` shorthand applies to the local machine or the only machine
+in a project. The controller uses the Rex CLI on PATH or in Rex.app.
+
+For a **remote Rex machine**, also set `ssh_targets.<machine>` to the SSH host
+that holds the task files. Remote Herdr machines use the SSH target and
+enabled status from the Herdr catalog. For example, to use Rex only on a
+remote named `tester`:
+
+```json
+{
+  "terminal": {
+    "backends": {"tester": "rex"},
+    "servers": {"tester": "rex-tester"}
+  },
+  "ssh_targets": {"tester": "tester-ssh"}
+}
+```
+
+New tasks pick up these settings at launch. An existing task resumes on
+its recorded backend and connection.
 
 Example setup prompt:
 
 ```text
-Use Rex for interactive leads. My Rex server is rex-builder and its
-checkout is on the builder SSH host. Show me the proposed machine and
-terminal settings before saving.
+Use Rex on this Mac and keep our four remote builders on Herdr. Use the
+local Rex socket I provide. Show me the proposed settings and dry-run
+result before saving.
 ```

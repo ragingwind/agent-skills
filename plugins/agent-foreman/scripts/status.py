@@ -418,7 +418,7 @@ def main(argv):
     cfg = load(args.project)
     stall = args.stall if args.stall is not None else cfg["ops"]["stall_minutes"]
     machines = [args.machine] if args.machine else list(cfg.get("machines", {}))
-    saved = project_machines(cfg=cfg) if any(m != LOCAL for m in machines) else {}
+    saved = project_machines(cfg=cfg, machine=args.machine) if any(m != LOCAL for m in machines) else {}
     floor = cfg["ops"]["disk_min_free_gb"]
     report, disk, failed = {}, {}, []
     for label in machines:

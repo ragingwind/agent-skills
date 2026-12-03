@@ -148,6 +148,43 @@ class Problems(unittest.TestCase):
             self.assertIn("project: ssh_targets: worker must be an SSH host name or alias",
                           config.validate(bad, project=True))
 
+    def test_mixed_backends_validate_against_their_own_catalogs(self):
+        cfg = config.merge(self.cfg, {
+            "repo": "o/r", "workspace": "r", "machines": {"local": "/r", "worker": "/r", "tester": "/r"},
+            "terminal": {"backends": {"local": "rex", "tester": "rex"},
+                         "servers": {"local": "local-socket", "tester": "rex-tester"}},
+            "ssh_targets": {"tester": "ssh-tester"},
+        })
+        worker = {"target": "ssh-worker", "enabled": True}
+        catalog = {"worker": worker, "tester": {"target": "wrong-host", "enabled": False}}
+        with mock.patch.object(config, "herdr_machines", return_value=catalog) as lookup:
+            saved = config.settings_machines(cfg)
+            lookup.assert_called_once_with()
+        self.assertEqual(saved, {"worker": worker, "tester": {"target": "ssh-tester", "enabled": True}})
+        self.assertEqual(config.validate(cfg, saved=saved, project=True), [])
+        self.assertEqual(config.terminal_settings(cfg, "local"), {"backend": "rex", "server": "local-socket"})
+        self.assertEqual(config.terminal_settings(cfg, "worker"), {"backend": "herdr"})
+        del saved["worker"]
+        self.assertTrue(any("worker is not a saved herdr machine" in s for s in config.validate(cfg, saved=saved, project=True)))
+        saved["worker"] = {**worker, "enabled": False}
+        self.assertIn("project: machine worker is disabled in herdr", config.validate(cfg, saved=saved, project=True))
+        del cfg["terminal"]["servers"]["tester"]
+        self.assertIn("project: machine tester needs a Rex server in terminal.servers.tester",
+                      config.validate(cfg, saved=saved, project=True))
+
+    def test_rejects_bad_machine_overrides_and_servers_for_herdr(self):
+        base = {"repo": "o/r", "workspace": "r", "machines": {"local": "/r", "worker": "/r"}}
+        for overrides, reason in [
+            ([], "terminal.backends must map"),
+            ({"ghost": "rex"}, "ghost must name a machine"),
+            ({"local": "unknown"}, "terminal.backends.local must be herdr or rex"),
+            ({"local": "rex"}, "terminal.servers.worker requires the Rex backend"),
+        ]:
+            with self.subTest(overrides=overrides):
+                problems = self.problems({**base, "terminal": {"backends": overrides,
+                                          "servers": {"local": "socket", "worker": "unexpected"}}}, project=True)
+                self.assertTrue(any(reason in s for s in problems), problems)
+
     def problems(self, over, project=False, skills=None):
         return config.validate(config.merge(self.cfg, over), saved=MACHINES, skills=skills, project=project)
 

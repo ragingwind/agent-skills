@@ -84,8 +84,8 @@ class RexTerminalJourney(unittest.TestCase):
         self.env["PATH"] = str(binaries) + os.pathsep + self.env["PATH"]
         with patch.dict(os.environ, self.env):
             config.write_json(config.project_path(PROJECT), {
-                "machines": {"local": [1, 1]}, "workspace": "Isolated Foreman smoke",
-                "terminal": {"backend": "rex", "server": self.address},
+                "machines": {"local": str(root), "builder": "/src/example"}, "workspace": "Isolated Foreman smoke",
+                "terminal": {"backends": {"local": "rex"}, "servers": {"local": self.address}},
             })
             files = bundle.contents(config.load(PROJECT), {})
         self.bundle = root / "bundle"
@@ -134,7 +134,7 @@ class RexTerminalJourney(unittest.TestCase):
 
     def test_real_server_with_offline_hooks(self):
         ref = self.start()
-        self.assertEqual(ref["state"], "open")
+        self.assertEqual((ref["state"], ref["backend"], ref["server"]), ("open", "rex", self.address))
         ready = self.run_cli("wait", "--until", "ready", "--timeout", "5")
         self.assertEqual(ready["state"], "ready")
 

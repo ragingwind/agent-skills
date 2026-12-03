@@ -101,7 +101,8 @@ candidate.
 
 ### Terminal command layer
 
-Foreman controls the interactive lead with `scripts/terminal.py`. The
+Foreman controls the interactive lead with `scripts/terminal.py`. A new
+lead takes its machine’s backend override or the project default. The
 controller stores its backend, server, machine, terminal IDs, launch ID
 and session alias under the project's `terminals/<task>.json`. The task
 machine receives a copy for stage labels. Pair, Redteam and QA continue

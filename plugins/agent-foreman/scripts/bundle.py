@@ -242,7 +242,7 @@ def main(argv):
     machines = None
     project_names = []
     if machine in hosts:
-        machines = project_machines(cfg=cfg) if machine != LOCAL else {}
+        machines = project_machines(cfg=cfg, machine=machine) if machine != LOCAL else {}
         try:
             project_names = loops.project_skill_names(machine, hosts[machine], machines)
         except (ValueError, RuntimeError) as e:
@@ -257,7 +257,7 @@ def main(argv):
         out.update(machine=LOCAL, path=path, status=status, cache=cache_dir())
     else:
         try:
-            target = machine_target(project_machines(cfg=cfg) if machines is None else machines, machine)
+            target = machine_target(project_machines(cfg=cfg, machine=machine) if machines is None else machines, machine)
         except ValueError as e:
             fail(2, str(e))
         path, status = push_remote(target, bundle_hash, files)

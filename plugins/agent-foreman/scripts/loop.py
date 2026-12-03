@@ -974,7 +974,7 @@ def _cli(argv):
             return EXIT_SETUP_NEEDED
         try:
             project_names = project_skill_names(args.machine, machines[args.machine],
-                                                None if args.machine == "local" else project_machines(cfg=cfg))
+                                                None if args.machine == "local" else project_machines(cfg=cfg, machine=args.machine))
         except (ValueError, RuntimeError) as e:
             print(f"loop.py: cannot list the project's skills on {args.machine}: {e}", file=sys.stderr)
             return 1
