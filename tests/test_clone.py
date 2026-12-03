@@ -3,8 +3,11 @@ import os
 import subprocess
 import sys
 import unittest
+from unittest.mock import Mock, patch
 
 from helpers import SCRIPTS, TempHome, run
+
+import clone
 
 G = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
 
@@ -297,6 +300,33 @@ class Trust(Repo):
         self.assertEqual(code, 0, err)
         self.assertEqual((out["ready"], out["answered"]), (True, False))
         self.assertEqual(self.herdr()["keys"], [])
+
+    def test_rex_trust_checks_once_and_answers_only_in_the_verified_clone(self):
+        ref = {"backend": "rex", "machine": "local", "pane": "block:1"}
+        backend = Mock()
+        backend.inspect_terminal.return_value = {"state": "running", "cwd": self.path}
+        backend.read_visible.return_value = ("Trust this folder?\n› 1. Trust and continue\n"
+                                             "2. Back to Agent Command Center\nenter continue · esc back")
+        with patch.dict(os.environ, self.env), patch("terminal.backend", return_value=backend), \
+                patch("clone.time.sleep", side_effect=AssertionError("cannot poll Rex")):
+            got = clone.trust("local", ref["pane"], self.path, "codex", 90, ref=ref)
+            self.assertEqual(got, {"ready": False, "answered": True, "waiting": True})
+            backend.inspect_terminal.assert_called_once_with(ref)
+            backend.read_visible.assert_called_once_with(ref)
+            backend.key.assert_called_once_with(ref, "Enter")
+            backend.key.reset_mock()
+            dialog = backend.read_visible.return_value
+            backend.read_visible.return_value += "\nWould you like to run the following command?"
+            self.assertFalse(clone.trust("local", ref["pane"], self.path, "codex", 90, ref=ref)["answered"])
+            backend.read_visible.return_value = dialog.replace("› 1.", "1.").replace("2. Back", "› 2. Back")
+            self.assertFalse(clone.trust("local", ref["pane"], self.path, "codex", 90, ref=ref)["answered"])
+            backend.read_visible.return_value = dialog
+            for wrong in ("/not-the-task", ""):
+                backend.inspect_terminal.return_value = {"state": "running", "cwd": wrong}
+                got = clone.trust("local", ref["pane"], self.path, "codex", 90, ref=ref)
+                self.assertFalse(got["answered"])
+                self.assertIn("goes to the person", got["error"])
+            backend.key.assert_not_called()
 
     def test_never_answers_for_a_folder_it_did_not_make(self):
         self.screens([ASKING], then=[READY])

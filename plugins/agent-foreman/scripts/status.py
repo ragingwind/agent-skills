@@ -24,8 +24,8 @@ end the foreman's step itself by mistake. It does not stop one that passes
 --file on purpose; the foreman's log catches that (SKILL.md, Merge gate). It prints what to do next: at `start`, the step
 itself; at `end`, the step the outcome leads to, which it also records as
 `to`. An `end` line whose outcome leads to `stop` is a stop point. At a
-`start` line written to AF_STATUS_FILE, it renames the agent's herdr tab to
-the stage's label (when HERDR_TAB_ID is set).
+`start` line written to AF_STATUS_FILE, it uses the task's terminal reference
+to apply the stage's tab label. Older Herdr tasks use HERDR_TAB_ID.
 
 Usage:
   status.py dir --project OWNER/REPO --task TASK
@@ -171,9 +171,39 @@ def active_round(rows, step):
             return row["round"]
     return None
 
-def rename_tab(label):
+def rename_tab(label, status_path):
+    if not label:
+        return
+    path = os.path.join(os.path.dirname(status_path), "terminal.json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            ref = json.load(f)
+    except FileNotFoundError:
+        pass
+    except (OSError, ValueError) as e:
+        print(f"status.py: cannot read the task's terminal reference: {e}", file=sys.stderr)
+        return
+    else:
+        try:
+            from terminal import backend
+            if not isinstance(ref, dict) or not ref.get("tab"):
+                raise ValueError("terminal.json needs a tab")
+            if not ref.get("launch_id") or ref["launch_id"] != os.environ.get("AF_LAUNCH_ID"):
+                raise ValueError("this status update is outside the saved launch")
+            if ref["backend"] == "rex":
+                backend(ref).rename_on_host(ref, label)
+            elif ref["backend"] == "herdr" and os.environ.get("HERDR_TAB_ID") == ref["tab"]:
+                # Use the lead's native connection on the task machine.
+                local = {**ref, "machine": "local", "session": os.environ.get("HERDR_SESSION"),
+                         "socket": os.environ.get("HERDR_SOCKET_PATH")}
+                backend(local).rename(local, label)
+            else:
+                raise ValueError("this process is outside the saved terminal")
+        except (OSError, ValueError, RuntimeError, KeyError) as e:
+            print(f"status.py: cannot rename the task tab: {e}", file=sys.stderr)
+        return
     tab = os.environ.get("HERDR_TAB_ID")
-    if tab and label:
+    if tab:
         subprocess.run(["herdr", "tab", "rename", tab, label], capture_output=True)
 
 
@@ -254,9 +284,8 @@ def read_machine(label, repo, saved):
     if label == LOCAL:
         argv = [sys.executable, "-c", READER, root]
     else:
-        if label not in saved:
-            raise ValueError(f"{label} is not a saved herdr machine")
-        argv = ["ssh", "-o", "BatchMode=yes", saved[label]["target"],
+        from config import machine_target
+        argv = ["ssh", "-o", "BatchMode=yes", machine_target(saved, label),
                 "python3 -c " + shlex.quote(READER) + " " + shlex.quote(root)]
     out = subprocess.run(argv, capture_output=True, text=True)
     if out.returncode != 0:
@@ -355,7 +384,7 @@ def main(argv):
         if entry is not None:
             if args.event == "start":
                 if not args.file:
-                    rename_tab(entry.get("label", "").replace("<N>", str(args.round or 1)))
+                    rename_tab(entry.get("label", "").replace("<N>", str(args.round or 1)), path)
                 print("now: " + describe(task_loop, entry["id"]))
             elif args.event == "end":
                 target_step = step_of(task_loop, target)
@@ -385,11 +414,11 @@ def main(argv):
     if not args.project:
         print("status.py: read needs --project", file=sys.stderr)
         return 2
-    from config import herdr_machines, load
+    from config import project_machines, load
     cfg = load(args.project)
     stall = args.stall if args.stall is not None else cfg["ops"]["stall_minutes"]
     machines = [args.machine] if args.machine else list(cfg.get("machines", {}))
-    saved = herdr_machines() if any(m != LOCAL for m in machines) else {}
+    saved = project_machines(cfg=cfg) if any(m != LOCAL for m in machines) else {}
     floor = cfg["ops"]["disk_min_free_gb"]
     report, disk, failed = {}, {}, []
     for label in machines:

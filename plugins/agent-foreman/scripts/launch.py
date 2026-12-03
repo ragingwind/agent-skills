@@ -105,6 +105,7 @@ def prepare_adapter(adapter, bundle, kind):
 def main():
     parser = argparse.ArgumentParser(description="Start a coding agent from a agent-foreman profile.")
     parser.add_argument("profile", help="the profile to run on (config.py tier picks it)")
+    parser.add_argument("--launch-id", type=uuid.UUID, help="interactive terminal launch UUID for lifecycle hooks")
     parser.add_argument("--name", help="session name")
     parser.add_argument("--session-id", help="session id (a UUID) the foreman chose, so it can find the transcript")
     parser.add_argument("--resume", metavar="UUID", help="continue that session, with its conversation")
@@ -124,7 +125,9 @@ def main():
     parser.add_argument("--step", help="with --role: the workflow step this run belongs to")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
-    if args.initial_prompt is not None and (args.print_mode or args.resume or not args.initial_prompt.strip()):
+    if args.launch_id and (args.print_mode or not args.task_dir):
+        fail(2, "--launch-id requires an interactive task folder")
+    if args.initial_prompt is not None and (args.print_mode or (args.resume and not args.launch_id) or not args.initial_prompt.strip()):
         fail(2, "--initial-prompt needs nonempty text and starts a new interactive session")
     if args.resume and ((args.print_mode and not args.managed_turn) or args.session_id):
         fail(2, "--resume continues a pane agent's session; it goes with neither --print nor --session-id")
@@ -220,7 +223,7 @@ def main():
     clear = set(clear) | set(STATUS_VARS)
     if status:
         env.update(AF_STATUS_FILE=os.path.abspath(os.path.expanduser(status)), AF_AGENT=args.name or profile_name,
-                   AF_LAUNCH_ID=uuid.uuid4().hex)
+                   AF_LAUNCH_ID=(args.launch_id or uuid.uuid4()).hex)
         clear -= {"AF_STATUS_FILE", "AF_AGENT", "AF_LAUNCH_ID"}
     if task_dir:
         env["AF_TASK_DIR"] = task_dir

@@ -400,18 +400,15 @@ def project_skill_names(label, path, saved=None):
         names |= {e[:-3] for e in (os.listdir(commands_dir) if os.path.isdir(commands_dir) else [])
                   if e.endswith(".md") and os.path.isfile(os.path.join(commands_dir, e))}
         return sorted(names)
-    if saved is None:
-        from config import herdr_machines
-        saved = herdr_machines()
-    if label not in saved:
-        raise ValueError(f"{label} is not a saved herdr machine")
+    from config import machine_target, project_machines
+    target = machine_target(project_machines() if saved is None else saved, label)
     probe = (f'cd {shell_path(path)} 2>/dev/null || exit 0; '
              'for d in .claude/skills/*/ .agents/skills/*/; do '
              'test -f "$d/SKILL.md" || continue; name=$(basename "$d"); '
              'test "$name" = agent-foreman || printf "%s\\n" "$name"; done; '
              'for f in .claude/commands/*.md; do test -f "$f" && basename "$f" .md; done; true')
     # Under sh, whatever the login shell is: zsh stops at a pattern that matches nothing.
-    out = subprocess.run(["ssh", "-o", "BatchMode=yes", saved[label]["target"], "sh -c " + shlex.quote(probe)],
+    out = subprocess.run(["ssh", "-o", "BatchMode=yes", target, "sh -c " + shlex.quote(probe)],
                          capture_output=True, text=True)
     if out.returncode != 0:
         raise RuntimeError(f"{label}: {out.stderr.strip()[:300]}")
@@ -906,7 +903,7 @@ def _cli(argv):
         return post_cli(args)
 
     import adapters
-    from config import (EXIT_SETUP_NEEDED, REPO, herdr_machines, lead_profile, load, local_skills, plugin_dirs,
+    from config import (EXIT_SETUP_NEEDED, REPO, project_machines, lead_profile, load, local_skills, plugin_dirs,
                         plugin_list, role_candidates, whole_plugins)
     kind = args.agent or adapters.DEFAULT
     if kind not in adapters.KINDS:
@@ -977,7 +974,7 @@ def _cli(argv):
             return EXIT_SETUP_NEEDED
         try:
             project_names = project_skill_names(args.machine, machines[args.machine],
-                                                None if args.machine == "local" else herdr_machines())
+                                                None if args.machine == "local" else project_machines(cfg=cfg))
         except (ValueError, RuntimeError) as e:
             print(f"loop.py: cannot list the project's skills on {args.machine}: {e}", file=sys.stderr)
             return 1

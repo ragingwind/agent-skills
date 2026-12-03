@@ -187,6 +187,19 @@ class Note(unittest.TestCase):
         with open(calls) as f:
             self.assertEqual(f.read().splitlines(), ["tab rename wA:t2 7 verify 2"])
 
+    def test_stage_renames_the_tab_from_a_saved_rex_reference(self):
+        self.home.write("loop.json", {"work": [{"id": "verify", "stage": "verify", "label": "7 verify <N>",
+                                                "actor": "lead", "does": "x", "skills": [], "next": {"done": "stop"}}]})
+        ref = {"launch_id": "test-launch", "backend": "rex", "server": "worker", "machine": "r1", "tab": "window:7", "pane": "block:8"}
+        self.home.write("terminal.json", ref)
+        with patch.dict(os.environ, {"AF_STATUS_FILE": self.file, "HERDR_TAB_ID": "wrong", "REX_BLOCK": ref["pane"], "AF_LAUNCH_ID": ref["launch_id"]}), \
+                patch("terminal.backend") as get_backend, \
+                patch.object(status.subprocess, "run", side_effect=AssertionError("legacy Herdr call")):
+            self.assertEqual(status.main(["note", "--stage", "verify", "--event", "start", "--round", "2"]), 0)
+            get_backend.assert_called_once_with(ref)
+            get_backend.return_value.rename_on_host.assert_called_once_with(ref, "7 verify 2")
+            get_backend.return_value.rename.assert_not_called()
+
 
 def row(minutes_ago, now, **fields):
     t = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - minutes_ago * 60))

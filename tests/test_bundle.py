@@ -165,11 +165,23 @@ class Bundle(unittest.TestCase):
 
     def test_unknown_or_disabled_machine(self):
         machines = {"off": {"target": "h", "enabled": False}}
-        with mock.patch.object(bundle, "herdr_machines", return_value=machines):
+        with mock.patch.object(bundle, "project_machines", return_value=machines):
             for label in ("ghost", "off"):
                 with self.assertRaises(SystemExit) as e:
                     bundle.main(["push", label, "--project", "o/r"])
                 self.assertEqual(e.exception.code, 2)
+
+    def test_rex_bundle_probes_and_pushes_to_the_project_ssh_target(self):
+        self.home.write("state/agent-foreman/projects/o-r/project.json",
+                        {"repo": "o/r", "machines": {"r1": "~/src/r"}, "terminal": {"backend": "rex", "server": "worker"},
+                         "ssh_targets": {"r1": "build-r1"}})
+        expected = {"r1": {"target": "build-r1", "enabled": True}}
+        with mock.patch("config.herdr_machines", side_effect=AssertionError("unexpected Herdr call")), \
+                mock.patch("loop.project_skill_names", return_value=[]) as probe, \
+                mock.patch.object(bundle, "push_remote", return_value=("/cache/bundles/id", "uploaded")) as push:
+            self.assertEqual(bundle.main(["push", "r1", "--project", "o/r"]), 0)
+        probe.assert_called_once_with("r1", "~/src/r", expected)
+        self.assertEqual(push.call_args.args[0], "build-r1")
 
     def test_bad_arguments(self):
         for argv in (["push", "--project", "o/r"], ["build", "--project", "bad"]):

@@ -46,7 +46,8 @@ Usage:
   config.py skills [--plugin-dir DIR ...]   (skills with these directories added, nothing saved)
   config.py tier --difficulty low|mid|high --role ROLE [--skip PROFILE,...]
       (roles prefer other profiles from their tier or above before any allowed lead-profile fallback)
-  config.py profiles | projects | machines | skills
+  config.py machines [--project OWNER/REPO]
+  config.py profiles | projects | skills
 
 `check --models` also asks each provider with a base_url for its model list
 (`<base_url>/v1/models`, with the provider's auth and the key from its
@@ -91,7 +92,7 @@ LABEL_EVENTS = ["blocked", "exited", "owner-decision"]
 PLACEHOLDERS = ["task", "stage", "round", "machine", "profile", "project"]
 SECTIONS = ["plugin_dirs", "gateways", "profiles", "tiers", "difficulty", "launch", "bundle", "skills", "loop", "labels",
             "report", "ops"]
-PROJECT_KEYS = ["repo", "workspace", "machines", "tests", "gate", "post_answers"]
+PROJECT_KEYS = ["repo", "workspace", "machines", "tests", "gate", "post_answers", "terminal", "ssh_targets"]
 MODEL_KEYS = ["gateways", "profiles", "tiers"]  # from providers.json, never from config.json or project.json
 PROVIDER_KEYS = ["id", "name", "agent", "base_url", "auth", "token_env", "models"]
 MODEL_ENTRY_KEYS = ["id", "name", "context", "roles", "agent"]
@@ -102,6 +103,7 @@ LOCAL = "local"
 ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 REPO = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+SSH_TARGET = re.compile(r"(?:[A-Za-z0-9_][A-Za-z0-9_.-]*@)?(?:[A-Za-z0-9_][A-Za-z0-9_.-]*|\[[0-9A-Fa-f:]+\])")
 
 # Exit codes shared by the scripts, so the foreman can tell the cases apart.
 EXIT_SETUP_NEEDED = 3
@@ -881,10 +883,27 @@ def validate(cfg, saved=None, skills=None, project=False):
         if not isinstance(hosts, dict) or not hosts:
             problems.append("project: machines must name at least one machine and the project path there")
             hosts = {}
+        backend = terminal_settings(cfg).get("backend")
+        problems += terminal_problems(cfg, hosts)
+        targets = cfg.get("ssh_targets", {})
+        if not isinstance(targets, dict):
+            problems.append("project: ssh_targets must map machine labels to SSH host names or aliases")
+            targets = {}
+        for label, target in targets.items():
+            if label == LOCAL or label not in hosts:
+                problems.append(f"project: ssh_targets: {label} must name a remote in machines")
+            elif not valid_ssh_target(target):
+                problems.append(f"project: ssh_targets: {label} must be an SSH host name or alias")
         for label, path in hosts.items():
             if not str(path).startswith(("/", "~")):
                 problems.append(f"project: machine {label}: project path must start with / or ~")
-            if label == LOCAL or saved is None:
+            if label == LOCAL:
+                continue
+            if backend == "rex":
+                if label not in targets:
+                    problems.append(f"project: machine {label} needs an entry in ssh_targets")
+                continue
+            if backend != "herdr" or saved is None:
                 continue
             if label not in saved:
                 problems.append(f"project: machine {label} is not a saved herdr machine (herdr machine list)")
@@ -907,10 +926,85 @@ def herdr_machines():
     return machines
 
 
+def terminal_settings(cfg, machine=LOCAL):
+    """The backend and server selected for a new task on one machine."""
+    item = cfg.get("terminal", {})
+    if not isinstance(item, dict):
+        return {}
+    backend = item.get("backend", "herdr")
+    if backend != "rex":
+        return {"backend": backend}
+    hosts = cfg.get("machines")
+    default = item.get("server") if machine == LOCAL or isinstance(hosts, dict) and len(hosts) == 1 else None
+    servers = item.get("servers", {})
+    server = servers.get(machine, default) if isinstance(servers, dict) else None
+    return {"backend": backend, "server": server}
+
+
+def valid_rex_server(server):
+    return isinstance(server, str) and bool(server.strip()) and "\0" not in server and not server.startswith("-")
+
+
+def terminal_problems(cfg, hosts):
+    terminal = cfg.get("terminal", {})
+    if not isinstance(terminal, dict) or terminal.keys() - {"backend", "server", "servers"}:
+        return ["project: terminal may only name backend, server and servers"]
+    backend = terminal.get("backend", "herdr")
+    if backend not in ("herdr", "rex"):
+        return ["project: terminal.backend must be herdr or rex"]
+    if backend == "herdr":
+        return ["project: terminal.server and terminal.servers are only used by Rex"] if (
+            terminal.keys() & {"server", "servers"}) else []
+    problems = []
+    if "server" in terminal and not valid_rex_server(terminal["server"]):
+        problems.append("project: terminal.server must be a Rex server selector")
+    servers = terminal.get("servers", {})
+    if not isinstance(servers, dict):
+        return [*problems, "project: terminal.servers must map machine labels to Rex server selectors"]
+    for machine, server in servers.items():
+        if machine not in hosts:
+            problems.append(f"project: terminal.servers: {machine} must name a machine in machines")
+        elif not valid_rex_server(server):
+            problems.append(f"project: terminal.servers: {machine} must name a Rex server")
+    for machine in hosts:
+        if valid_rex_server(terminal_settings(cfg, machine)["server"]):
+            continue
+        setting = f"terminal.servers.{machine}" if machine != LOCAL and len(hosts) > 1 else "terminal.server"
+        problems.append(f"project: machine {machine} needs a Rex server in {setting}")
+    return problems
+
+
+def valid_ssh_target(target):
+    return isinstance(target, str) and SSH_TARGET.fullmatch(target) is not None
+
+
+def project_machines(repo=None, *, cfg=None):
+    """SSH targets for this project's backend, or the legacy Herdr catalog."""
+    cfg = cfg if cfg is not None else load(repo) if repo else {}
+    backend = terminal_settings(cfg).get("backend")
+    if backend == "herdr":
+        return herdr_machines()
+    remotes = cfg.get("machines")
+    targets = cfg.get("ssh_targets")
+    if backend != "rex" or not isinstance(remotes, dict) or not isinstance(targets, dict):
+        return {}
+    return {label: {"target": targets[label], "enabled": True} for label in remotes
+            if label != LOCAL and valid_ssh_target(targets.get(label))}
+
+
 def settings_machines(cfg):
-    """Only settings that refer to a remote need the Herdr machine catalog."""
+    """Project settings that name only local checkouts need no catalog."""
     machines = cfg.get("machines")
-    return herdr_machines() if isinstance(machines, dict) and machines.keys() - {LOCAL} else {}
+    return project_machines(cfg=cfg) if isinstance(machines, dict) and machines.keys() - {LOCAL} else {}
+
+
+def machine_target(machines, label):
+    item = machines.get(label)
+    if item is None:
+        raise ValueError(f"{label} is not a configured remote machine")
+    if not item.get("enabled", True):
+        raise ValueError(f"remote machine {label} is disabled")
+    return item["target"]
 
 
 # Runs on the machine, in its login shell: argv = path, owner/repo, agent
@@ -955,10 +1049,8 @@ def machine_state(label, path, repo, cfg, machines=None):
     if label == LOCAL:
         argv = [sys.executable, "-c", MACHINE_PROBE, *args]
     else:
-        machines = herdr_machines() if machines is None else machines
-        if label not in machines:
-            raise ValueError(f"{label} is not a saved herdr machine")
-        argv = remote_argv(machines[label]["target"], ["python3", "-c", MACHINE_PROBE, *args])
+        machines = project_machines(cfg=cfg) if machines is None else machines
+        argv = remote_argv(machine_target(machines, label), ["python3", "-c", MACHINE_PROBE, *args])
     out = subprocess.run(argv, capture_output=True, text=True)
     if out.returncode != 0:
         raise RuntimeError(f"{label}: {out.stderr.strip()[-300:]}")
@@ -1431,7 +1523,8 @@ def _cli(argv):
             return EXIT_SETUP_NEEDED
     elif args.command == "machines":
         codex_local = args.agent == "codex" or os.environ.get("AF_FOREMAN_CHECKOUT")
-        machines = {} if codex_local and not shutil.which("herdr") else herdr_machines()
+        machines = (settings_machines(load(args.project)) if args.project else
+                    {} if codex_local and not shutil.which("herdr") else herdr_machines())
         for name, m in machines.items():
             print(f"{name:24} {m['target']:32} {'enabled' if m['enabled'] else 'disabled'}")
     elif args.command == "plugin-dir-candidates":

@@ -122,6 +122,32 @@ class Problems(unittest.TestCase):
     def tearDown(self):
         self.home.close()
 
+    def test_rex_validates_project_scoped_ssh_targets_without_herdr(self):
+        base = {"repo": "o/r", "workspace": "r", "machines": {"local": "/src/r", "worker": "~/src/r"},
+                "terminal": {"backend": "rex", "server": "unix:///tmp/rex.sock", "servers": {"worker": "worker"}},
+                "ssh_targets": {"worker": "build@worker-ssh"}}
+        cfg = config.merge(self.cfg, base)
+        with mock.patch.object(config, "herdr_machines", side_effect=AssertionError("Herdr is not used by Rex")):
+            self.assertEqual(config.settings_machines(cfg), {"worker": {"target": "build@worker-ssh", "enabled": True}})
+            self.assertEqual(config.validate(cfg, project=True), [])
+            self.assertEqual(config.terminal_settings(cfg)["server"], "unix:///tmp/rex.sock")
+            self.assertEqual(config.terminal_settings(cfg, "worker")["server"], "worker")
+            default = {"backend": "rex", "server": "unix:///tmp/rex.sock"}
+            ambiguous = config.merge(self.cfg, {**base, "terminal": default})
+            self.assertIsNone(config.terminal_settings(ambiguous, "worker")["server"])
+            self.assertIn("project: machine worker needs a Rex server in terminal.servers.worker",
+                          config.validate(ambiguous, project=True))
+            local = config.merge(self.cfg, {**base, "terminal": default, "machines": {"local": "/src/r"},
+                                            "ssh_targets": {}})
+            self.assertEqual(config.settings_machines(local), {})
+            self.assertEqual(config.validate(local, project=True), [])
+            missing = config.merge(self.cfg, {**base, "ssh_targets": {}})
+            self.assertIn("project: machine worker needs an entry in ssh_targets", config.validate(missing, project=True))
+            bad = config.merge(self.cfg, {**base, "ssh_targets": {"worker": "-oProxyCommand=unexpected"}})
+            self.assertEqual(config.settings_machines(bad), {})
+            self.assertIn("project: ssh_targets: worker must be an SSH host name or alias",
+                          config.validate(bad, project=True))
+
     def problems(self, over, project=False, skills=None):
         return config.validate(config.merge(self.cfg, over), saved=MACHINES, skills=skills, project=project)
 

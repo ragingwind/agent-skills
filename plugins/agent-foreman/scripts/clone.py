@@ -16,8 +16,9 @@ Usage:
   clone.py make --project OWNER/REPO --task TASK --agent AGENT --ref REF
                 [--from PATH] [--machine MACHINE] [--no-push] [--fresh] [--force]
                 [--instructions-from SHA]
-  clone.py check PATH [--machine MACHINE]
-  clone.py trust PATH --pane PANE [--machine MACHINE] [--kind KIND] [--timeout SECONDS]
+  clone.py check PATH [--project OWNER/REPO] [--machine MACHINE]
+  clone.py trust PATH --pane PANE [--project OWNER/REPO]
+                 [--machine MACHINE] [--kind KIND] [--timeout SECONDS]
   clone.py remove --project OWNER/REPO --task TASK [--agent AGENT] [--machine MACHINE] [--force]
   clone.py archive --project OWNER/REPO --task TASK [--machine MACHINE]
 
@@ -35,7 +36,7 @@ commits', unchanged. A SHA it cannot get is an error.
 check: whether PATH is a clone agent-foreman made under the work root. Only
 such a folder's trust question may be answered for the person.
 
-trust: run right after starting an agent in herdr pane PANE, in clone PATH.
+trust: run right after starting an agent in Herdr pane PANE, in clone PATH.
 It reads the pane every second. When the agent asks whether to trust its
 folder, it answers Yes, but only when check says PATH is ours and the pane
 runs in PATH. It returns when the agent is idle at its input line, with
@@ -43,6 +44,8 @@ runs in PATH. It returns when the agent is idle at its input line, with
 clone, `launch.py:` on the screen, no input line within --timeout, default
 90) is an error with the screen's last rows; a question it did not answer
 goes to the person. KIND is the profile's agent kind (default claude).
+
+For tasks with a saved terminal record use terminal.py trust.
 
 remove: one agent's clone, or with no --agent every clone of the task and
 its task folder (`~/.local/state/agent-foreman/tasks/<owner>-<repo>/<task>`, the
@@ -55,7 +58,7 @@ archive: copies the task folder from MACHINE to the foreman's project folder
 (`config.py paths --project` state, `projects/<owner>-<repo>/tasks/<task>`) and
 checks that every file arrived. Run it on the foreman's machine.
 
-MACHINE is a herdr machine label, or `local` (the default); a remote machine
+MACHINE is a project machine label, or `local` (the default); a remote machine
 runs this same file over SSH. Prints one JSON object.
 
 Exit codes: 1 = refused or git failed, 2 = bad arguments, 3 = setup needed.
@@ -235,14 +238,11 @@ def run(request):
 def on_machine(label, request, saved=None):
     if label == "local":
         return run(dict(request))
-    if saved is None:
-        from config import herdr_machines
-        saved = herdr_machines()
-    if label not in saved:
-        raise ValueError(f"{label} is not a saved herdr machine")
+    from config import machine_target, project_machines
+    target = machine_target(project_machines() if saved is None else saved, label)
     with open(os.path.abspath(__file__), encoding="utf-8") as f:
         source = f.read()
-    r = subprocess.run(["ssh", "-o", "BatchMode=yes", saved[label]["target"],
+    r = subprocess.run(["ssh", "-o", "BatchMode=yes", target,
                         "python3 - _run " + shlex.quote(json.dumps(request))],
                        input=source, capture_output=True, text=True)
     if r.returncode != 0:
@@ -275,7 +275,7 @@ def _last_rows(screen, n=12):
     return "\n".join([line for line in screen.splitlines() if line.strip()][-n:])
 
 
-def trust(label, pane, path, kind, timeout, saved=None):
+def trust(label, pane, path, kind, timeout, saved=None, ref=None, reserve_trust=None):
     import adapters
     adapter = adapters.get(kind)
     found = on_machine(label, {"op": "check", "path": path}, saved)
@@ -285,6 +285,37 @@ def trust(label, pane, path, kind, timeout, saved=None):
         return {"ready": False, "answered": False,
                 "error": f"{found['path']} is not a clone agent-foreman made ({found['reason']}); "
                          "its trust question goes to the person"}
+    if ref is not None:
+        from terminal import backend
+        terminals = backend(ref)
+        info = terminals.inspect_terminal(ref)
+        if info["state"] in ("exited", "disconnected"):
+            return {"ready": False, "answered": False, "error": info.get("error") or f"terminal {info['state']}"}
+        screen = terminals.read_visible(ref)
+        tail = _last_rows(screen, 24)
+        if kind == "codex":
+            selected, alternative = "Trust and continue", "Back to Agent Command Center"
+            footer = "enter continue · esc back"
+        else:
+            selected, alternative = "No, exit", "Yes, I trust this folder"
+            footer = "enter to confirm · esc to cancel"
+        cursor = r"^\s*[›❯]\s*(?:\d+\.\s*)?" + re.escape(selected) + r"\s*$"
+        asks = (adapter.TRUST_SCREEN in tail and alternative in tail and re.search(cursor, tail, re.M)
+                and tail.rstrip().lower().endswith(footer))
+        where = info.get("foreground_cwd") or info.get("cwd") or ""
+        if (asks or where) and os.path.normpath(where) != found["path"]:
+            return {"ready": False, "answered": False,
+                    "error": f"pane {pane} reports working directory {where or 'unknown'}, expected {found['path']}; "
+                             "its trust question goes to the person"}
+        if not asks:
+            if where and info.get("state") in ("idle", "ready"):
+                return {"ready": True, "answered": False}
+            return {"ready": False, "answered": False, "waiting": True, "screen": _last_rows(screen)}
+        if reserve_trust:
+            reserve_trust()
+        for trust_key in adapter.TRUST_KEYS:
+            terminals.key(ref, trust_key)
+        return {"ready": False, "answered": True, "waiting": True}
     answered = False
     end = time.monotonic() + timeout
     while True:
@@ -311,7 +342,7 @@ def trust(label, pane, path, kind, timeout, saved=None):
         time.sleep(TRUST_POLL)
 
 
-def archive(label, key, task, dest, saved=None):
+def archive(label, key, task, dest, saved=None, repo=None):
     """Copy a task folder from a machine to `dest` on this one, then compare
     the file lists. Returns {"archived": dest, "files": n} or {"error": ...}."""
     src = f"{TASKS}/{key}/{task}"
@@ -323,12 +354,8 @@ def archive(label, key, task, dest, saved=None):
         shutil.copytree(root, dest, dirs_exist_ok=True)
         want = sorted(os.path.relpath(os.path.join(d, n), root) for d, _, ns in os.walk(root) for n in ns)
     else:
-        if saved is None:
-            from config import herdr_machines
-            saved = herdr_machines()
-        if label not in saved:
-            raise ValueError(f"{label} is not a saved herdr machine")
-        target = saved[label]["target"]
+        from config import machine_target, project_machines
+        target = machine_target(project_machines(repo) if saved is None else saved, label)
         quoted = src.replace("~/", "$HOME/", 1)
         listing = subprocess.run(["ssh", "-o", "BatchMode=yes", target, f'cd "{quoted}" && find . -type f'],
                                  capture_output=True, text=True)
@@ -352,11 +379,11 @@ def main(argv):
     if argv[:1] == ["_run"]:
         print(json.dumps(run(json.loads(argv[1]))))
         return 0
-    from config import EXIT_SETUP_NEEDED, NAME, REPO, load
+    from config import EXIT_SETUP_NEEDED, NAME, REPO, load, project_machines, terminal_settings
     ap = argparse.ArgumentParser(prog="clone.py", description="agent-foreman agent clones")
     ap.add_argument("command", choices=["make", "check", "trust", "remove", "archive"])
     ap.add_argument("path", nargs="?")
-    ap.add_argument("--pane", help="trust: the herdr pane the agent starts in")
+    ap.add_argument("--pane", help="trust: the Herdr pane the agent starts in")
     ap.add_argument("--kind", default="claude", help="trust: the profile's agent kind")
     ap.add_argument("--timeout", type=int, default=90, help="trust: seconds to wait for the input line")
     ap.add_argument("--project", metavar="OWNER/REPO")
@@ -364,7 +391,7 @@ def main(argv):
     ap.add_argument("--agent")
     ap.add_argument("--ref")
     ap.add_argument("--from", dest="source", metavar="PATH")
-    ap.add_argument("--machine", default="local")
+    ap.add_argument("--machine")
     ap.add_argument("--no-push", action="store_true")
     ap.add_argument("--fresh", action="store_true")
     ap.add_argument("--force", action="store_true")
@@ -376,6 +403,13 @@ def main(argv):
         print(f"clone.py: {message}", file=sys.stderr)
         return 2
 
+    if args.project and not REPO.fullmatch(args.project):
+        return bad("--project must look like owner/name")
+    args.machine = args.machine or "local"
+
+    def catalog():
+        return project_machines(args.project) if args.machine != "local" else {}
+
     if args.command == "check":
         if not args.path:
             return bad("check needs a path")
@@ -385,16 +419,19 @@ def main(argv):
             return bad("trust needs the clone's path and --pane")
         if args.timeout < 1:
             return bad("--timeout must be at least 1")
+        if args.project and terminal_settings(load(args.project)).get("backend") == "rex":
+            return bad("use terminal.py trust for a Rex task")
         import adapters
         if args.kind not in adapters.KINDS:
             return bad(f"--kind must be one of: {', '.join(adapters.KINDS)}")
         try:
-            out = trust(args.machine, args.pane, args.path, args.kind, args.timeout)
-        except (ValueError, RuntimeError) as e:
+            out = trust(args.machine, args.pane, args.path, args.kind, args.timeout,
+                        catalog())
+        except (OSError, ValueError, RuntimeError) as e:
             print(f"clone.py: {e}", file=sys.stderr)
             return 1
         print(json.dumps({"machine": args.machine, **out}, indent=2))
-        return 0 if out["ready"] else 1
+        return 0 if out["ready"] or out.get("waiting") else 1
     else:
         if not (args.project and REPO.match(args.project)):
             return bad("--project must look like owner/name")
@@ -406,7 +443,8 @@ def main(argv):
         if args.command == "archive":
             from config import project_dir
             try:
-                out = archive(args.machine, key, args.task, os.path.join(project_dir(args.project), "tasks", args.task))
+                out = archive(args.machine, key, args.task, os.path.join(project_dir(args.project), "tasks", args.task),
+                              saved=catalog())
             except (ValueError, RuntimeError) as e:
                 print(f"clone.py: {e}", file=sys.stderr)
                 return 1
@@ -428,7 +466,7 @@ def main(argv):
                        "ref": args.ref, "fresh": args.fresh, "force": args.force, "no_push": args.no_push,
                        "instructions_from": args.instructions_from}
     try:
-        out = on_machine(args.machine, request)
+        out = on_machine(args.machine, request, catalog())
     except (ValueError, RuntimeError) as e:
         print(f"clone.py: {e}", file=sys.stderr)
         return 1

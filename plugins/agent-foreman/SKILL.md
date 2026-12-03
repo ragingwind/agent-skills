@@ -45,7 +45,7 @@ When a step ends ("stage" under "Watch"):
 1. Read the `end` line's evidence (`status.py read`, or the task folder's
    `status.jsonl`).
 2. On the task's machine, run `gate.py record` for that step. For a remote
-   machine, run it through `remote.py <machine> --cwd <lead's clone> --
+   machine, run it through `remote.py <machine> --project <repo> --cwd <lead's clone> --
    python3 <bundle>/scripts/gate.py record ...`.
 3. When the exit is 0 and the evidence matches the records, log it
    (`log.py add --event evidence --task <task> --text "<step>: <the
@@ -160,16 +160,35 @@ foreman session. This session keeps the old path.
 
 ## Terminal operations
 
-For interactive sessions, use the supported backend's CLI guide linked
-from the [terminal command layer](ARCHITECTURE.md#terminal-command-layer).
-Use it to find the project workspace, open a task terminal in its clone,
-start the agent, send a prompt, wait for the reply or a blocker, inspect
-the terminal, and close it. Record the machine with the workspace, tab,
-and pane IDs so commands reach the same session.
+Use `scripts/terminal.py` on the controller for an interactive lead. Address
+every operation with `--project <repo> --task <task>`. The task record holds
+the machine, backend, terminal IDs, launch ID and conversation alias.
+`list --project <repo>` shows saved terminals. Use `inspect` to reconcile a
+specific terminal with its journal on startup or after a lost connection.
+An `opening` record means the server did not acknowledge the start. Check
+the task tab on the saved server. Once the person confirms it is absent,
+use `close --confirm-absent` before starting it again.
 
-Use `adapters/<kind>.md` to handle the agent's trust prompt, inspect its
-input line, or exit the agent. For prompt mode, use `terminals/prompt.md`
-to run the agent in its clone and read its saved result.
+Start the lead in its assigned clone, using absolute paths on that machine:
+
+```bash
+python3 <skill>/scripts/terminal.py start --project <repo> --task <task> \
+  --machine <machine> --cwd <clone> --bundle <bundle> --task-dir <task-folder> \
+  --profile <profile> --session-id <uuid> --initial-prompt "Read <task-folder>/brief.md and follow it."
+python3 <skill>/scripts/terminal.py wait --project <repo> --task <task>
+python3 <skill>/scripts/terminal.py send --project <repo> --task <task> --text "The plan is approved." --wait
+```
+
+Run waits in the background. A blocked result goes to the person. After
+they respond, wait past the reported journal offset with `wait --after
+<offset>`. If launch shows the harness trust dialog, use `trust` once for
+the owned clone. If Rex cannot identify the visible dialog, have the person
+answer in the task pane. Use `read` for terminal output and
+`rename --label <stage>` for a stage label. At shutdown, `close` releases the task terminal. Use
+`resume` after closing an ended terminal to continue its saved conversation.
+Tasks started before this interface keep their saved bundle and use the
+legacy pane procedure in the [terminal command layer](ARCHITECTURE.md#terminal-command-layer).
+For prompt-mode agents use `terminals/prompt.md`.
 
 ## Inspect configuration
 
@@ -215,14 +234,13 @@ list --project <repo>` shows them.
    `memory.md`. Run `ledger.py init --project <repo>`, then read the ledger
    and use `ledger.py read --project <repo>` for its task rows.
 4. **Machines**: for each, `config.py check-machine <machine> <path>
-   --project <repo>`, then look up the configured `workspace` through the
-   terminal backend. Create the workspace when opening its first task tab.
+   --project <repo>`. The terminal CLI opens the first task tab in the configured workspace.
    A machine that fails gets no task; tell the person why.
 5. **Bundle**: `bundle.py push <machine> --project <repo>` for each machine;
    record its `hash`, `path` and `cache`. A `missing` skill is named to the
    person with its fix (setup, loop).
 6. **Reconcile** the ledger with live state before acting: `status.py read
-   --project <repo>`, the live agents in each machine's project workspace,
+   --project <repo>`, `terminal.py list --project <repo>` and `inspect` for active pane tasks,
    and `gh pr list --repo <repo> --state open`. Fix a row whose pane agent
    is gone or whose pull request merged first. Reconcile a prompt lead
    from its saved launch event, result and journal.
@@ -257,11 +275,13 @@ the file they name. Then, at the start of every session, one resumed with
    - **The lead works**: start a new background wait as in **Watch**.
    - **The lead is at a stop point** (`status.py read` shows it `stopped`):
      act on its report as "Watch" says.
-   - **The lead is missing** from the backend's agent list: tell the person.
-     With their approval, restart it in the same tab, clone, and conversation:
-     `<bundle>/scripts/launch.py <profile> --name <task> --resume <session> --task-dir <task
-     folder>` (the session is the ledger's), then send it one line: "You
-     were restarted. Read the last lines of status.jsonl and go on."
+   - **Pane lead with a terminal record**: run `terminal.py inspect` for the
+     project and task. On disconnection restore access to the saved server.
+     On exit, tell the person. With their approval, run `terminal.py close`
+     followed by `terminal.py resume --initial-prompt "Read the last entries
+     in status.jsonl and continue."` for the same project and task.
+   - **Legacy pane lead**: follow the saved bundle's resume procedure in
+     the original clone and conversation.
    - **A check step has a `start` line and no `end`** (the verification
      session): when `reviews/` holds that role's answer at the head (its
      `.json` and `.meta.json`), write the `end` line from it ("Verification
@@ -409,7 +429,7 @@ When build ends ("Evidence at every step"), and again when the pull request
 exists, measure the real change in the lead's clone, on its machine:
 
 ```bash
-python3 <skill>/scripts/remote.py <machine> --cwd <lead's clone> -- \
+python3 <skill>/scripts/remote.py <machine> --project <repo> --cwd <lead's clone> -- \
   python3 <bundle>/scripts/score.py diff --cwd <lead's clone> --base origin/<base> --previous <difficulty>
 ```
 
@@ -496,19 +516,13 @@ Use the mode in `loop.json`. For `prompt`, follow **Lead** in
 use **Start a lead** in `terminals/codex.md` when running Codex. In Claude
 Code, use these steps. Tasks saved before triage keep their original mode.
 
-1. Make the lead's clone and use the terminal CLI guide to open the task's
-   tab in that clone.
-2. A session id: `uuidgen | tr A-Z a-z`. The task folder: `status.py dir
-   --project <repo> --task <task>`.
-3. In the pane's shell, start `python3 <bundle>/scripts/launch.py <profile>
-   --name <task> --session-id <id> --task-dir <task folder>`.
-4. Handle checkout trust immediately using the CLI guide and the profile's
-   agent adapter. Confirm the agent is live and label it with the task ID
-   before sending the brief.
-5. Send the brief: one line, "Read <absolute path> and do what it says.",
-   as a background command that also waits.
-6. Write the row with `ledger.py upsert` and log the launch with
-   `log.py add --event launch`.
+1. Create the lead clone on the machine selected during placement. Write
+   its approved brief and saved loop before launching.
+2. Record the machine, clone, bundle and session UUID in the ledger. Use
+   **Terminal operations** to start the lead with that UUID and the brief
+   as its initial prompt. Record the returned tab and pane and log the launch.
+3. Wait for the first result on that task. On a lost connection, inspect
+   the saved terminal and journal before sending another instruction.
 
 Every agent that `launch.py` starts is denied `gh pr merge`. The foreman
 merges, after the gate. The rule also matches that command inside a longer
@@ -523,7 +537,7 @@ value.
 ### Watch
 
 - Send each pane message and wait for its result in one background
-  operation, following the terminal CLI guide. When the wait times out and
+  operation, following **Terminal operations**. When the wait times out and
   the agent is still working, start a new background wait on the same pane.
   Keep the Foreman available for the person's messages.
 - For a prompt lead, keep the background command and its result path.
@@ -532,13 +546,13 @@ value.
   or `blocked` result as a stop point. Use the pane exit check only for a
   lead with a pane.
 - Every `ops.check_minutes` (the check timer): `status.py read --project
-  <repo>`, the backend's agent and tab listings for the project workspace
-  on each machine, and `gh` for the pull requests. Update the task rows with `ledger.py upsert`,
+  <repo>`, the recorded terminal events,
+  and `gh` for the pull requests. Update the task rows with `ledger.py upsert`,
   reconcile Tester handoffs as in **Resume**, and report queued or blocked work.
 - When a task starts or resumes, also arm one background status watcher
   on its machine. Use the current bundle's monitoring scripts and the
-  task's saved journal path. For a remote task use `remote.py <machine> --`
-  to run the command there. Use the project's `ops.stall_minutes`.
+  task's saved journal path. For a remote task use
+  `remote.py <machine> --project <repo> --`. Use the project's `ops.stall_minutes`.
 
   ```bash
   python3 <bundle>/scripts/status.py watch --file <task folder>/status.jsonl --stall <minutes>
@@ -584,7 +598,7 @@ value.
 
 - For a prompt lead, put the follow-up in the next attempt's prompt file
   and run it as described in `terminals/prompt.md` after the prior run ends.
-- Send one line using the terminal CLI guide. Put longer content in a file
+- Send one line using **Terminal operations**. Put longer content in a file
   next to the brief and send a one-line pointer. A note that needs no answer
   ends with "No reply needed."
 - Read the agent's input line first (the adapter page, "Input line"): text
@@ -640,7 +654,7 @@ the staging handoff.
    pr view <N> --repo <repo> --json baseRefOid -q .baseRefOid`. So a change
    the lead made to `.claude/`, `CLAUDE.md` or `AGENTS.md` cannot steer the
    red team and QA. The gate's `tests-weakened` check names such a change.
-2. In that clone (`remote.py <machine> --cwd <clone> --` for a remote):
+2. In that clone (`remote.py <machine> --project <repo> --cwd <clone> --` for a remote):
    `python3 <bundle>/scripts/loop.py prompt --step <step> --task-dir <task
    folder>`. It writes the filled prompt into `reviews/` and prints the launch
    commands in the saved profile order. Use an enabled lead-profile fallback
@@ -648,7 +662,7 @@ the staging handoff.
    use verified changes since that agent's previous review. The reviewer
    checks earlier findings as the saved prompt directs.
 3. `status.py note --file <task folder>/status.jsonl --stage <stage> --step <step> --event
-   start` on the task's machine (`remote.py <machine> -- python3
+   start` on the task's machine (`remote.py <machine> --project <repo> -- python3
    <bundle>/scripts/status.py note ...` for a remote), then run the first
    command in the clone in
    the background (`terminals/prompt.md`). Exit 5: the next command. Exit
@@ -719,7 +733,7 @@ Run the gate again, every check included, in the lead's clone on its
 machine:
 
 ```bash
-python3 <skill>/scripts/remote.py <machine> --cwd <lead's clone> -- \
+python3 <skill>/scripts/remote.py <machine> --project <repo> --cwd <lead's clone> -- \
   python3 <bundle>/scripts/gate.py run <task folder>/gate.json --pr <N> --cwd <lead's clone> \
   --task-dir <task folder> --sha <the gate hash in the ledger>
 ```
@@ -780,7 +794,7 @@ staging handoff** after the gate passes and before the PR is merged.
 
 ### Cleanup
 
-Run `ops.after_merge` in order. Use the terminal CLI guide to exit agents
+Run `ops.after_merge` in order. Use **Terminal operations** to exit agents
 and close their task tabs. Use `clone.py archive`, then `clone.py remove`,
 for the task folder and clones, and `ledger.py remove` for the task row.
 The branch is deleted last:
@@ -794,7 +808,7 @@ to, a stall, a gate block, a stop. The retro reads these facts again.
 ### Stop a task
 
 When the person says to stop a task, exit its agents and close its tab using
-the terminal CLI guide, then run `clone.py archive` and `clone.py remove
+**Terminal operations**, then run `clone.py archive` and `clone.py remove
 --project <repo> --task <task> --machine <machine>`; a refusal names work
 that would be lost and goes to the person. Leave the issue and the pull request as they are unless the
 person says to close them. Log it and remove the ledger row with `ledger.py remove`.
@@ -847,7 +861,7 @@ the person asks, run one.
   command uses that language when the setting is `auto` and honors a
   fixed language or a custom template in the settings. Write in the
   returned language and use the returned address when set.
-- Query `status.py read`, the backend's live agent list, and `gh pr view`
+- Query `status.py read`, the task's terminal events, and `gh pr view`
   in the same turn before reporting status.
 - On every check, print one report per project using the returned
   template's headings and columns.

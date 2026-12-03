@@ -18,7 +18,8 @@ Record the machine, profile, clone, task folder, gate hash and session UUID
 in the ledger before starting. Put the result path in `next_action` and in
 the launch event's `data.out`. Leave the tab and pane fields empty. On the
 task's machine, in the lead's clone, run
-the command in the background. Use `remote.py --cwd` for a remote clone.
+the command in the background. For a remote clone, use
+`remote.py <machine> --project <repo> --cwd <clone> -- <command>`.
 
 ```bash
 python3 <bundle>/scripts/launch.py <profile> --lead-prompt --print \
@@ -59,11 +60,12 @@ its own pane's shell and waits. The foreman runs both on another machine
 through `remote.py`, with `run_in_background`:
 
 ```bash
-python3 <skill>/scripts/remote.py <machine> --cwd <clone> -- \
+python3 <skill>/scripts/remote.py <machine> --project <repo> --cwd <clone> -- \
   python3 <bundle>/scripts/loop.py prompt --step <step> --task-dir <task folder>
-python3 <skill>/scripts/remote.py <machine> --cwd <clone> -- <the first command, word for word>
+python3 <skill>/scripts/remote.py <machine> --project <repo> --cwd <clone> -- <the first command, word for word>
 ```
 
+`--project` selects the saved SSH target for the task's machine.
 `remote.py` runs the command in that machine's login shell. A plain
 `ssh <target> '<command>'` does not load the shell's setup, so `claude` is not
 on `PATH` and gateway token variables are missing there (exit 3 or 4).

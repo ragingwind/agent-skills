@@ -232,7 +232,7 @@ def collect(repo, rid, task, machine):
         source = f"the foreman's archive ({archived})"
     else:
         machine = machine or report.get("machine") or LOCAL
-        got = archive(machine, repo.replace("/", "-"), task, copied)
+        got = archive(machine, repo.replace("/", "-"), task, copied, repo=repo)
         if got.get("error"):
             raise RuntimeError(got["error"])
         source = f"the task folder on {machine}"

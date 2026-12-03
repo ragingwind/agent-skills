@@ -9,10 +9,13 @@ and the project's full test command. Saved at the project's level.
   `setup` name, else the current directory's (`gh repo view --json
   nameWithOwner -q .nameWithOwner` and `git rev-parse --show-toplevel`).
   Outside a checkout and with no name, there is no guess.
-- The saved herdr machines: `python3 <skill>/scripts/config.py machines`.
+- The terminal backend and machines. For a saved project, use
+  `config.py machines --project <repo>`. For a new Herdr project use
+  `config.py machines`. For a new Rex project, use the Rex server and SSH
+  host the person supplies as described in **Interactive terminal**.
 - Whether the project exists (`config.py projects`); if it does, its
   settings: `python3 <skill>/scripts/config.py show --project <repo>`.
-- For each enabled herdr machine, a guessed checkout path: this machine's
+- For each selected machine, a guessed checkout path: this machine's
   path under `~`, written with `~` (`~/src/api`). Check it as in step 3
   before offering it.
 - The full test command, from the checkout: first what `CLAUDE.md` (or
@@ -33,7 +36,7 @@ in one call:
   `owner/name`.
 - **Machines**: for a saved project, `Keep: <its machines and paths>`
   (recommended) or change them. To change, or for a new project
-  (multi-select): `local` with its path, and each enabled herdr machine with
+  (multi-select): `local` with its path, and each selected remote machine with
   its guessed path when the guess passed.
 - **Full test command**: for a saved project with one, `Keep: <it>`
   (recommended). Otherwise the one found first (recommended), the others
@@ -50,7 +53,9 @@ call, one question per machine.
 python3 <skill>/scripts/config.py check-machine <machine> <path> --project <repo>
 ```
 
-It runs on that machine in its login shell, where agents start. Exit 0:
+For a new Rex remote, first confirm the proposed server, SSH host and
+checkout with the person, dry-run and save that machine mapping, then run
+the check. The command uses the saved SSH target and its login shell. Exit 0:
 ready. Exit 3 lists the problems:
 
 | Problem | What to tell the person |
@@ -76,7 +81,7 @@ background, and remove the clone:
 
 ```bash
 python3 <skill>/scripts/clone.py make --project <repo> --task setup --agent tests --ref origin/<default branch> --no-push --machine <label>
-python3 <skill>/scripts/remote.py <label> --cwd <clone> -- sh -c '<full test command>'
+python3 <skill>/scripts/remote.py <label> --project <repo> --cwd <clone> -- sh -c '<full test command>'
 python3 <skill>/scripts/clone.py remove --project <repo> --task setup --agent tests --machine <label>
 ```
 
@@ -99,12 +104,12 @@ At the project's level (`setup.md` "4. Save"). A new project's settings:
 }
 ```
 
-`machines` maps a herdr machine label (or `local`) to the checkout path
-there. `workspace` is the herdr workspace label on every machine, the
+`machines` maps a machine label (or `local`) to the checkout path
+there. `workspace` is the project workspace label on every machine, the
 repository's name unless the person says otherwise. `tests.full` is the
 full test command; leave `tests` out when there is none. For an existing
 project, start from its `config.py show --project <repo>` output and change
-only `machines` and `tests`.
+the machine, terminal and test settings the person approved.
 
 To avoid running the same full suite in QA and in the gates, add
 `"full_mode": "qa-replay"` inside the project's `tests` object and keep the
@@ -119,3 +124,32 @@ This requires a prompt-mode QA step for every task variant and
 complete settings with `config.py save project --project <repo> --dry-run`
 before saving. New tasks use the mode saved in their `loop.json`. Set
 `full_mode` back to `inline` to restore the default for new tasks.
+
+## Interactive terminal
+
+New pane tasks default to Herdr. To run them in Superlogical Rex, set
+`terminal.backend` to `rex` and name the server where the project's
+checkout and bundle are available. The controller needs the Rex CLI on
+PATH or the CLI distributed inside Rex.app. Verify the selected server
+is running. For a remote machine, set its SSH target for delivering the
+bundle and streaming task events. When multiple machines are configured,
+set `terminal.servers` for each remote machine.
+
+```json
+{
+  "terminal": {
+    "backend": "rex",
+    "server": "unix:///absolute/path/to/local-rex.sock",
+    "servers": {"builder": "rex-builder"}
+  },
+  "ssh_targets": {"builder": "builder-ssh"}
+}
+```
+
+Example setup prompt:
+
+```text
+Use Rex for interactive leads. My Rex server is rex-builder and its
+checkout is on the builder SSH host. Show me the proposed machine and
+terminal settings before saving.
+```

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a project's skill bundle and put it on a herdr machine once.
+"""Build a project's skill bundle and put it on a project machine once.
 
 A bundle holds the selected local skills (each skill directory whole,
 with its scripts), in the layout
@@ -19,7 +19,7 @@ Usage:
   bundle.py build --project OWNER/REPO [--skills REF,...]
   bundle.py push MACHINE --project OWNER/REPO [--skills REF,...]
 
-MACHINE is a herdr machine label, or `local`. --skills adds skills for one
+MACHINE is a project machine label, or `local`. --skills adds skills for one
 task to the project's own. Prints one JSON object.
 
 Exit codes: 1 = a machine could not be reached or written, 2 = bad
@@ -40,7 +40,8 @@ import zipfile
 import adapters
 import loop as loops
 from config import (EXIT_SETUP_NEEDED, LOCAL, REPO, SKILL_DIR, cache_dir, project_path, project_skills,
-                    herdr_machines, load, local_skills, plugin_list, plugin_dirs, settings_problems, whole_plugins)
+                    load, local_skills, machine_target, plugin_list, plugin_dirs, project_machines, settings_problems,
+                    whole_plugins)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REMOTE_CACHE = "~/.cache/agent-foreman"
@@ -50,7 +51,8 @@ SSH = ["ssh", "-o", "BatchMode=yes"]
 TESTER_SKILL = "assign-tester"
 # The scripts an agent runs, and every module they import (config imports loop).
 BUNDLED = ("config.py", "loop.py", "launch.py", "transcript.py", "score.py", "gate.py", "status.py", "heartbeat.py",
-           "hook.py", "clone.py", "fulltest.py", "events.py", "timing.py")
+           "hook.py", "clone.py", "fulltest.py", "events.py", "timing.py", "remote.py", "terminal.py",
+           "terminal_wait.py", "herdr_terminal.py", "rex_terminal.py")
 
 
 def fail(code, message):
@@ -235,11 +237,14 @@ def main(argv):
     extra = [s.strip() for s in args.skills.split(",") if s.strip()]
 
     machine = LOCAL if args.command == "build" else args.machine
-    hosts = load(args.project).get("machines", {})
+    cfg = load(args.project)
+    hosts = cfg.get("machines", {})
+    machines = None
     project_names = []
     if machine in hosts:
+        machines = project_machines(cfg=cfg) if machine != LOCAL else {}
         try:
-            project_names = loops.project_skill_names(machine, hosts[machine])
+            project_names = loops.project_skill_names(machine, hosts[machine], machines)
         except (ValueError, RuntimeError) as e:
             fail(1, f"cannot list the project's skills on {machine}: {e}")
     bundle_hash, files, skills, warnings = build(args.project, extra, project_names)
@@ -251,15 +256,13 @@ def main(argv):
         path, status = write_local(bundle_hash, files)
         out.update(machine=LOCAL, path=path, status=status, cache=cache_dir())
     else:
-        machines = herdr_machines()
-        m = machines.get(args.machine)
-        if m is None:
-            fail(2, f"{args.machine!r} is not a saved herdr machine ({', '.join(machines) or 'none saved'})")
-        if not m["enabled"]:
-            fail(2, f"herdr machine {args.machine} is disabled")
-        path, status = push_remote(m["target"], bundle_hash, files)
+        try:
+            target = machine_target(project_machines(cfg=cfg) if machines is None else machines, machine)
+        except ValueError as e:
+            fail(2, str(e))
+        path, status = push_remote(target, bundle_hash, files)
         out.update(machine=args.machine, path=path, status=status, cache=os.path.dirname(os.path.dirname(path)),
-                   target=m["target"])
+                   target=target)
     print(json.dumps(out, indent=2))
     return 0
 

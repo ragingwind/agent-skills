@@ -29,10 +29,7 @@ codex-foreman
 ```
 
 `codex-foreman` loads `$agent-foreman` with `--yolo`, which disables approval prompts and sandboxing. Pass Codex options directly, such as `codex-foreman -C "$PWD"`. On first launch, Codex may ask you to trust the checkout. Use `/resume` to reopen a conversation.
-For pane tasks, start `codex-foreman` in a terminal managed by the
-[terminal backend](ARCHITECTURE.md#terminal-command-layer). Foreman opens
-a task tab when the plan needs your approval. Prompt-mode leads return a
-saved result.
+Foreman opens a task tab when the plan needs your approval. Prompt-mode leads return a saved result.
 
 **Claude Code**
 
@@ -69,6 +66,12 @@ The foreman reads your project guides, skills, and test commands. You confirm th
 
 ```text
 Use our review skill for code review. For verification, draft a short prompt using the test commands in our project guide. Show me the workflow before saving.
+```
+
+Interactive leads use Herdr by default. To use an existing Rex server, name it during setup. For a remote checkout, provide the SSH host that holds the checkout and task files. See [terminal settings](setup/project.md#interactive-terminal).
+
+```text
+Use Rex for interactive leads. Our builder uses Rex server rex-builder and SSH host builder-ssh. Show me the project settings before saving.
 ```
 
 After setup, you can ask the Foreman to plan a task and pause for you.
@@ -168,7 +171,7 @@ prompt redteam-review` for a step's prompt template.
 
 - [Configure stages and skills](setup/loop.md), [machine setup](setup/project.md), and [permissions](setup/other.md)
 - [Stages and retry rules](ARCHITECTURE.md#6-loops) and [status reports](ARCHITECTURE.md#9-reporting)
-- [Terminal command layer and Herdr/Rex backend status](ARCHITECTURE.md#terminal-command-layer)
+- [Terminal command layer and Herdr and Rex commands](ARCHITECTURE.md#terminal-command-layer)
 
 <details>
 <summary>Update or uninstall</summary>

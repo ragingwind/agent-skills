@@ -1,7 +1,31 @@
 # Runbook for Herdr and Rex terminal backends
 
-This is Step 5 of the runbook workflow. Independent verification follows
-implementation.
+Use the [terminal CLI](../plugins/agent-foreman/SKILL.md#terminal-operations)
+to start a pane task, send a prompt and recover the same task after reconnecting.
+The [project setup guide](../plugins/agent-foreman/setup/project.md#interactive-terminal)
+shows how to select a server.
+
+## Verify the implementation
+
+Run these commands from the repository root. The second command requires
+an installed Rex CLI and starts a disposable local server and offline harness.
+
+```sh
+python3 -m unittest discover -s tests
+FOREMAN_LIVE_REX=1 PYTHONPATH=tests python3 -m unittest -v test_rex_terminal_live
+```
+
+| Environment | Observed through the task CLI |
+| --- | --- |
+| Rex 0.1.0-preview.27, offline harness | Submit a prompt, block for approval, resume the same turn from its journal offset, rename the window, close the task and detect a dropped server |
+| Rex with Claude Code 2.1.335 and a local model endpoint | Receive a startup reply and a second reply from the same agent, then close. A separate run confirmed the owned-clone trust dialog was answered once before startup |
+| Herdr 0.9.5 with Codex 0.172.0 and a local model endpoint | Receive two turns, send a multiline prompt, exit and resume the same conversation. An isolated native wait also detected server loss |
+| Rex and a separate OpenSSH daemon on loopback | A remote machine label selected its own Rex endpoint and SSH host. The task reference and journal crossed SSH. The waiter received the matching turn after approval and closed the task. |
+
+The first row is reproducible with the opt-in test above. The other
+rows are manual integration checks using disposable harness settings.
+The earlier probes below document how the journal and native waits were
+chosen.
 
 ## Scope
 
@@ -9,7 +33,7 @@ implementation.
 terminal command mapping. The long-lived lead uses a selectable terminal
 backend. Review and QA continue to use prompt files and JSON results.
 
-## Inputs
+## Initial investigation
 
 - `terminals/herdr.md` and `SKILL.md` define the current launch, trust, wait,
   reconciliation, and shutdown procedures.
@@ -60,7 +84,7 @@ backend. Review and QA continue to use prompt files and JSON results.
 4. Switch Foreman to the CLI and remove its periodic terminal state checks.
    Keep the current task records and the one-shot review pipeline.
 
-## Tests
+## Earlier journal and native CLI probes
 
 For the implemented journal subscription, use
 `python3 plugins/agent-foreman/scripts/events.py <task-folder>/status.jsonl`.
@@ -76,7 +100,7 @@ The caller drains the output stream and terminates its waiter on shutdown.
 | On an isolated Rex server, start a synthetic input loop with `rex new`. Send two inputs and an approval marker with `rex send` and `rex send-key enter`. Then send the exit input and collect `rex wait`. | The journal subscription emits two `turn-end` records and one synthetic `blocked` record. Rex reports exit separately. | Observed all four events. | |
 | In isolated Rex, start Codex with an initial prompt and the Foreman hook arguments. Send a second prompt with Rex to the same block. | Both `turn-end` events have the matching native `turn_id` from `turn-start`. | `Two real Codex turns matched their hook IDs on Rex.` | |
 | In isolated Rex, ask Codex to request approval for creating a file in its disposable working directory. Wait for `permission-requested` and capture the block once. | The real approval dialog is visible. The requested file remains absent while the dialog is open. | Observed `permission-requested` and `Would you like to run the following command?`. The file remained absent. | |
-| Run two instructions on each real backend, with the same Claude Code lead and a subscribed waiter. Repeat with an approval dialog and an interrupted connection. | Both replies arrive. Blocking, exit, and disconnection produce distinct outcomes. | Claude API returned HTTP 429 (`usage_limit_reached`). Herdr session integration is pending. | |
+| Run two instructions on each real backend, with the same Claude Code lead and a subscribed waiter. Repeat with an approval dialog and an interrupted connection. | Both replies arrive. Blocking, exit, and disconnection produce distinct outcomes. | Claude API returned HTTP 429 (`usage_limit_reached`). This early probe stopped before Herdr integration; see the subsequent checks above. | |
 
 The installed interactive Codex did not emit `SessionStart` before the first
 prompt in the idle startup trial. A prompt passed at launch produced the

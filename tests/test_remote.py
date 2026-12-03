@@ -1,9 +1,11 @@
 import shlex
 import subprocess
 import unittest
+from unittest.mock import patch
 
-from helpers import run
+from helpers import TempHome, run
 
+import config
 import remote
 
 
@@ -23,6 +25,18 @@ class Remote(unittest.TestCase):
     def test_bad_arguments(self):
         self.assertEqual(run("remote.py", "local").returncode, 2)
         self.assertEqual(run("remote.py", "local", "--").returncode, 2)
+
+    def test_rex_project_resolves_remote_login_without_herdr(self):
+        home = TempHome()
+        self.addCleanup(home.close)
+        home.write("state/agent-foreman/projects/o-r/project.json",
+                   {"repo": "o/r", "machines": {"r1": "~/src/r"}, "terminal": {"backend": "rex", "server": "worker"},
+                    "ssh_targets": {"r1": "remote-r1"}})
+        argv = ["r1", "--project", "o/r", "--cwd", "/src dir", "--", "python3", "-V"]
+        with patch.object(config, "herdr_machines", side_effect=AssertionError("unexpected Herdr call")), \
+                patch.object(remote.subprocess, "run", return_value=subprocess.CompletedProcess([], 9)) as ssh:
+            self.assertEqual(remote.main(argv), 9)
+        ssh.assert_called_once_with(remote.remote_argv("remote-r1", ["python3", "-V"], "/src dir"))
 
 
 if __name__ == "__main__":

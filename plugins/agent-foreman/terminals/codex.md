@@ -19,7 +19,7 @@ is absent, show the proposal from
 `config.py providers --agent codex --init --dry-run` and check the models
 available in the user's Codex installation.
 
-Use `config.py machines --agent codex` and the project settings to propose
+Use `config.py machines --project <repo> --agent codex` for saved projects and the setup guide for new projects to propose
 the local checkout and any enabled remote machines with their checkout paths.
 Check each proposed machine with `config.py check-machine`. Verify its
 terminal connection as the backend guide describes. Show which machines
@@ -41,37 +41,30 @@ when approved.
 These steps are for a lead assigned to a pane. Use **Lead** in
 `terminals/prompt.md` when the saved triage selects prompt mode.
 
-1. Verify the controller's terminal and the target machine's connection
-   using the backend guide. If the controller is outside the required
-   terminal, ask the person to resume it there. Select the machine as in
-   **Place** and use the same target for the task's terminal operations.
+1. Select the machine as in **Place**. Check its saved terminal connection
+   and checkout. For Rex, the controller connects to the configured server
+   from its current shell.
    Report an unavailable machine and wait for the person's placement decision.
 2. Pick a lead with `config.py tier --project "$repo" --difficulty "$difficulty"
    --role lead --kind codex`. If there is no candidate, ask the person to add
    a Codex profile to the tier. Keep the eligible profiles for pair review,
    Redteam review, and QA.
 3. Follow **Brief** in the main skill with the selected machine throughout.
-   Run `bundle.py push <machine>` and use its returned path for the agent.
-   Get the evidence path with `status.py dir --machine <machine>`. Pass
+   Run `bundle.py push <machine> --project <repo>` and use its returned path for the agent.
+   Get the evidence path with `status.py dir --machine <machine> --project <repo> --task <task>`. Pass
    `--agent codex --lead <profile>` to both forms of `loop.py render`.
    Write the brief, task, loop, and gate on that machine before prompting.
    Resolve the leading tilde of a remote task folder on the remote machine.
-4. Use the backend guide to open a task terminal on that machine. Start the
-   Codex lead in the task's dedicated checkout with
-   `python3 <bundle>/scripts/launch.py <profile> --name <task> --session-id <alias>
-   --task-dir <task-folder> --managed-turn`. Use a UUID for the alias. Follow
-   the Codex adapter's trust step, then confirm the agent is live. Use the
-   saved machine and pane ID to address it.
-5. Before the first work prompt, record the machine, tab, pane, alias,
-   profile, clone, task folder, and gate hash with `ledger.py upsert`
-   (see **Ledger** in the main skill). Log the launch.
-   The session hook can record Codex's native conversation ID after the
-   first prompt. Send the brief and wait for the turn in one background
-   operation through the same terminal connection.
+4. Record the machine, task folder, clone, bundle, profile, gate hash and
+   session UUID before the first turn. Use `terminal.py start` as shown in
+   **Terminal operations** in the main skill. Its launcher selects the
+   managed Codex options and the session hook records the native ID.
+5. Save the returned terminal IDs and log the launch. Use `terminal.py wait`
+   to receive the first result and `send --wait` for subsequent turns.
 
 ## Wait and resume
 
-Run the backend's send-and-wait and wait commands through the Codex shell
+Run `terminal.py send --wait` and `terminal.py wait` through the Codex shell
 tool. Use the same tool for long-running verification commands. Let the
 call yield and keep its execution session handle. Continue reading that
 same handle for its result.
@@ -89,8 +82,8 @@ alert can arrive between normal project status checks.
 Follow **Watch** and **Resume** in the main skill for pane tasks. Use the
 saved machine, pane, and bundle for each task. Reattach to working panes.
 If a pane's agent exited, get the person's approval to resume the recorded
-alias in the same checkout on that machine. Use the original launch
-options with `--resume <alias>` in place of `--session-id`. Ask the person
+alias in the same checkout on that machine. For tasks with a saved terminal record, use `terminal.py close` on the
+ended terminal and `terminal.py resume` with the same project and task. Ask the person
 in chat for decisions. Relay native approval prompts with the machine and
 pane where they appear. Substitute these shell waits for Claude's background
 tool and run reconciliation on startup, on terminal results, and when the

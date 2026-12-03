@@ -89,7 +89,7 @@ candidate.
 ┌──────────────────────────────────────────────────────────────────┐
 │ foreman: loop control                                            │
 ├──────────────────────────────────────────────────────────────────┤
-│ terminal commands: Herdr CLI and Foreman scripts                 │
+│ terminal commands: terminal.py selects Herdr or Rex              │
 ├───────────────────────────────────┬──────────────┬───────────────┤
 │ tab: one task's session           │ tab 2        │ ...           │
 │ pane 1: lead                      │              │               │
@@ -101,42 +101,26 @@ candidate.
 
 ### Terminal command layer
 
-Foreman sends instructions to the interactive lead through a terminal CLI
-and reads replies from the same terminal. `scripts/launch.py` starts the
-agent, `scripts/remote.py` runs commands locally or over SSH, and
-`scripts/events.py` streams the task's saved events. Pair review, Redteam
-review, and QA run in prompt mode and save their answers as JSON.
+Foreman controls the interactive lead with `scripts/terminal.py`. The
+controller stores its backend, server, machine, terminal IDs, launch ID
+and session alias under the project's `terminals/<task>.json`. The task
+machine receives a copy for stage labels. Pair, Redteam and QA continue
+to use the one-shot prompt and result pipeline.
 
-The shared task-level CLI in [issue #53](https://github.com/ragingwind/agent-skills/issues/53)
-targets two selectable backends, Herdr and Rex. Foreman will address a task
-by project and task ID. The adapter will open, inspect, rename, and close
-its terminal. It will also send prompts and read replies. The task record
-will keep the backend, server, terminal IDs, and agent conversation ID so
-Foreman can reconnect to the same lead.
-
-- **Herdr.** Foreman currently calls the [Herdr CLI](terminals/herdr.md)
-  directly. It opens a tab and pane, sends prompts, and waits for agent
-  state changes. For a saved remote machine it calls `herdr --machine`.
-- **Rex.** The isolated Rex tests observed Codex turn completion and approval
-  events. The shared CLI integration is tracked in issue #53. The Rex
-  adapter will send input to a terminal block and wait on events for the
-  agent's reply. `rex wait` on a terminal block reports process exit.
-  [Backend runbook](../../docs/terminal-backends.md) ·
-  [Rex CLI reference](https://www.superlogical.com/rex/docs/reference/cli#rex-wait-target)
-
-The shared CLI design uses events for waits. It reports readiness, reply
-completion, input needed, process exit, and disconnection as distinct
-outcomes.
-
-| Operation | Herdr today | Prompt mode |
+| Task operation | Herdr | Rex |
 | --- | --- | --- |
-| machines | saved herdr machines (SSH targets) | SSH targets |
-| open a session | tab in the project's workspace | the agent's own clone; its prompt and answer go in the task folder's `reviews/` |
-| start an agent | `pane run` of `launch.py` | a `launch.py --print --role` command that `loop.py prompt` prints, on another machine through `remote.py` (its login shell) |
-| send | `agent prompt`, `send-text`, `send-keys` | not possible: one prompt per run |
-| read | `pane read`, transcript | the JSON result in `reviews/`, transcript |
-| wait | `agent wait` | the process exits |
-| close | exit, `tab close` | nothing to close |
+| Start or resume | Open a tab in the project workspace and run the bundled launcher | Open a terminal block in the project session on the selected server |
+| Inspect, read, rename | Query the saved pane and tab | Inspect and capture the saved block, rename its window |
+| Send and wait | Submit to the ready agent and observe native state and launch hooks | Send text and Return to the live block and observe launch hooks and child exit |
+| Close | Release the task pane | Release the task block |
+
+The task journal retains turn, approval and process events. A waiter reads
+from the saved submission cursor, then blocks on notifications. It opens a
+streaming SSH command when the journal is on a remote machine. Rex's
+native process wait detects exit or disconnection. Turn completion comes
+from the managed harness hook. See the [task commands](SKILL.md#terminal-operations),
+[backend settings](setup/project.md#interactive-terminal) and
+[verification runbook](../../docs/terminal-backends.md).
 
 ### Agent adapters
 
