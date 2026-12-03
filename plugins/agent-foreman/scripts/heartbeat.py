@@ -28,6 +28,10 @@ def line(event, data):
             entry[key] = data[key]
     if launch_id := os.environ.get("AF_LAUNCH_ID"):
         entry["launch_id"] = launch_id
+    if event == "turn-end" and os.environ.get("AF_TERMINAL_REPLIES") == "1":
+        message = data.get("last_assistant_message")
+        if isinstance(message, str):
+            entry["reply"] = message
     return entry
 
 

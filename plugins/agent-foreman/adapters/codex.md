@@ -36,9 +36,9 @@ A new folder, such as a fresh clone, opens with this before the input line:
 ```
 
 - The cursor starts on **Trust and continue**; Enter answers it.
-- After launching the agent, use `terminal.py trust --project <repo> --task <task>`
+- After launching the agent, use `terminal.py trust --project <repo> --task <task> --wait`
   when the question appears. It checks the owned clone, current directory
-  and visible dialog. Wait for the startup reply before the next prompt.
+  and visible dialog, then waits for the startup result.
 - `codex exec` (prompt mode) does not ask.
 
 ## Screen

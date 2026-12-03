@@ -30,10 +30,12 @@ session = args[args.index("--session-id") + 1]
 scripts = Path(args[args.index("--plugin-dir") + 1]) / "scripts"
 
 
-def hook(event, turn=None):
+def hook(event, turn=None, reply=None):
     data = {"session_id": session}
     if turn:
         data["turn_id"] = turn
+    if reply is not None:
+        data["last_assistant_message"] = reply
     subprocess.run([sys.executable, str(scripts / "heartbeat.py"), event],
                    input=json.dumps(data), text=True, check=True)
 
@@ -57,8 +59,10 @@ for line in sys.stdin:
         for index in range(80):
             print(f"scrollback line {index}")
         print("\x1b[2J\x1b[H", end="")
-    print("OFFLINE REPLY: " + prompt, flush=True)
-    hook("stop", turn)
+    reply = "OFFLINE REPLY: " + prompt
+    if prompt != "no-screen-output":
+        print(reply, flush=True)
+    hook("stop", turn, reply)
 '''
 
 
@@ -145,6 +149,10 @@ class RexTerminalJourney(unittest.TestCase):
         current = self.run_cli("inspect")
         self.assertEqual(current["pane"], ref["pane"])
         self.assertEqual(current["journal"]["state"], "reply")
+
+        reply = self.run_cli("send", "--text", "no-screen-output", "--wait", "--timeout", "5")
+        self.assertEqual(reply["reply"], "OFFLINE REPLY: no-screen-output")
+        self.assertNotIn(reply["reply"], self.run_cli("read")["text"])
 
         blocked = self.run_cli("send", "--text", "ask-approval", "--wait", "--timeout", "5")
         self.assertEqual(blocked["state"], "blocked")

@@ -28,7 +28,7 @@ A new folder, such as a fresh clone, opens with this before the input line:
  Enter to confirm · Esc to cancel
 ```
 
-- On a new pane task, use `terminal.py trust --project <repo> --task <task>`
+- On a new pane task, use `terminal.py trust --project <repo> --task <task> --wait`
   when the folder question appears. It checks the clone marker, foreground
   directory, visible dialog and current selection before sending Down and
   Enter. If the dialog cannot be identified, ask the person to answer it.

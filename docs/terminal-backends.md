@@ -18,8 +18,8 @@ FOREMAN_LIVE_REX=1 PYTHONPATH=tests python3 -m unittest -v test_rex_terminal_liv
 | Environment | Observed through the task CLI |
 | --- | --- |
 | Rex 0.1.0-preview.27, offline harness | Submit a prompt, block for approval, resume the same turn from its journal offset, rename the window, close the task and detect a dropped server |
-| Rex with Claude Code 2.1.335 and a local model endpoint | Receive a startup reply and a second reply from the same agent, then close. A separate run confirmed the owned-clone trust dialog was answered once before startup |
-| Herdr 0.9.5 with Codex 0.172.0 and a local model endpoint | Receive two turns, send a multiline prompt, exit and resume the same conversation. An isolated native wait also detected server loss |
+| Rex with Claude Code 2.1.335 and a local model endpoint | Receive a startup reply and a second reply from the same agent, then close. On an owned clone, `trust --wait` returned the first reply text, repeating the command returned the same text without sending keys, and `send --wait` returned the second reply before any screen read |
+| Herdr 0.9.5 with Codex 0.172.0 and a local model endpoint | Receive two turns, send a multiline prompt, exit and resume the same conversation. Two turns returned the Stop hook’s reply text without reading the pane. An isolated native wait also detected server loss |
 | Rex and a separate OpenSSH daemon on loopback | A remote machine label selected its own Rex endpoint and SSH host. The task reference and journal crossed SSH. The waiter received the matching turn after approval and closed the task. |
 
 The first row is reproducible with the opt-in test above. The other

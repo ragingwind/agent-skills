@@ -119,6 +119,16 @@ class JournalEvents(unittest.TestCase):
         self.assertEqual(self.receive(second), ended)
         self.assertEqual(list(self.path.parent.iterdir()), [self.path])
 
+    def test_only_managed_terminal_stop_records_the_reply(self):
+        data = json.dumps({"turn_id": "t", "last_assistant_message": "one\ntwo", "secret": "ignored"})
+        env = {"AF_STATUS_FILE": str(self.path), "AF_LAUNCH_ID": "launch"}
+        for op, managed in [("stop", ""), ("prompt", "1"), ("stop", "1")]:
+            result = run("heartbeat.py", op, env={**env, "AF_TERMINAL_REPLIES": managed}, stdin=data)
+            self.assertEqual(result.returncode, 0, result.stderr)
+        rows = [json.loads(line) for line in self.path.read_text().splitlines()]
+        self.assertEqual([row.get("reply") for row in rows], [None, None, "one\ntwo"])
+        self.assertTrue(all("secret" not in row for row in rows))
+
     def test_replay_and_invalid_cursor(self):
         events.append(self.path, {"event": "start", "step": "계획"})
         cursor = self.path.stat().st_size

@@ -180,13 +180,25 @@ python3 <skill>/scripts/terminal.py wait --project <repo> --task <task>
 python3 <skill>/scripts/terminal.py send --project <repo> --task <task> --text "The plan is approved." --wait
 ```
 
-Run waits in the background. A blocked result goes to the person. After
-they respond, wait past the reported journal offset with `wait --after
-<offset>`. If launch shows the harness trust dialog, use `trust` once for
-the owned clone. If Rex cannot identify the visible dialog, have the person
-answer in the task pane. Use `read` for terminal output and
-`rename --label <stage>` for a stage label. At shutdown, `close` releases the task terminal. Use
-`resume` after closing an ended terminal to continue its saved conversation.
+If the harness shows a folder trust dialog for the owned clone, use this
+command to answer it and receive the startup result in the same call:
+
+```bash
+python3 <skill>/scripts/terminal.py trust --project <repo> --task <task> --wait --timeout 90
+```
+
+With an initial prompt it waits for that turn’s reply. With an empty initial
+prompt it waits for readiness. On `needs-inspection`, show the dialog to the
+person. On `blocked`, relay the approval request and continue after the person
+responds with `wait --after <offset>`. Run long waits in the background.
+
+For a completed turn, read `state: reply` and the `reply` text from the
+wait result. The task journal records the message before the screen may
+finish drawing. If the hook supplied no message or the bundle predates this
+field, `reply` is null. Consult the session transcript if the text is needed.
+Use `read` to inspect the terminal screen and `rename --label <stage>` for a
+stage label. At shutdown, `close` releases the task terminal. Use `resume`
+after closing an ended terminal to continue its saved conversation.
 Tasks started before this interface keep their saved bundle and use the
 legacy pane procedure in the [terminal command layer](ARCHITECTURE.md#terminal-command-layer).
 For prompt-mode agents use `terminals/prompt.md`.

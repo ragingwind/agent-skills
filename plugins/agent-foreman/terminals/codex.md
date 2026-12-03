@@ -60,7 +60,9 @@ These steps are for a lead assigned to a pane. Use **Lead** in
    **Terminal operations** in the main skill. Its launcher selects the
    managed Codex options and the session hook records the native ID.
 5. Save the returned terminal IDs and log the launch. Use `terminal.py wait`
-   to receive the first result and `send --wait` for subsequent turns.
+   for the first result, or `terminal.py trust --wait` if you see the folder
+   trust dialog. Use `send --wait` for subsequent turns. For a completed
+   turn, read the returned `reply` field.
 
 ## Wait and resume
 

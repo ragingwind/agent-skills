@@ -196,6 +196,28 @@ def save_task_ref(path, ref):
     persist(path, ref)
 
 
+def startup_trust(path, ref, wait):
+    from clone import trust
+
+    if ref.get("generation") and wait:
+        raise ValueError("the startup turn has finished; use wait for the current turn")
+    if ref.get("trust_attempted") or sync_worker(ref, "snapshot")["state"] != "starting":
+        if wait:
+            # Reattach without sending keys. The journal decides readiness.
+            return None
+        raise ValueError("the lead has already started or received trust input; inspect the pane")
+
+    def reserve_trust():
+        ref["trust_attempted"] = True
+        persist(path, ref)
+
+    saved = {ref["machine"]: {"target": ref["ssh_target"], "enabled": True}} if ref.get("ssh_target") else {}
+    result = trust(ref["machine"], ref["pane"], ref["cwd"], ref["kind"], 1, saved, ref, reserve_trust)
+    if result.get("error"):
+        raise ValueError(result["error"])
+    return result
+
+
 def execute(args):
     if not config.REPO.fullmatch(args.project) or (args.command != "list" and not config.NAME.fullmatch(args.task)):
         raise ValueError("expected a repository owner/name and a task ID")
@@ -237,25 +259,18 @@ def execute(args):
             adapter.rename(ref, args.label)
             return {"label": args.label}
         if op == "trust":
-            from clone import trust
-            saved = {ref["machine"]: {"target": ref["ssh_target"], "enabled": True}} if ref.get("ssh_target") else {}
-            if ref.get("trust_attempted") or sync_worker(ref, "snapshot")["state"] != "starting":
-                raise ValueError("the lead has already started or received trust input; inspect the pane")
-
-            def reserve_trust():
-                ref["trust_attempted"] = True
-                persist(path, ref)
-
-            result = trust(ref["machine"], ref["pane"], ref["cwd"], ref["kind"], 1, saved, ref, reserve_trust)
-            if result.get("error"):
-                raise ValueError(result["error"])
-            return result
-        native = adapter.inspect_terminal(ref)
-        if native["state"] in ("exited", "disconnected"):
-            return native
-        snap = sync_worker(ref, "snapshot", *boundary(ref))
-        if op == "inspect":
-            return {**ref, "terminal": native, "journal": snap}
+            trust_result = startup_trust(path, ref, args.wait)
+            if not args.wait:
+                return trust_result
+            if trust_result and not (trust_result["answered"] or trust_result["ready"]):
+                return {**trust_result, "state": "needs-inspection"}
+        else:
+            native = adapter.inspect_terminal(ref)
+            if native["state"] in ("exited", "disconnected"):
+                return native
+            snap = sync_worker(ref, "snapshot", *boundary(ref))
+            if op == "inspect":
+                return {**ref, "terminal": native, "journal": snap}
         if op == "send":
             if snap["state"] not in ("ready", "reply"):
                 raise ValueError(f"lead is {snap['state']}; inspect the existing turn before sending")
@@ -268,7 +283,17 @@ def execute(args):
             adapter.send(ref, args.text)
             if not args.wait:
                 return {"state": "submitted"}
-    result = asyncio.run(wait_result(ref, args.until, args.timeout, getattr(args, "after", None)))
+    if op == "trust":
+        until = "reply" if ref.get("initial_prompt") else "ready"
+        # The native backend may still display the trust prompt we just answered.
+        # Subsequent approval requests and replies are delivered by launch hooks.
+        result = asyncio.run(wait_result(ref, until, args.timeout, after=0))
+        result.update(answered=bool(trust_result and trust_result["answered"]), ready=result["state"] in ("ready", "reply"),
+                      waiting=result["state"] in ("timeout", "blocked"))
+    else:
+        result = asyncio.run(wait_result(ref, args.until, args.timeout, getattr(args, "after", None)))
+    if result["state"] == "reply":
+        result.setdefault("reply", None)  # Old bundles can report completion without the message.
     if result.get("conversation_id"):
         with locked(path):
             current = config.read_settings(str(path))
@@ -295,9 +320,11 @@ def main(argv=None):
             sub.add_argument("--initial-prompt", default="Report ready for the Foreman brief and wait for instructions.")
         if name == "send":
             sub.add_argument("--text", required=True)
+        if name in ("send", "trust"):
             sub.add_argument("--wait", action="store_true")
-        if name in ("send", "wait"):
+        if name in ("send", "wait", "trust"):
             sub.add_argument("--timeout", type=float, default=3600)
+        if name in ("send", "wait"):
             sub.add_argument("--until", choices=("ready", "reply"), default="reply")
         if name == "wait":
             sub.add_argument("--after", type=int, help="wait past the preceding blocked result offset")

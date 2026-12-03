@@ -20,6 +20,7 @@ def update(state, row, previous_turn=None):
     if phase == "exited" or (turn and turn == previous_turn):
         return False
     if event == "process-exit":
+        state.pop("reply", None)
         state.update(state="exited", exit_code=row.get("exit_code"))
     elif event == "session-start":
         state["session_started"] = True
@@ -28,11 +29,13 @@ def update(state, row, previous_turn=None):
     elif event == "turn-start":
         if (turn and turn == state.get("turn_id")) or (active and not turn):
             return False
+        state.pop("reply", None)
         state.update(state="working", turn_id=turn)
     elif event in ("input-needed", "permission-requested") and active and matches:
         state["state"] = "blocked"
     elif event == "turn-end" and active and matches:
-        state["state"] = "reply"
+        message = row.get("reply")
+        state.update(state="reply", reply=message if isinstance(message, str) else None)
     else:
         return False
     if row.get("session_id"):

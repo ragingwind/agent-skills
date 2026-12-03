@@ -124,6 +124,60 @@ class Terminal(unittest.TestCase):
             self.call("trust", expected=2)
             trust.assert_not_called()
 
+    def test_trust_wait_returns_hook_reply_before_the_screen_repaints(self):
+        def accept(*args):
+            args[-1]()
+            self.event("session-start", None)
+            self.event("turn-start", "first")
+            events.append(self.journal, {"launch_id": self.launch, "event": "turn-end",
+                                         "turn_id": "first", "reply": "첫 응답"})
+            return {"ready": False, "answered": True, "waiting": True}
+
+        with patch("clone.trust", side_effect=accept) as trust:
+            result = self.call("trust", "--wait", "--timeout", "2")
+            self.assertEqual((result["state"], result["ready"], result["answered"], result["reply"]),
+                             ("reply", True, True, "첫 응답"))
+            self.assertFalse(result["waiting"])
+            again = self.call("trust", "--wait", "--timeout", "2")
+            self.assertFalse(again["answered"])
+            self.assertEqual(again["reply"], "첫 응답")
+            trust.assert_called_once()
+        self.adapter.read.assert_not_called()
+
+    def test_trust_wait_reports_unrecognized_dialog_without_waiting_or_typing(self):
+        with patch("clone.trust", return_value={"ready": False, "answered": False,
+                                                "waiting": True, "screen": "choose a profile"}):
+            result = self.call("trust", "--wait", "--timeout", "1")
+        self.assertEqual((result["state"], result["screen"]), ("needs-inspection", "choose a profile"))
+
+    def test_startup_timeout_can_be_resumed_without_repeating_trust_input(self):
+        def accept(*args):
+            args[-1]()
+            return {"ready": False, "answered": True, "waiting": True}
+
+        with patch("clone.trust", side_effect=accept) as trust:
+            timed_out = self.call("trust", "--wait", "--timeout", "0.15", expected=124)
+            self.assertEqual((timed_out["state"], timed_out["ready"], timed_out["answered"]),
+                             ("timeout", False, True))
+            self.event("turn-start", "boot")
+            self.event("permission-requested", "boot")
+            blocked = self.call("trust", "--wait", "--timeout", "2")
+            self.assertEqual((blocked["state"], blocked["ready"], blocked["answered"]),
+                             ("blocked", False, False))
+            self.event("turn-end", "boot")
+            reply = self.call("wait", "--after", str(blocked["offset"]), "--timeout", "2")
+            self.assertEqual((reply["state"], reply["reply"]), ("reply", None))
+            trust.assert_called_once()
+
+    def test_empty_startup_prompt_waits_for_session_ready(self):
+        self.call("close")
+        self.launch = self.call("start", *self.start_args, "--initial-prompt", "")["launch_id"]
+        self.event("session-start", None)
+        with patch("clone.trust") as trust:
+            result = self.call("trust", "--wait", "--timeout", "2")
+            self.assertEqual((result["state"], result["ready"], result["answered"]), ("ready", True, False))
+            trust.assert_not_called()
+
     def test_native_process_exit_is_separate_from_turn_completion(self):
         self.adapter.exit_command.return_value = [sys.executable, "-c", "print('exit')"]
         self.adapter.decode_exit.return_value = {"state": "exited", "exit_code": 4}
