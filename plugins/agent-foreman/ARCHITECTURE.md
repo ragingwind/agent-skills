@@ -23,8 +23,8 @@ text; a loop is drawn as a sequence, with its outcomes listed under it.
 >   code, at the head commit.
 >
 > When evidence is missing, or the records do not support it, the foreman
-> sends the step back with what is missing. At high difficulty, the foreman
-> also checks the plan against the task before any code is built
+> sends the step back with what is missing. At high difficulty or in a pane,
+> the foreman also checks the plan against the task before any code is built
 > (`plan-check`). A task triaged to a pane waits for the person's approval.
 
 ## 1. Who does what
@@ -35,7 +35,7 @@ text; a loop is drawn as a sequence, with its outcomes listed under it.
 | Lead | Runs one task in its own clone, starts its pair, runs the gate before marking the pull request ready, and reports | Foreman | A task pane for approval or a background prompt-mode run, as recorded by triage |
 | Pair | Reviews the lead's diff (step `review`) and the fixes (step `recheck`) | Lead | A prompt-mode run (`launch.py --print --role pair`) in its own clone at the lead's head |
 | Red team | Tries to break the change (step `redteam-review`) | Foreman | A prompt-mode run in its own clone at the lead's head |
-| QA | Runs the full tests and the user scenario test (step `test`) | Foreman | A prompt-mode run in its own clone at the lead's head |
+| QA | Runs the PR scenario and assigned source tests, or tests the deployed version on a staging route | Foreman | An independent prompt-mode run |
 | Helper, audit lead, scenario agent | The epic loop's roles | Foreman | A pane |
 | Person | Decisions that need approval, high-difficulty merges, blocked removals, permission prompts, findings no script can settle | — | — |
 
@@ -72,8 +72,8 @@ text; a loop is drawn as a sequence, with its outcomes listed under it.
 The foreman manages leads, not the pair. A lead moves from step to step on
 its own and hands in evidence at the end of each step. The foreman checks the
 evidence (`gate.py record`). When evidence is missing, the foreman sends the
-step back. At high difficulty, the lead waits after plan for the foreman's
-`plan-check`. The foreman also steps in at stop points, on a missed report,
+step back. At high difficulty or in a pane, the lead waits after plan for
+the foreman's `plan-check`. The foreman also steps in at stop points, on a missed report,
 and on events that the lead cannot handle.
 
 Every agent gets its own profile, so one task can mix gateways: a lead on a
@@ -208,7 +208,8 @@ it uses, and `next`: where each outcome goes, a step id or `stop`. The last
 outcome in `next` is the success path; `config.py check` reports a loop whose
 success path does not reach `stop` from the work loop's first step and from
 each check step. Each step's `run` rule selects when it runs. `if-complex`
-uses `triage.dag_required` from the task's saved triage. A stage
+uses `triage.dag_required` from the task's saved triage. A task triaged to a
+pane runs `plan-check` whatever its rule. A stage
 is a run of steps with the same `stage`; tab labels, status lines and
 reports follow the stages. Setup (loop) designs the loops;
 each project can change them.
@@ -228,13 +229,13 @@ hash.
   │                                               │                   │
   │ plan      plan.md rows, scenario.md ─────────────────────────────▶│ end done + evidence
   │ implementation-graph  dependencies for complex work ───────────▶│ end done + evidence
-  │ plan-check  high only: the lead stops and waits; the FOREMAN reads│
+  │ plan-check  on required approval, the lead waits; the FOREMAN reads│
   │           the plan against task.md's done-when ──────────────────▶│ end go | back (foreman)
   │ build     one row at a time, its tests ──────────────────────────▶│ end done + evidence
-  │ verify    tests, smoke, scenario.md ─────────────────────────────▶│ end done | fail
+  │ verify    tests, smoke, scenario.md ─────────────────────────────▶│ end done | fail | scenario-fixed
   │ review    clone at head, loop.py prompt ─────▶│                   │
   │◀──────────────────────────── answer, Verdict ─│                   │
-  │           ───────────────────────────────────────────────────────▶│ end done
+  │           ───────────────────────────────────────────────────────▶│ end approved | done
   │ simplify  clean-up commits ──────────────────────────────────────▶│ end done
   │ fix       address required findings ────────────────────────────▶│ end done | large
   │ recheck   only the fixes, loop.py prompt ────▶│                   │
@@ -250,23 +251,25 @@ hash.
    plan-check ─back─▶ plan             build ─done─▶ verify
    verify ─done─▶ review               verify ─fail─▶ build
    review ─done─▶ simplify             simplify ─done─▶ fix
+   review ─approved─▶ finalize         verify ─scenario-fixed─▶ finalize
    fix ─done─▶ recheck                 fix ─large─▶ build
    recheck ─approved─▶ finalize        recheck ─changes─▶ fix
    finalize ─done─▶ stop               finalize ─conflict─▶ build
  actors: lead = plan, implementation-graph, build, verify, simplify, fix, finalize · pair = review, recheck · foreman = plan-check
  a trivial task skips: review, simplify, fix, recheck
  low and mid skip: plan-check
+ a task in a pane runs: plan-check
  work that does not need a graph skips: implementation-graph
 ```
 
 - The stages are plan (work breakdown, an implementation graph when needed,
-  and plan-check at high), build, verify, review
+  and plan-check when approval is required), build, verify, review
   (review, simplify, fix, recheck) and finalize.
 - **Every step ends with evidence, and the foreman checks it.** The lead's
   `end` line names the step's result and where to find the evidence
   (`status.py note --done`). The script refuses an `end` line without
-  `--done`. The foreman reads the line and runs `gate.py record --step
-  <step>`, which checks the step's required records (section 8). When a
+  `--done`. It runs the same evidence checks as `gate.py record --step
+  <step>` before publishing the end line (section 8). When a
   record is missing or the evidence does not match, the foreman goes back to
   the lead. The foreman asks a question, or sends the step back with what is
   missing.
@@ -274,7 +277,9 @@ hash.
   The foreman checks whether `plan.md` and `scenario.md` cover every
   done-when and checks the graph when required. For a task triaged to a
   pane, the foreman gets the person's approval before recording `go`.
-- The pair's `review` always ends with `done`. In `recheck` the pair's
+- On the default review path, `review → approved` and
+  `verify → scenario-fixed` reach finalize without a new review round;
+  `loop.md` says when the Lead takes them. In `recheck` the pair's
   verdict is the outcome. The default prompt requests changes for an open
   `must-fix` or a `should-fix` without an approved deferral. A `should-fix`
   requires evidence of a specific regression risk or substantial maintenance
@@ -364,7 +369,9 @@ None of them runs on the lead's profile (section 4).
  --event end --step S --outcome X ────▶ --done holds the evidence, and
    --done "<evidence>"                  X is one of S's next keys?
                                         ├─ no  ─▶ exit 2, nothing written
-                                        └─ yes ─▶ append ────────────▶ S end, X, to Y, evidence
+                                        └─ yes ─▶ check records
+                                                  ├─ missing: exit 6, log the blocker
+                                                  └─ valid: append ─▶ S end, X, to Y, evidence
                                                   prints "next: Y"
                                                   (Y = stop: a stop point)
  starts Y ◀──────────────────────────── loop.md: follow the printed next step
@@ -387,7 +394,7 @@ None of them runs on the lead's profile (section 4).
 | Ready | Lead | Finalize passed the gate and ends with `done`. The PR is ready by default and stays in draft for QA replay | `status.py note` prints `next: stop`. The foreman checks the claim before the verification session |
 | A decision for the person | Lead | A choice the task does not settle that changes what a user or caller sees, an interface, a schema or file format, or a core module | A prompt (`loop.md`); the lead writes the stop line with `status.py note --event stop` |
 | Blocked | Lead | Something it cannot get or do, after trying once more | A prompt; the stop line with `--blocked` |
-| Waiting for the foreman | Lead | At high difficulty, after plan: `plan-check` is the foreman's step | A script: `status.py note` says that the next step is the foreman's, and that the lead stops. The foreman writes `plan-check`'s end line and tells the lead where to go on |
+| Waiting for the foreman | Lead | After plan when triage requires a checkpoint or the person requests one | `status.py note` tells the Lead to wait. Foreman records the decision and returns the next step. |
 | The third recheck still says `changes` | Lead | fix and recheck repeat | A prompt only (`loop.md`); no script counts rechecks |
 | Ask the person | Foreman | No verdict, an `environment` mismatch, a `not run` test, a failure that also fails on the base, 3 rounds that still find something | A prompt (`SKILL.md`). Merging anyway takes `gate.py run --skip verdict:<role>`; the gate refuses a bare `verdict` |
 | Merge blocked | Foreman | The merge gate exits 6 | A script (`gate.py`). A `gate-file` or `loop-file` block: tell the person and merge nothing |
@@ -500,7 +507,9 @@ Pass conditions are code, not prose (`scripts/gate.py`).
 - The foreman records `gate.py hash <gate.json>` in the ledger and passes it
   to every gate run of its own with `--sha`; a changed gate file blocks as
   `gate-file`.
-- With project setting `tests.full_mode: qa-replay`, the lead's draft
+- On a staging route, see [Tester routing](setup/loop.md#tester-routing)
+  for who runs the source suite and who runs the scenario.
+- With pre-merge `tests.full_mode: qa-replay`, the lead's draft
   handoff and foreman's preflight use `--before-qa`. The gate saves the
   PR's head, base and full-command hash as a QA request. Under the
   machine's full-test lock, QA records its exit status and log digest in

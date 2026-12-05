@@ -90,7 +90,8 @@ class Walk(unittest.TestCase):
 
     def records(self, scenario=True):
         """What the lead's skills write while they work."""
-        for name, text in (("plan.md", tg.PLAN), ("handoff.md", tg.HANDOFF)) + ((("scenario.md", tg.SCENARIO),)
+        plan = tg.PLAN.replace("abc1234", self.head) + "\n## Checks\n### Tests near the change\nunit passed\n### Smoke\nsmoke passed\n"
+        for name, text in (("plan.md", plan), ("handoff.md", tg.HANDOFF)) + ((("scenario.md", tg.SCENARIO),)
                                                                               if scenario else ()):
             with open(os.path.join(self.task, name), "w") as f:
                 f.write(text)
@@ -230,6 +231,23 @@ class Walk(unittest.TestCase):
         self.assertEqual(self.note("plan-check", "end", "go", lead=False), "build")
         rows = self.summary()
         self.assertEqual(rows["step"], "plan-check")
+
+    def test_rebase_conflict_returns_to_build_before_handoff_exists(self):
+        self.brief()
+        self.assertEqual(self.note("finalize", "end", "conflict"), "build")
+        self.note("build", "start")
+
+    def test_verified_retry_is_required_after_a_previously_passing_gate(self):
+        self.brief("--trivial")
+        self.records(scenario=False)
+        self.walk("plan", [])
+        self.assertEqual(self.gate("--before-ready"), (0, []))
+        self.note("verify", "start", round=2)
+        self.assertEqual(self.gate("--before-ready"), (6, ["steps"]))
+        self.assertEqual(self.note("verify", "end", "fail", round=2), "build")
+        self.assertEqual(self.gate("--before-ready"), (6, ["steps"]))
+        self.walk("build", [], round=2)
+        self.assertEqual(self.gate("--before-ready"), (0, []))
 
     def test_trivial_loop(self):
         self.brief("--trivial")

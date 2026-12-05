@@ -30,7 +30,9 @@ For each chosen section, ask for the keys the person wants to change, each
 with `Keep: <its value now>` first. Notes:
 
 - `permission: default` makes agents stop at permission prompts; the person
-  answers them in the agent's tab, never the foreman.
+  answers them in the agent's tab, never the foreman. Every task then runs
+  in a pane and pauses at `plan-check`, but keeps its measured difficulty,
+  so the foreman still merges low and mid work.
 - A label per stage uses the loop's stage names (`loop.py show`).
 - A `bundle` skill must be one `config.py skills` lists.
 - Set `report.language` to `auto` to follow the person's language or

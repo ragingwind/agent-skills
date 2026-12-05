@@ -1,16 +1,19 @@
+import fcntl
 import io
 import json
 import os
 from pathlib import Path
+import select
 import shlex
 import socket
 import stat
 import subprocess
+import sys
 import unittest
 from contextlib import redirect_stdout
 from unittest.mock import patch
 
-from helpers import TempHome, run, task_loop
+from helpers import SCRIPTS, TempHome, run, task_loop
 from test_gate import pr
 
 import config
@@ -195,6 +198,47 @@ class QAReplay(unittest.TestCase):
         self.check("--before-ready")
         self.answer(first, ok=False)
         self.check("--before-ready", blocked=("verdict:qa", "command"))
+        self.assertEqual(self.counter.read_text(), "ran\n")
+
+    def test_valid_evidence_bypasses_a_busy_machine_lock(self):
+        self.check("--before-qa")
+        source, retry = "1" * 32, "2" * 32
+        self.assertEqual(self.record(source).returncode, 0)
+        self.answer(source)
+        env = {**os.environ, "AF_TASK_DIR": str(self.task), "AF_ROLE": "qa", "AF_AGENT": "qa-1",
+               "AF_ROLE_HEAD": self.head, "AF_LAUNCH_ID": retry}
+        with (self.task / "busy.lock").open("w") as holder:
+            fcntl.flock(holder, fcntl.LOCK_EX)
+            result = subprocess.run([sys.executable, str(Path(SCRIPTS) / "fulltest.py"), "--record-qa",
+                                     "--lock", holder.name, "--", self.command], cwd=self.checkout, env=env,
+                                    capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("reused QA full tests", result.stdout)
+        self.assertEqual(json.loads((self.records / f"{retry}.json").read_text())["source"], source)
+        self.answer(retry, attempt=2)
+        self.check("--before-ready")
+        self.assertEqual(self.counter.read_text(), "ran\n")
+
+    def test_waiter_rechecks_evidence_after_the_prior_qa_answer_arrives(self):
+        self.check("--before-qa")
+        source, retry = "1" * 32, "2" * 32
+        self.assertEqual(self.record(source).returncode, 0)
+        env = {**os.environ, "AF_TASK_DIR": str(self.task), "AF_ROLE": "qa", "AF_AGENT": "qa-1",
+               "AF_ROLE_HEAD": self.head, "AF_LAUNCH_ID": retry}
+        with (self.task / "busy.lock").open("w") as holder:
+            fcntl.flock(holder, fcntl.LOCK_EX)
+            with subprocess.Popen([sys.executable, str(Path(SCRIPTS) / "fulltest.py"), "--record-qa",
+                                   "--lock", holder.name, "--", self.command], cwd=self.checkout, env=env,
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as process:
+                try:
+                    self.assertTrue(select.select([process.stderr], [], [], 10)[0])
+                    self.assertIn("waiting for the full-test lock", process.stderr.readline())
+                    self.answer(source)
+                finally:
+                    fcntl.flock(holder, fcntl.LOCK_UN)
+                stdout, stderr = process.communicate(timeout=10)
+        self.assertEqual(process.returncode, 0, stderr)
+        self.assertIn("reused QA full tests", stdout)
         self.assertEqual(self.counter.read_text(), "ran\n")
 
     def test_real_exit_75_is_distinct_from_disk_refusal(self):

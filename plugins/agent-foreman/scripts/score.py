@@ -6,7 +6,7 @@ or high. The foreman adds what paths cannot show and decides.
 Usage:
   score.py estimate --project OWNER/REPO [--issue N] [--paths P,...] [--lines N]
                     [--files N] [--bug] [--previous low|mid|high]
-                    [--approval-reason TEXT] [--complex]
+                    [--plan-check] [--approval-reason TEXT] [--complex]
   score.py diff [--base REF] [--cwd DIR] [--project OWNER/REPO] [--previous low|mid|high]
 
 `estimate` is for an issue before any code: the foreman gives the paths it
@@ -227,7 +227,10 @@ def main(argv):
     ap.add_argument("--base", default="origin/main")
     ap.add_argument("--cwd", default=".")
     ap.add_argument("--previous", choices=LEVELS)
-    ap.add_argument("--approval-reason", action="append", default=[], metavar="TEXT")
+    ap.add_argument("--plan-check", action="store_true",
+                    help="estimate: pause for plan approval at the task's measured difficulty")
+    ap.add_argument("--approval-reason", action="append", default=[], metavar="TEXT",
+                    help="estimate: escalate an unscored risk to high difficulty and human merge")
     ap.add_argument("--complex", action="store_true", help="estimate: plan an implementation graph")
     ap.add_argument("--qa-timing", choices=QA_TIMINGS, help="estimate: when the Tester verifies the change")
     ap.add_argument("--qa-reason", help="estimate: why this Tester route was selected")
@@ -235,8 +238,8 @@ def main(argv):
     if args.mode == "estimate" and not args.project:
         print("score.py: estimate needs --project", file=sys.stderr)
         return 2
-    if args.mode == "diff" and (args.complex or args.approval_reason or args.qa_timing or args.qa_reason):
-        ap.error("--complex, --approval-reason, --qa-timing and --qa-reason are only for estimate")
+    if args.mode == "diff" and (args.complex or args.plan_check or args.approval_reason or args.qa_timing or args.qa_reason):
+        ap.error("--complex, --plan-check, --approval-reason, --qa-timing and --qa-reason are only for estimate")
     if any(not reason.strip() for reason in args.approval_reason):
         ap.error("--approval-reason needs a nonempty reason")
     active = settings(args.project)
@@ -263,15 +266,18 @@ def main(argv):
                    "recent_fixes": recent}
     scored = result(L, l_reasons, I, i_reasons, docs_only, args.previous, metrics, judge)
     if args.mode == "estimate":
-        reasons = args.approval_reason
-        if active["launch"]["permission"] == "default":
-            reasons = [*reasons, "the project's launch permissions require a pane for approval prompts"]
-        route = triage(scored, labels, cfg, args.issue, reasons, args.complex)
+        route = triage(scored, labels, cfg, args.issue, args.approval_reason, args.complex)
         scored["triage"] = route
         if route["mode"] == "pane":
             scored.update(difficulty="high", person_approves_merge=True, trivial_candidate=False)
         elif route["dag_required"]:
             scored["trivial_candidate"] = False
+        if args.plan_check:
+            route["approval_reasons"].append("the person requested a plan checkpoint")
+        if active["launch"]["permission"] == "default":
+            route["approval_reasons"].append("the project's launch permissions require a pane for approval prompts")
+        if route["approval_reasons"]:
+            route["mode"] = "pane"
         qa = active.get("ops", {}).get("qa")
         if (args.qa_timing or args.qa_reason) and not isinstance(qa, dict):
             ap.error("QA timing options need a project qa policy")
@@ -282,8 +288,8 @@ def main(argv):
             reason = (args.qa_reason or default_reason).strip()
             if timing not in QA_TIMINGS or not reason:
                 ap.error("choose a valid QA timing and a nonempty reason")
-            if timing == "after-merge" and route["mode"] == "pane":
-                timing, reason = "before-merge", "the task requires human approval"
+            if timing == "after-merge" and scored["person_approves_merge"]:
+                timing, reason = "before-merge", "the person approves the merge"
             route["qa"] = {"timing": timing, "reason": reason}
             if timing == "after-merge":
                 environment = qa.get("staging_environment")

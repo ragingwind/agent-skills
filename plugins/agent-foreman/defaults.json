@@ -198,7 +198,7 @@
         "id": "plan-check",
         "stage": "plan",
         "actor": "foreman",
-        "does": "The foreman reads plan.md and scenario.md against task.md's done-when and the plan step's evidence. The lead waits for the foreman's answer: go on to build, or go back to plan with what is missing.",
+        "does": "Foreman checks plan.md and the applicable test evidence against task.md's done-when. For nontrivial work, check scenario.md too. The Lead waits for the decision to proceed or revise the plan.",
         "skills": [],
         "next": {
           "back": "plan",
@@ -228,7 +228,7 @@
         "id": "verify",
         "stage": "verify",
         "actor": "lead",
-        "does": "Run the tests near the change and the smoke test, and run scenario.md in a fresh clone (not for a trivial task). Write the results in plan.md's Checks and in scenario.md's Agent blocks.",
+        "does": "Run the focused checks. For nontrivial work, also run the smoke test and scenario.md in a fresh clone. Record actual results.",
         "skills": [],
         "next": {
           "fail": "build",
@@ -333,7 +333,7 @@
       },
       {
         "id": "triage",
-        "stage": "plan",
+        "stage": "triage",
         "actor": "foreman",
         "does": "Read the issue and GitHub labels, score importance, difficulty and scope, and save triage.json. Select a pane when human approval is required and prompt mode otherwise. Mark large or complex work for an implementation graph.",
         "skills": [],

@@ -36,7 +36,8 @@ class FullTest(unittest.TestCase):
         self.assertFalse(os.path.exists(self.marker))
 
     def test_bad_arguments(self):
-        for args in (["--"], [], ["--min-free-gb", "-1", "--", "true"]):
+        for args in (["--"], [], ["--min-free-gb", "-1", "--", "true"],
+                     ["--record-qa", "--head", "a" * 40, "--", "true"]):
             self.assertEqual(run("fulltest.py", *args).returncode, 2, args)
 
     def test_waits_while_another_run_holds_the_lock(self):

@@ -24,6 +24,13 @@ defines this report.
 
 ## Tester routing
 
+Confirm who runs the source suite separately from where Tester exercises
+the user scenario. With a saved `tests.full` command, recommend QA replay
+for compatible new setups. On a before-merge task with replay, QA records the suite
+in its checkout and the gates verify that result. On an after-merge task,
+Foreman runs the source suite on the PR head at the merge gate and Tester
+checks the deployed service. CI remains required on both configured routes.
+
 Set `ops.qa.default` to `before-merge` to use the PR Tester and require a current
 test handoff in the PR body. To allow after-merge QA, set
 `ops.qa.staging_environment` to the name of a working staging environment.
@@ -239,10 +246,13 @@ Go into the chosen parts only.
   path, which must reach `stop`). Put it in the list where it runs, with no
   `"after"` key: saving works out its place, and the dry run's `written`
   shows it. A step is removed with `{"id": "<id>", "remove": true}`. The
-  order of existing steps stays.
+  order of existing steps stays. The outcomes `approved` on `review` and
+  `scenario-fixed` on `verify` are reserved: ending a step with one needs
+  the Pair's approval at the current head, and the gate then skips
+  `simplify`, `fix` and `recheck`.
 - **Difficulty**: per step, `run` at low, mid and high (`always`, `never`,
   `if-not-trivial`, `if-complex`). `if-complex` uses the saved triage graph
-  requirement. A stage whose steps all do not run is skipped.
+  requirement. A task triaged to a pane runs `plan-check` whatever its rule. A stage whose steps all do not run is skipped.
 - **Roles**: `mode` (`prompt` or `pane`), `step` (tiers above the lead's),
   `no_edit` (`true`: the agent edits no file, whatever its kind), and the
   fixed prompt for the role. `loop.py prompt` appends the step's approved

@@ -5,6 +5,7 @@ JSON line each, appended and never rewritten.
 Usage:
   log.py add --project OWNER/REPO --event EVENT [--task TASK] [--text TEXT] [--data JSON]
   log.py tail --project OWNER/REPO [-n N] [--event EVENT] [--task TASK]
+  log.py pending-testers --project OWNER/REPO [--task TASK]
 
 Events are free words such as `brief`, `launch`, `prompt`, `report`,
 `decision`, `difficulty`, `gate`, `merge`, `cleanup`, `stall`. Put no secret
@@ -38,11 +39,10 @@ def add(repo, event, task="", text="", data=None):
     return row
 
 
-def tail(repo, n=30, event=None, task=None):
+def project_events(repo, event=None, task=None):
     path = log_path(repo)
     if not os.path.exists(path):
-        return []
-    rows = []
+        return
     with open(path, encoding="utf-8") as f:
         for raw in f:
             try:
@@ -50,13 +50,74 @@ def tail(repo, n=30, event=None, task=None):
             except ValueError:
                 continue
             if isinstance(row, dict) and (event is None or row.get("event") == event) and (task is None or row.get("task") == task):
-                rows.append(row)
+                yield row
+
+
+def tail(repo, n=30, event=None, task=None):
+    rows = list(project_events(repo, event, task))
     return rows[-n:]
+
+
+def pending_testers(repo, task=None):
+    """Fold staging handoffs over the entire journal, including archived Builder tasks."""
+    handoffs = {}
+    seen_heads = {}
+    seen_starts = set()
+    task_pr = {}
+    for row in project_events(repo, task=task):
+        event, data = row.get("event"), row.get("data")
+        if event not in ("tester-handoff", "tester-start", "tester-result") or not isinstance(data, dict):
+            continue
+        # A start or result without `pr` belongs to the PR its task handed off.
+        pr = str(data.get("pr") or (event != "tester-handoff" and task_pr.get(row.get("task")))
+                 or row.get("task") or "")
+        if event == "tester-handoff" and row.get("task"):
+            task_pr[row["task"]] = pr
+        environment = data.get("environment") or ""
+        head = data.get("pr_head") or data.get("head")
+        if not pr or not isinstance(environment, str) or (head is not None and not isinstance(head, str)):
+            continue
+        key = (pr, environment)
+        entry = handoffs.get(key)
+        if event == "tester-handoff":
+            revisions = seen_heads.setdefault(key, set())
+            if head in revisions:
+                continue
+            revisions.add(head)
+            entry = {"state": "pending", "pr_head": head, "handoff": row}
+            handoffs[key] = entry
+            continue
+        if entry is None or entry["state"] == "complete":
+            continue
+        # Older starts/results sometimes omit pr_head. Only infer it for a single handoff revision.
+        if head != entry["pr_head"] and (head is not None or len(seen_heads[key]) != 1):
+            continue
+        deployed = data.get("deployed_sha")
+        attempt = data.get("result_path")
+        if event == "tester-start":
+            if not isinstance(deployed, str) or not deployed or (attempt is not None and not isinstance(attempt, str)):
+                continue
+            run = (*key, entry["pr_head"], deployed, attempt)
+            if run not in seen_starts:
+                seen_starts.add(run)
+                entry.update(state="running", start=row, latest=row)
+            continue
+        verdict = data.get("verdict") or data.get("result")
+        start = entry.get("start", {}).get("data", {})
+        if start and (deployed != start["deployed_sha"] or attempt != start.get("result_path")):
+            continue
+        if not start and verdict != "blocked":
+            continue
+        if verdict == "pass" or (verdict == "fail" and data.get("issue_url")):
+            entry["state"] = "complete"
+        elif verdict in ("blocked", "fail"):
+            entry.update(state=verdict, latest=row)
+    return [entry for entry in handoffs.values() if entry["state"] != "complete"]
 
 
 def main(argv):
     ap = argparse.ArgumentParser(prog="log.py", description="agent-foreman project log")
-    ap.add_argument("command", choices=["add", "tail"])
+    ap.add_argument("command", choices=["add", "tail", "pending-testers"])
     ap.add_argument("--project", required=True, metavar="OWNER/REPO")
     ap.add_argument("--event")
     ap.add_argument("--task", default=None)
@@ -77,6 +138,9 @@ def main(argv):
             print("log.py: --data must be JSON", file=sys.stderr)
             return 2
         print(json.dumps(add(args.project, args.event, args.task or "", args.text, data), ensure_ascii=False))
+        return 0
+    if args.command == "pending-testers":
+        print(json.dumps(pending_testers(args.project, args.task), ensure_ascii=False))
         return 0
     for row in tail(args.project, args.n, args.event, args.task):
         print(json.dumps(row, ensure_ascii=False))

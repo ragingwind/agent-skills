@@ -13,6 +13,7 @@ from helpers import ROOT, TempHome, run, task_loop
 import config
 import loop
 import status
+from test_gate import HANDOFF, PLAN, SCENARIO
 
 PLUGIN = os.path.join(ROOT, "plugins", "agent-foreman")
 DOC = os.path.join(PLUGIN, "ARCHITECTURE.md")
@@ -49,7 +50,7 @@ class LoopPictures(unittest.TestCase):
 
     def check_loop(self, name):
         order, edges, actors, _ = drawn(name)
-        steps = self.std[name]
+        steps = loop.plan(self.std, "high", which=name, complex_task=True)
         self.assertEqual(order, [s["id"] for s in steps])
         self.assertEqual(edges, {(s["id"], k, v) for s in steps for k, v in s["next"].items()})
         self.assertEqual(actors, {s["id"]: s["actor"] for s in steps})
@@ -76,6 +77,8 @@ class LoopPictures(unittest.TestCase):
             self.assertEqual(ids - {s["id"] for s in loop.plan(self.std, d, complex_task=True)}, listed)
         self.assertEqual({s["id"] for s in loop.plan(self.std, "high")}, ids - no_graph)
         self.assertEqual({s["id"] for s in loop.plan(self.std, "high", complex_task=True)}, ids)
+        pane = set(re.search(r"^ a task in a pane runs: (.*)$", diagram, re.M).group(1).split(", "))
+        self.assertEqual({s["id"] for s in loop.plan(self.std, "low", pane=True)}, ids - no_graph - listed | pane)
 
 
 class WhoDoesWhat(unittest.TestCase):
@@ -144,7 +147,12 @@ class StepPicture(unittest.TestCase):
 
     def test_a_right_outcome(self):
         self.assertIn('prints "next: Y"', self.text)
+        self.home.write("task/plan.md", PLAN + "\n## Checks\n### Tests near the change\nunit passed\n### Smoke\nsmoke passed\n")
+        self.home.write("task/scenario.md", SCENARIO)
+        self.home.write("task/handoff.md", HANDOFF)
         for outcome, to in self.verify["next"].items():
+            if outcome == "scenario-fixed":
+                continue  # test_builder_routes exercises the QA return with its independent evidence
             r = self.note("--event", "end", "--outcome", outcome, "--done", "unit: plan.md Checks 2 entries")
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertTrue(r.stdout.startswith(f"next: {to}"), r.stdout)
@@ -154,6 +162,18 @@ class StepPicture(unittest.TestCase):
                 "--event", "end", "--outcome", "done", "--done", "handoff: handoff.md; pull request #7 ready")
         self.assertIn("(Y = stop: a stop point)", self.text)
         self.assertTrue(r.stdout.startswith("next: stop"), r.stdout)
+
+    def test_evidence_failure_blocks_later_steps_until_the_record_is_corrected(self):
+        refused = self.note("--event", "end", "--outcome", "done", "--done", "Run recorded in plan.md")
+        self.assertEqual(refused.returncode, 6)
+        for step in ("review", "simplify", "finalize"):
+            stage = "review" if step != "finalize" else step
+            attempt = run("status.py", "note", "--file", self.status, "--stage", stage, "--step", step, "--event", "start")
+            self.assertEqual(attempt.returncode, 6, step)
+        self.home.write("task/plan.md", PLAN + "\n## Checks\n### Tests near the change\npassed\n### Smoke\npassed\n")
+        self.home.write("task/scenario.md", SCENARIO)
+        self.assertEqual(self.note("--event", "end", "--outcome", "done", "--done", "Checks recorded").returncode, 0)
+        self.assertEqual(run("status.py", "note", "--file", self.status, "--stage", "review", "--event", "start").returncode, 0)
 
 
 if __name__ == "__main__":

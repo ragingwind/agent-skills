@@ -44,24 +44,26 @@ When a step ends ("stage" under "Watch"):
 
 1. Read the `end` line's evidence (`status.py read`, or the task folder's
    `status.jsonl`).
-2. On the task's machine, run `gate.py record` for that step. For a remote
-   machine, run it through `remote.py <machine> --project <repo> --cwd <lead's clone> --
-   python3 <bundle>/scripts/gate.py record ...`.
-3. When the exit is 0 and the evidence matches the records, log it
+2. With the current bundle, `status.py note --event end` checks the records
+   from the working clone before it saves the end line or prints the next
+   step. Exit 6 names the missing evidence and keeps the step open. On
+   resume or with an older bundle, use `gate.py record --step <step>
+   --task-dir <folder> --cwd <lead's clone>` to check the recorded result.
+3. When the evidence matches the task, log it
    (`log.py add --event evidence --task <task> --text "<step>: <the
    evidence>"`) and let the task go on. When the exit is 6, or the records
    do not match the evidence, ask the lead one question that names what is
    missing. When the lead cannot show it, send the lead back: "Go back to
    <step>: <what is missing>." Log the question or the send-back.
 4. After `build`, measure the change in the lead's clone (`score.py diff`,
-   "Triage in plan"). When the difficulty rises, write the loop and the gate
+   "Triage"). When the difficulty rises or work previously marked trivial changes behavior, write the loop and the gate
    again.
 
-**At high difficulty, the lead waits after plan.** This wait is
+**When the saved loop includes a plan checkpoint, the lead waits after plan.** This wait is
 `plan-check`, the foreman's step, and the lead's stop report says `waiting`.
-Read `task.md`, `plan.md`, `scenario.md` and the plan step's evidence. Check
+Read `task.md`, `plan.md`, the plan evidence and, for nontrivial work, `scenario.md`. Check
 two things. First, every done-when of `task.md` has a work item and a
-scenario step that would show it. Second, the plan stays inside the task's
+applicable test that would show it. Second, the plan stays inside the task's
 scope. When the task requires an implementation graph, check its latest
 round with `gate.py record --step implementation-graph --task-dir <task folder>`.
 For a task with `triage.mode: pane`, give the person the plan, scope, reason for review and
@@ -301,7 +303,7 @@ the file they name. Then, at the start of every session, one resumed with
      session" 4). Otherwise its run ended with the old session: run that step
      again; `loop.py prompt` writes the next prompt.
    - **It waits on the person**: ask again.
-3. Check each project's log for unresolved `tester-handoff` records,
+3. Run `log.py pending-testers --project <repo>` for unresolved staging handoffs,
    including projects with an empty Builder ledger. When a handoff is
    pending, load `assign-tester` and follow **Test a merged change**.
 4. Start the check timer again (Preflight 7).
@@ -402,7 +404,7 @@ it does, use that plan. Each unit is a task, and its order is the start
 order ("Place"). Start nothing through the project's own wave or batch
 runner. The foreman starts every lead, and the foreman merges.
 
-### Triage in plan
+### Triage
 
 Before starting the lead, read the issue, its GitHub labels and expected
 scope. Use the project's `difficulty.importance_labels` and
@@ -410,7 +412,9 @@ scope. Use the project's `difficulty.importance_labels` and
 label, or high-impact work such as critical infrastructure or a database
 change requires a pane and the person's plan approval. A task that scores
 high also uses a pane. Use `--approval-reason` for risks the labels and
-path patterns miss or when the person asks to approve the plan. Use prompt
+path patterns miss. Use `--plan-check` when the person only wants to approve
+the plan. This opens a pane and adds the checkpoint while preserving the
+measured difficulty and the project's merge policy. Use prompt
 mode for other work when the launch settings permit unattended operations.
 Delegate it through
 pull request creation and the ready handoff. Resolve a failed issue lookup
@@ -419,7 +423,7 @@ before classifying it.
 ```bash
 python3 <skill>/scripts/score.py estimate --project <repo> [--issue <N>] \
   [--paths <comma-separated paths>] [--lines <estimate>] [--files <estimate>] \
-  [--bug] [--approval-reason <reason>] [--complex] [--qa-timing <route>] [--qa-reason <reason>]
+  [--bug] [--plan-check] [--approval-reason <reason>] [--complex] [--qa-timing <route>] [--qa-reason <reason>]
 ```
 
 Save the JSON as `triage.json` in the task folder and log a `triage` event
@@ -446,12 +450,14 @@ python3 <skill>/scripts/remote.py <machine> --project <repo> --cwd <lead's clone
   python3 <bundle>/scripts/score.py diff --cwd <lead's clone> --base origin/<base> --previous <difficulty>
 ```
 
-(`local`: run the `score.py` part there directly.) When it rises, write `loop.json`,
+(`local`: run the `score.py` part there directly.) When the difficulty rises
+or the change expands beyond a trivial edit, write `loop.json`,
 `gate.json` and the brief's loop again (Brief) with the new difficulty and the
 same `--lead`, keep the checks you added, record the new gate hash, and tell
-the lead to read the brief's loop again. If a prompt lead reports a new
-approval need, let its run end, record the reason, rebuild the brief with
-`--difficulty high`, and continue in a pane in the same clone. Send it
+the lead to read the brief's loop again. For a newly requested plan pause,
+let the prompt run end, re-estimate with `--plan-check`, and use the measured
+difficulty in the new brief. For newly discovered high risk, record the risk
+with `--approval-reason` and rebrief at high. Continue in a pane in the same clone. Send it
 back to plan for the person's approval before it resumes implementation.
 If planning only uncovers a need for a graph, re-run the estimate with
 `--complex` and keep the same approval route unless the risk also changed.
@@ -513,8 +519,10 @@ machine, follow the CLI guide's brief delivery procedure.
   7. "This brief confirms the whole loop."
 
 For a rebrief, keep the base and bundle path from the old brief. The
-renderer keeps the saved trivial setting unless the task now needs a graph
-or approval. Pass `--from-task <old loop.json>` to both render commands. Use a
+renderer keeps the approved workflow but not the trivial mark: pass
+`--trivial` again only when the revised diff still changes no behavior.
+A task that lost the mark cannot get it back.
+Pass `--from-task <old loop.json>` to both render commands. Use a
 temporary copy of the old snapshot until both succeed, so a newly enabled
 step uses the approved instructions captured when the task started. The
 saved triage follows the task. Pass `--triage <triage.json>` when updating
@@ -691,8 +699,7 @@ the staging handoff.
    `status.py note --file <task folder>/status.jsonl --stage <stage> --step <step> --event
    end --outcome <outcome> --done "<agent>: Verdict <verdict>, <its answer
    file>"`. The `--done` text is the step's evidence. The command prints the
-   step the task goes to next. Then run `gate.py record --step <step>`
-   ("Evidence at every step").
+   next step after checking the answer ("Evidence at every step").
 5. When `loop.json` has `"post_answers": true`, post the answer on the pull
    request, on the task's machine: `python3 <bundle>/scripts/loop.py post
    --step <step> --task-dir <task folder> --pr <N>`. It posts the saved
@@ -725,6 +732,9 @@ Tell the lead which file to read, which step to return to, and the next
 `--round`. When two checks name different steps, send the earlier one in
 the build session. After the lead is ready again, start only the roles
 whose verdict check remains blocked.
+For a QA `script` return with an unchanged product head, send the Lead to
+Verify (`loop.md`, "When the verification session finds something").
+Rerun independent QA and check the PR head before accepting the result.
 
 A `not run` full test because the disk was under the floor (`fulltest.py:
 not run`) is not QA's finding: free space on the machine and start QA
@@ -755,7 +765,9 @@ python3 <skill>/scripts/remote.py <machine> --project <repo> --cwd <lead's clone
 lead, except in two cases. `gate-file` or `loop-file` blocked means the lead
 changed a file it must not: tell the person, and merge nothing.
 
-With `tests_full_mode: qa-replay`, the ready and merge gates reuse the
+For staging QA, the merge gate runs the configured source suite in the clean
+PR checkout. Tester later runs the scenario on the deployed version. For
+pre-merge QA with `tests_full_mode: qa-replay`, the ready and merge gates reuse the
 successful full-test log for the exact PR head, base and command. The
 accepted QA answer must match the execution or a reuse recorded by that QA
 attempt. QA runs the scenario as usual. The lead can write to the task

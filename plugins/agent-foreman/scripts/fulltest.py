@@ -2,7 +2,7 @@
 """Run the project's full test command one at a time on a machine, and only
 with enough free disk.
 
-Usage: fulltest.py [--min-free-gb N] [--lock FILE] [--record-qa] -- COMMAND
+Usage: fulltest.py [--min-free-gb N] [--lock FILE] [--record-qa | --head SHA] -- COMMAND
 
 The gate (the `command` check for `tests.full`) and QA (the `<full test
 command>` that `loop.py prompt` fills in) run the full tests through this
@@ -20,11 +20,15 @@ whole command; several are joined with spaces.
 
 With --record-qa, validate the draft gate's test request, then save the
 QA launch's result and combined output in the task folder's full-tests/.
+A valid prior result can be reused while another suite owns the machine lock.
+With --head, require HEAD to be the given revision with no uncommitted or
+untracked files before the command, and the tracked files unchanged after it.
 
 Exit codes: the command's (128 + N when signal N ended it), 75 = not run:
 the disk is under the floor, 2 = bad arguments.
 """
 import argparse
+from contextlib import contextmanager
 import fcntl
 import hashlib
 import json
@@ -157,7 +161,7 @@ def utc_now():
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
 
-def run_qa(command, min_free_gb):
+def run_qa(command, min_free_gb, *, reuse_only=False):
     task_dir = os.environ.get("AF_TASK_DIR")
     launch = os.environ.get("AF_LAUNCH_ID", "")
     agent = os.environ.get("AF_AGENT", "")
@@ -170,17 +174,22 @@ def run_qa(command, min_free_gb):
             or not GIT_SHA.fullmatch(str(scope.get("base_sha", "")))
             or command_digest(command) != scope.get("command_sha256") or any(not scope.get(key) for key in COMMAND_CONTEXT)):
         raise ValueError("QA full tests need a passing --before-qa request for this command and exact checked-out head")
-    check_worktree(scope)
     identity = {"role": "qa", "agent": agent, "launch_id": launch, "host": socket.gethostname()}
     started = utc_now()
     receipt = folder / f"{launch}.json"
     prior = qa_proof(task_dir, scope, launch, active=identity)
-    if not prior:
+    own_receipt = bool(prior)
+    if not own_receipt:
         prior = qa_proof(task_dir, scope)
-        if prior:
+    if reuse_only and not prior:
+        return None
+    check_worktree(scope)
+    if prior:
+        if current_head() != head or json_object(folder / "request.json") != scope:
+            raise ValueError("QA full-test head or request changed while checking the saved result")
+        if not own_receipt:
             write_json(receipt, {**identity, "scope": scope, "started": started, "ended": utc_now(), "exit_code": 0,
                                  "source": prior["source"], "log": prior["log"].name, "log_sha256": prior["log_sha256"]})
-    if prior:
         print(f"fulltest.py: reused QA full tests at {head} (log: {prior['log']})", flush=True)
         return 0
     if not enough_disk((os.getcwd(), folder), min_free_gb):
@@ -215,25 +224,11 @@ def enough_disk(paths, minimum):
     return True
 
 
-def main(argv=None):
-    parser = argparse.ArgumentParser(description="Run the full test command under a per-machine lock.")
-    parser.add_argument("--min-free-gb", type=float, default=0, help="do not run under this much free disk")
-    parser.add_argument("--lock", default=os.path.join(cache_dir(), "locks", "full-test.lock"),
-                        help="the lock file")
-    parser.add_argument("--record-qa", action="store_true", help="save or reuse the QA result for the exact PR head")
-    parser.add_argument("command", nargs=argparse.REMAINDER)
-    args = parser.parse_args(argv)
-    words = args.command[1:] if args.command[:1] == ["--"] else args.command
-    command = " ".join(words).strip()
-    if not command:
-        print("fulltest.py: no command; usage: fulltest.py [--min-free-gb N] -- COMMAND", file=sys.stderr)
-        return 2
-    if args.min_free_gb < 0:
-        print("fulltest.py: --min-free-gb must be 0 or more", file=sys.stderr)
-        return 2
-    path = os.path.expanduser(args.lock)
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "a+") as lock:
+@contextmanager
+def machine_lock(path):
+    path = Path(path).expanduser()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a+") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
@@ -248,17 +243,54 @@ def main(argv=None):
                                "task": os.environ.get("AF_TASK") or os.environ.get("AF_TASK_DIR") or "",
                                "since": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}))
         lock.flush()
+        yield
+
+
+def require_checkout(head, untracked=False):
+    from gate import committed_head
+    found, problem = committed_head(os.getcwd(), untracked)
+    if problem:
+        raise ValueError(f"full source tests need PR head {head}: {problem}")
+    if not GIT_SHA.fullmatch(head) or found != head:
+        raise ValueError(f"check out PR head {head} before running the full source tests")
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Run the full test command under a per-machine lock.")
+    parser.add_argument("--min-free-gb", type=float, default=0, help="do not run under this much free disk")
+    parser.add_argument("--lock", default=os.path.join(cache_dir(), "locks", "full-test.lock"),
+                        help="the lock file")
+    scope = parser.add_mutually_exclusive_group()
+    scope.add_argument("--record-qa", action="store_true", help="save or reuse the QA result for the exact PR head")
+    scope.add_argument("--head", help="run source tests in a clean checkout of this PR head")
+    parser.add_argument("command", nargs=argparse.REMAINDER)
+    args = parser.parse_args(argv)
+    words = args.command[1:] if args.command[:1] == ["--"] else args.command
+    command = " ".join(words).strip()
+    if not command:
+        print("fulltest.py: no command; usage: fulltest.py [--min-free-gb N] -- COMMAND", file=sys.stderr)
+        return 2
+    if args.min_free_gb < 0:
+        print("fulltest.py: --min-free-gb must be 0 or more", file=sys.stderr)
+        return 2
+    try:
         if args.record_qa:
-            try:
-                code = run_qa(command, args.min_free_gb)
-            except (OSError, ValueError) as error:
-                print(f"fulltest.py: {error}", file=sys.stderr)
-                code = 2
-            fcntl.flock(lock, fcntl.LOCK_UN)
-            return code
-        if not enough_disk((os.getcwd(),), args.min_free_gb):
-            return EXIT_LOW_DISK
-        code = subprocess.run(command, shell=True).returncode
+            reused = run_qa(command, args.min_free_gb, reuse_only=True)
+            if reused is not None:
+                return reused
+        with machine_lock(args.lock):
+            if args.record_qa:
+                return run_qa(command, args.min_free_gb)
+            if args.head is not None:
+                require_checkout(args.head, untracked=True)
+            if not enough_disk((os.getcwd(),), args.min_free_gb):
+                return EXIT_LOW_DISK
+            code = subprocess.run(command, shell=True).returncode
+            if code == 0 and args.head is not None:
+                require_checkout(args.head)
+    except (OSError, ValueError) as error:
+        print(f"fulltest.py: {error}", file=sys.stderr)
+        return 2
     return 128 - code if code < 0 else code
 
 

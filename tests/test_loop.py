@@ -31,8 +31,7 @@ class Validate(unittest.TestCase):
         self.assertEqual(loop.stage_ids(std), STAGES)
         self.assertEqual(loop.step_ids(std, "check"), CHECK)
         self.assertEqual(loop.stage_ids(std, "check"), ["test"])
-        self.assertEqual(loop.stage_ids(std, "manage"),
-                         ["plan" if step == "triage" else step for step in loop.step_ids(std, "manage")])
+        self.assertEqual(loop.stage_ids(std, "manage"), loop.step_ids(std, "manage"))
 
     def test_defaults_have_no_skill_bindings(self):
         std = config.standard()["loop"]
@@ -400,7 +399,8 @@ class Cli(unittest.TestCase):
         revised = json.loads(r.stdout)
         step = next(s for s in revised["work"] if s["id"] == "plan-check")
         self.assertEqual(step["does"], "Check the approved release conditions.")
-        self.assertEqual((revised["base"], revised["trivial"], revised["lead_profile"]), ("main", True, "sonnet"))
+        self.assertEqual((revised["base"], revised["trivial"], revised["lead_profile"]), ("main", False, "sonnet"))
+        self.assertIn("review", [s["id"] for s in revised["work"]])
         self.assertEqual(revised["roles"]["qa"]["profiles"], ["opus"])
         r = run(*args, "--from-task", snapshot, "--difficulty", "high", "--lead", "new-profile")
         self.assertEqual(r.returncode, 2)

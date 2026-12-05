@@ -90,11 +90,11 @@ Use the local machine. Open a separate tab for the Codex lead, plan issue #42, a
 
 | Stage | Owner | Result |
 | --- | --- | --- |
-| Triage | Foreman | Chooses the Builder roles, approval needs, and Tester timing before the Lead starts. |
+| Triage | Foreman | Before assigning the task, chooses roles, approvals, and where the source tests and Tester scenario will run. |
 | Plan | Lead | Work breakdown and test scenario. Complex tasks include a dependency graph. |
 | Build | Lead | Implementation, related tests, and commits. |
-| Verify | Lead | Focused tests and a smoke test with evidence from the scenario. |
-| Review | Pair reviewer and Lead | The reviewer reports findings. The Lead fixes them and asks for a recheck. |
+| Verify | Lead | Records the checks that exercise the change. Nontrivial work includes a smoke test and scenario evidence. |
+| Review | Pair reviewer and Lead | A clean approval goes to Finalize. Open findings or further edits require a recheck. |
 | Finalize | Lead | A pull request with **How to test**, expected results, and links to evidence. |
 | Test | Redteam reviewer and Tester | Redteam checks the PR. Tester independently runs the user scenario on the selected version. |
 
@@ -108,7 +108,7 @@ Foreman   Register → triage → brief the Lead
 ── plan. Lead defines the work and scenario
 ── build. Lead implements, tests, and commits
 ── verify. Lead records the test evidence
-── review. Pair reviewer reports findings and Lead fixes them
+── review. Pair approves → finalize; open findings or edits → Lead fixes → Pair rechecks
 ── finalize. Lead opens the PR and publishes How to test
 ── test. Redteam reviewer checks the PR
    Before merge   Tester checks the PR version → fix and retest on the same PR → CI and merge
@@ -116,9 +116,11 @@ Foreman   Register → triage → brief the Lead
                   A defect opens an issue → a new fix PR → Tester verifies the fix
 ```
 
-Before-merge QA is the default. A project with verified staging can enable
-after-merge QA for eligible tasks. Foreman records the route per task and
-checks that the PR meets its merge conditions.
+By default, QA tests the PR. Configuring Tester routing also makes the
+PR's **How to test** handoff a gate requirement. For compatible pre-merge
+workflows, setup offers one independent full-suite run whose result the
+gates reuse. Outstanding staging handoffs stay in the project log after
+Builder cleanup.
 
 ```text
 During triage, choose whether Tester should check the PR before merge or

@@ -130,6 +130,9 @@ class Diff(unittest.TestCase):
         self.assertEqual(self.repo.score("--previous", "mid")["difficulty"], "mid")
         r = run("score.py", "diff", "--base", "nope", "--cwd", self.repo.dir)
         self.assertEqual(r.returncode, 1)
+        r = run("score.py", "diff", "--base", "main", "--cwd", self.repo.dir, "--plan-check")
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("only for estimate", r.stderr)
 
 
 class Estimate(unittest.TestCase):

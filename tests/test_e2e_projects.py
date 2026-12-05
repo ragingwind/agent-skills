@@ -165,16 +165,20 @@ class Projects(unittest.TestCase):
                    "```\nok\n```\n\n### Smoke: it runs\n```\nok\n```\n")
         home.write("task/scenario.md", SCENARIO)
         home.write("task/handoff.md", HANDOFF)
-        home.write("task/reviews/pair-1-1.json", {"result": "must-fix: none\nVerdict: approved"})
-        home.write("task/reviews/pair-1-1.meta.json", {"role": "pair", "agent": "pair-1", "profile": "opus",
-                                                        "head": head, "ended": "2026-11-15T02:00:00Z", "ok": True})
+        for attempt, step in enumerate(("review", "recheck"), 1):
+            out = f"task/reviews/pair-1-{attempt}"
+            home.write(out + ".json", {"result": "must-fix: none\nVerdict: approved"})
+            home.write(out + ".meta.json", {"role": "pair", "agent": "pair-1", "profile": "opus",
+                                            "step": step, "round": 1, "head": head, "ok": True,
+                                            "ended": f"2026-11-15T02:0{attempt}:00Z"})
         work = task_loop["work"]
         rows = []
         for i, s in enumerate(work):
             outcome, to = list(s["next"].items())[-1]
             rows += [{"time": f"2026-11-15T01:{i:02d}:00Z", "stage": s["stage"], "step": s["id"], "event": "start"},
                      {"time": f"2026-11-15T01:{i:02d}:30Z", "stage": s["stage"], "step": s["id"], "event": "end",
-                      "outcome": outcome, "to": to, "done": f"{', '.join(s['skills']) or s['id']}: in the task folder"}]
+                      "outcome": outcome, "to": to, "round": 1,
+                      "done": f"{', '.join(s['skills']) or s['id']}: in the task folder"}]
         home.write("task/status.jsonl", "".join(json.dumps(row) + "\n" for row in rows))
         for s in work:
             r = run("gate.py", "record", "--step", s["id"], "--task-dir", task, "--cwd", checkout)

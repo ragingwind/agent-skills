@@ -29,12 +29,12 @@ class Triage(unittest.TestCase):
                         "ISSUE": json.dumps({"title": "A task", "labels": [{"name": l} for l in labels]}),
                         "FAIL_ISSUE": "1" if fail else "0"})
 
-    def rendered(self, estimate):
+    def rendered(self, estimate, *options):
         self.assertEqual(estimate.returncode, 0, estimate.stderr)
         data = json.loads(estimate.stdout)
         policy = self.home.write("task/triage.json", data)
         rendered = run("loop.py", "render", "--project", "o/r", "--task", "1228", "--machine", "local",
-                       "--difficulty", data["difficulty"], "--base", "main", "--triage", policy, "--json")
+                       "--difficulty", data["difficulty"], "--base", "main", "--triage", policy, "--json", *options)
         self.assertEqual(rendered.returncode, 0, rendered.stderr)
         return json.loads(rendered.stdout)
 
@@ -49,6 +49,48 @@ class Triage(unittest.TestCase):
         self.assertEqual((safe["triage"]["importance"], safe["triage"]["mode"]), ("normal", "prompt"))
         self.assertEqual(safe["work"][0]["next"], {"done": "build"})
 
+    def test_requested_plan_pause_keeps_the_docs_workflow_and_merge_authority(self):
+        estimate = self.estimate(extra=("--paths", "README.md", "--plan-check"))
+        task = self.rendered(estimate, "--trivial")
+        self.assertEqual((task["difficulty"], task["trivial"], task["triage"]["mode"]), ("low", True, "pane"))
+        self.assertFalse(json.loads(estimate.stdout)["person_approves_merge"])
+        self.assertEqual([step["id"] for step in task["work"]], ["plan", "plan-check", "build", "verify", "finalize"])
+        self.assertEqual(gate.planning_problems({}, task["triage"], [{"event": "end", "step": "plan", "round": 1}]),
+                         ["complete plan-check for the current plan before implementation"])
+        risk = self.estimate(extra=("--paths", "README.md", "--approval-reason", "production database change"))
+        escalated = self.rendered(risk, "--trivial")
+        self.assertEqual((escalated["difficulty"], escalated["trivial"]), ("high", False))
+        self.assertTrue(json.loads(risk.stdout)["person_approves_merge"])
+
+    def test_rebrief_drops_trivial_unless_repeated_and_preserves_saved_workflow(self):
+        initial = self.rendered(self.estimate(extra=("--paths", "README.md")), "--trivial")
+        saved = self.home.write("task/loop.json", initial)
+        args = ("loop.py", "render", "--project", "o/r", "--task", "1228", "--from-task", saved,
+                "--difficulty", "mid", "--json")
+        policy = self.home.write("task/updated.json", json.loads(self.estimate().stdout))
+        result = run(*args, "--trivial", "--triage", policy)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("trivial candidate", result.stderr)
+        for extra in (("--triage", policy), ()):
+            result = run(*args, *extra)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            revised = json.loads(result.stdout)
+            self.assertFalse(revised["trivial"])
+            self.assertIn("review", [s["id"] for s in revised["work"]])
+            self.assertEqual(revised["workflow"]["loop"], initial["workflow"]["loop"])
+        self.home.write("task/loop.json", revised)
+        result = run(*args, "--trivial")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("--trivial cannot return", result.stderr)
+
+    def test_rebrief_cannot_downgrade_an_existing_high_risk_approval(self):
+        initial = self.rendered(self.estimate("database"))
+        saved = self.home.write("task/loop.json", initial)
+        result = run("loop.py", "render", "--project", "o/r", "--task", "1228", "--from-task", saved,
+                     "--difficulty", "mid", "--json")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("difficulty", result.stderr)
+
     def test_complex_prompt_task_uses_bound_graph_skill_and_requires_graph_before_build(self):
         task_loop = self.rendered(self.estimate("p2", extra=("--lines", "600")))
         self.assertEqual((task_loop["triage"]["mode"], task_loop["triage"]["dag_required"]), ("prompt", True))
@@ -56,6 +98,7 @@ class Triage(unittest.TestCase):
         snapshot = self.home.write("task/loop.json", task_loop)
         self.home.write("task/plan.md", "## Work breakdown\n\n| ID | Test | Status | Commit |\n"
                         "| --- | --- | --- | --- |\n| W1 | tests | todo | |\n| W2 | tests | todo | |\n")
+        self.home.write("task/scenario.md", "### 1 · Submit the change\n\n**Expect** It appears in the list.\n")
         status_path = str(Path(snapshot).with_name("status.jsonl"))
 
         def note(stage, step, event, *args):
@@ -64,10 +107,10 @@ class Triage(unittest.TestCase):
 
         self.assertEqual(note("plan", "plan", "end", "--outcome", "done", "--done", "plan.md").returncode, 0)
         self.assertIn("complete implementation-graph", note("build", "build", "start").stderr)
-        self.assertEqual(note("plan", "implementation-graph", "end", "--outcome", "done",
-                              "--done", "implementation-graph.json").returncode, 0)
         graph = [{"id": "W1", "depends_on": []}, {"id": "W2", "depends_on": ["W1"]}]
         self.home.write("task/implementation-graph.json", graph)
+        self.assertEqual(note("plan", "implementation-graph", "end", "--outcome", "done",
+                              "--done", "implementation-graph.json").returncode, 0)
         self.assertEqual(note("build", "build", "start").returncode, 0)
         graph[0]["depends_on"] = ["W2"]
         self.home.write("task/implementation-graph.json", graph)
@@ -103,8 +146,10 @@ class Triage(unittest.TestCase):
 
     def test_a_project_with_interactive_launch_permissions_keeps_the_pane(self):
         self.home.write("config/agent-foreman/config.json", {"launch": {"permission": "default"}})
-        task_loop = self.rendered(self.estimate("p2"))
-        self.assertEqual(task_loop["triage"]["mode"], "pane")
+        estimate = self.estimate("p2")
+        task_loop = self.rendered(estimate)
+        self.assertEqual((task_loop["triage"]["mode"], task_loop["difficulty"]), ("pane", "mid"))
+        self.assertFalse(json.loads(estimate.stdout)["person_approves_merge"])
         self.assertIn("require a pane", task_loop["triage"]["approval_reasons"][0])
 
     def test_pane_plan_check_must_approve_the_latest_plan(self):

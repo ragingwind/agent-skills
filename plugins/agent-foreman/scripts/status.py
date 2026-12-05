@@ -12,8 +12,8 @@ writes the verification session's lines with --file.
 
 Every `end` line carries its evidence in --done: the skills the step ran and
 where their record is (`plan.md 4 rows; scenario.md 6 steps`, the commits).
-`note` refuses an `end` line without it; the foreman checks the evidence
-against the records (gate.py record) before the task goes on.
+`note` validates the evidence before recording the transition. From the
+working clone, correct the records named in an exit 6 and retry.
 
 When the task folder holds `loop.json` (loop.py render --json), `note` refuses
 a stage or step that is not in the task's loop, and an `end` line without an
@@ -49,7 +49,7 @@ reports measured step and stage times and each actionable wait. `watch`
 waits on the task journal and prints one alert as soon as it is actionable.
 Pass a previous alert ID again when rearming a watcher for the same task.
 
-Exit codes: 2 = bad arguments, 1 = a machine could not be read.
+Exit codes: 2 = bad arguments, 1 = a machine could not be read, 6 = missing step evidence.
 """
 import argparse
 from contextlib import closing
@@ -380,6 +380,39 @@ def main(argv):
                         row[key] = os.environ[env]
         if args.outcome:
             row.update(outcome=args.outcome, to=target)
+            if entry and entry["actor"] == "qa" and args.outcome == "script" and target == "verify":
+                from gate import sha256_file
+                try:
+                    row["scenario_sha256"] = sha256_file(os.path.join(os.path.dirname(path), "scenario.md"))
+                except FileNotFoundError:
+                    row["scenario_sha256"] = None
+                except OSError as error:
+                    print(f"status.py: cannot record the scenario returned by QA: {error}", file=sys.stderr)
+                    return 6
+        if entry is not None and args.event in ("start", "end"):
+            from gate import record_checks, rejected_evidence
+            work_order = {s["id"]: index for index, s in enumerate(task_loop.get("work", []))}
+            for previous in rejected_evidence(stage_rows(path)).values():
+                source = previous["step"]
+                if source == step:
+                    continue
+                if source in work_order and step in work_order:
+                    blocked = work_order[step] > work_order[source]
+                else:
+                    blocked = previous["retry_target"] == step
+                if blocked:
+                    print(f"status.py: complete {previous['step']}'s evidence before {step}", file=sys.stderr)
+                    return 6
+            if args.event == "end":
+                report = record_checks(task_loop, step, os.path.dirname(os.path.abspath(path)),
+                                       os.getcwd(), pending=row)
+                if not report["ok"]:
+                    missing = "; ".join(item["evidence"] for item in report["checks"] if not item["ok"])
+                    append(path, {"event": "progress", "time": row["time"], "stage": args.stage, "step": step,
+                                  "actor": entry["actor"], "round": round_number, "retry_target": target,
+                                  "blocked": missing, "done": f"Evidence needed for {step}: {missing}"})
+                    print(f"status.py: {step}: {missing}", file=sys.stderr)
+                    return 6
         append(path, row)
         if entry is not None:
             if args.event == "start":

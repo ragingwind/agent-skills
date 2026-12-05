@@ -351,12 +351,41 @@ def plan_round_problem(rows, step):
     return None
 
 
+def rejected_evidence(rows):
+    pending = {}
+    for row in rows:
+        if "retry_target" in row:
+            pending[row["step"]] = row
+        elif row.get("event") == "end":
+            pending.pop(row.get("step"), None)
+    return pending
+
+
 def check_steps(pr, spec, ctx):
     if not ctx.get("task_dir"):
         return False, "needs --task-dir"
     rows = _jsonl_rows(os.path.join(ctx["task_dir"], "status.jsonl"))
+    for step, rejected in rejected_evidence(rows).items():
+        if step in spec.get("ids", []):
+            return False, f"{step}: {rejected['blocked']}"
+    if "verify" in spec.get("ids", []):
+        verify = next((row for row in reversed(rows) if row.get("step") == "verify"
+                       and row.get("event") in ("start", "end")), {})
+        if verify.get("event") == "start":
+            return False, "verify: the current attempt has no end record"
+        if (verify.get("outcome"), verify.get("to")) == ("fail", "build"):
+            return False, "verify: rebuild and complete verification after the failed check"
     ended = {row.get("step") for row in rows if row.get("event") == "end"}
     missing = [step for step in spec.get("ids", []) if step not in ended]
+    if missing and spec.get("approved_review"):
+        review = next((row for row in reversed(rows) if row.get("step") == "review"
+                       and row.get("event") in ("start", "end")), {})
+        if (review.get("outcome") == "approved" and review.get("to") == "finalize"
+                and approved_pair(ctx["task_dir"], pr["headRefOid"], review=review,
+                                  excluded=spec.get("not_profiles", []),
+                                  rebased=lambda sha: bool(ctx.get("cwd")) and same_change(
+                                      ctx["cwd"], pr["baseRefName"], sha, pr["headRefOid"]))):
+            missing = [step for step in missing if step not in ("simplify", "fix", "recheck")]
     if missing:
         return False, f"no end line for: {', '.join(missing)}"
     for step in spec.get("ids", []):
@@ -554,8 +583,111 @@ def latest_answers(task_dir, role):
                 text = str(json.load(f).get("result") or "")
         except (OSError, ValueError, AttributeError):
             pass
-        out.append((agent, meta, text))
+        out.append((agent, {**meta, "answer_file": answer_file}, text))
     return out
+
+
+def latest_role_answer(task_dir, role):
+    return max(latest_answers(task_dir, role), key=lambda answer: str(answer[1].get("ended") or ""),
+               default=(None, {}, ""))
+
+
+def excluded_profiles(task_loop):
+    """Profiles whose judging answers do not count: the lead's, unless the loop lets roles share it."""
+    lead = task_loop.get("lead_profile")
+    return [lead] if lead and task_loop.get("roles_may_share_lead_profile") is not True else []
+
+
+def approved_pair(task_dir, head, review=None, excluded=(), verdict="approved", rebased=None):
+    """The latest Pair answer, if it gives `verdict` at `head` from an allowed profile.
+    `rebased(sha)` also accepts an answer at a commit carrying the same change."""
+    _, meta, text = latest_role_answer(task_dir, "pair")
+    judged = str(meta.get("head") or "")
+    if not (bool(head) and judged and (judged == head or (rebased is not None and rebased(judged)))
+            and meta.get("ok") is True
+            and meta.get("step") in ("review", "recheck") and meta.get("profile")
+            and meta["profile"] not in excluded and last_verdict(text) == verdict and (review is None or
+                (meta.get("step") == "review" and type(review.get("round")) is int
+                 and meta.get("round") == review["round"]))):
+        return None
+    return meta
+
+
+SHORTCUTS = {"review": "approved", "verify": "scenario-fixed"}
+
+
+def shortcut_outcome(step):
+    """The review fast-path outcome a rendered step offers, or None."""
+    outcome = SHORTCUTS.get(step["id"])
+    return outcome if outcome in step.get("next", {}) else None
+
+
+def committed_head(cwd, untracked=False):
+    """(HEAD, problem): problem names tracked changes that differ from HEAD.
+    Untracked files are not part of a commit, so they count only with
+    `untracked`, for a run whose result they could change."""
+    if not cwd:
+        return "", "needs --cwd, the lead's clone"
+    head = subprocess.run(["git", "-C", cwd, "rev-parse", "HEAD"], capture_output=True, text=True)
+    status = subprocess.run(["git", "-C", cwd, "status", "--porcelain",
+                             "--untracked-files=normal" if untracked else "--untracked-files=no"],
+                            capture_output=True, text=True)
+    if head.returncode or status.returncode:
+        return "", f"cannot read the git checkout at {cwd}"
+    if status.stdout.strip():
+        kind = "uncommitted or untracked files" if untracked else "uncommitted changes to tracked files"
+        return "", f"the checkout at {cwd} has {kind}"
+    return head.stdout.strip(), None
+
+
+def shortcut_problem(task_loop, task_dir, cwd, rows, end):
+    sha, problem = committed_head(cwd)
+    if problem:
+        return problem
+    review = end if end["step"] == "review" else None
+    if not approved_pair(task_dir, sha, review, excluded_profiles(task_loop)):
+        return "need the latest approved Pair answer at the exact product head"
+    if review is None:
+        # A script correction starts from QA's recorded return to verify.
+        # A later build or review invalidates that return.
+        last = next((row for row in reversed(rows) if row.get("event") == "end"
+                     and row.get("step") != "verify" and row.get("to") != "stop"), {})
+        _, qa, answer = latest_role_answer(task_dir, "qa")
+        if (last.get("actor") != "qa" or last.get("outcome") != "script" or last.get("to") != "verify"
+                or qa.get("step") != last.get("step") or type(last.get("round")) is not int
+                or qa.get("round") != last["round"] or qa.get("head") != sha or qa.get("ok") is not True
+                or last_verdict(answer) != "fail"):
+            return "need QA's scenario-script return and failed answer at this head"
+        try:
+            with open(os.path.join(task_dir, "scenario.md"), "rb") as script:
+                corrected = script.read()
+            scenario = corrected.decode("utf-8")
+        except (OSError, UnicodeError):
+            return "record the corrected scenario and its result in scenario.md"
+        if "scenario_sha256" not in last or hashlib.sha256(corrected).hexdigest() == last["scenario_sha256"]:
+            return "correct the scenario that QA returned, then replay it"
+        closing = (section(scenario, "Closing") or "").strip().splitlines()
+        if not closing or not re.fullmatch(r"Verdict:\s*pass", closing[0].strip(), re.I):
+            return "record the corrected scenario's passing result under Closing"
+    return None
+
+
+def recheck_problem(task_loop, task_dir, cwd, end):
+    head, problem = committed_head(cwd)
+    if problem:
+        return problem
+    meta = approved_pair(task_dir, head, excluded=excluded_profiles(task_loop), verdict=end.get("outcome"))
+    if meta is None:
+        return f"need the latest Pair answer to give {end.get('outcome')} at the current head {head[:12]}"
+    if meta["step"] == "recheck" and type(end.get("round")) is int and meta.get("round") == end["round"]:
+        return None
+    reference = f"reviews/{os.path.basename(meta['answer_file'])}"
+    reuse = any(shortcut_outcome(s) == "approved" for s in task_loop["work"])
+    if reuse and end["outcome"] == "approved" and reference in end.get("done", ""):
+        return None
+    if reuse and end["outcome"] == "approved":
+        return f"run this round's Pair recheck, or cite {reference} in --done to reuse its same-head approval"
+    return "run this round's Pair recheck"
 
 
 def check_verdict(pr, spec, ctx):
@@ -653,7 +785,7 @@ def _legacy_step_records(skills):
     ]
 
 
-def record_checks(task_loop, step_id, task_dir, cwd=None):
+def record_checks(task_loop, step_id, task_dir, cwd=None, *, pending=None):
     """Check a step's completion evidence and required records."""
     import loop as loops
     steps = [s for w in ("work", "check") for s in task_loop.get(w, [])]
@@ -672,15 +804,34 @@ def record_checks(task_loop, step_id, task_dir, cwd=None):
         requirements = [(record, record) for record in records] if valid_records else []
     ctx = {"task_dir": task_dir, "cwd": cwd}
     rows = _jsonl_rows(os.path.join(task_dir, "status.jsonl"))
+    if pending is not None:
+        rows.append(pending)
     ended = [i for i, r in enumerate(rows) if r.get("event") == "end" and r.get("step") == step_id]
     evidence = str(rows[ended[-1]].get("done") or "") if ended else ""
     checks = [{"check": "evidence", "ok": bool(evidence.strip()),
                "evidence": evidence or f"no end line with evidence for {step_id}"}]
+    if rejected := rejected_evidence(rows).get(step_id):
+        checks.append({"check": "last-attempt", "ok": False, "evidence": rejected["blocked"]})
     if step_id in ("plan", "plan-check"):
         problem = plan_round_problem(rows, step_id)
         if problem:
             checks.append({"check": "round", "ok": False, "evidence": problem})
     roles = task_loop.get("roles", {})
+    if ended:
+        end = rows[ended[-1]]
+        # A failed verify or conflicted rebase returns to build before all success artifacts exist.
+        if (step_id, end.get("outcome"), end.get("to")) in (
+                ("verify", "fail", "build"), ("finalize", "conflict", "build")):
+            unfinished = {"focused-tests", "smoke", "scenario-run"} if step_id == "verify" else {"handoff"}
+            requirements = [(record, name) for record, name in requirements if record not in unfinished]
+        if shortcut_outcome(step) and end.get("outcome") == shortcut_outcome(step):
+            problem = shortcut_problem(task_loop, task_dir, cwd, rows[:ended[-1]], end)
+            checks.append({"check": "unchanged-review", "ok": problem is None,
+                           "evidence": problem or "the Pair approved the unchanged product head"})
+        if step_id == "recheck" and step["actor"] == "pair" and end.get("outcome") in ("approved", "changes"):
+            problem = recheck_problem(task_loop, task_dir, cwd, end)
+            checks.append({"check": "recheck", "ok": problem is None,
+                           "evidence": problem or "the Pair verdict matches the recheck"})
     if not valid_records:
         checks.append({"check": "records", "ok": False, "evidence": "unknown or invalid record checks"})
     if step["actor"] in roles:
@@ -708,7 +859,7 @@ def record_checks(task_loop, step_id, task_dir, cwd=None):
         elif record == "focused-tests":
             problems = _checks_entry_problems(plan_text, "Tests near the change")
         elif record == "smoke":
-            problems = _checks_entry_problems(plan_text, "Smoke")
+            problems = [] if task_loop.get("trivial") else _checks_entry_problems(plan_text, "Smoke")
         else:
             problems = _handoff_problems(read_task_file(ctx, "handoff.md"))
         checks.append({"check": f"record:{name}", "ok": not problems,
@@ -796,9 +947,13 @@ def _scenario_run_problems(scenario):
 
 
 def _checks_entry_problems(plan_text, entry):
-    if re.search(rf"^###\s+{entry}", section(plan_text or "", "Checks") or "", re.M | re.I):
-        return []
-    return [f"plan.md's Checks has no \"{entry}\" entry"]
+    checks = section(plan_text or "", "Checks") or ""
+    match = re.search(rf"^###[ \t]+{re.escape(entry)}\b[^\n]*\n(.*?)(?=^###\s|\Z)",
+                      checks, re.M | re.S | re.I)
+    if not match or not any(line.strip() and not line.strip().startswith(("```", "~~~"))
+                            for line in match[1].splitlines()):
+        return [f"plan.md's Checks needs a \"{entry}\" entry with the check's actual result"]
+    return []
 
 
 def _handoff_problems(handoff):
@@ -853,7 +1008,10 @@ def check_command(pr, spec, ctx):
             os.chmod(script_path, 0o700)
             argv = [script_path] if script.startswith("#!") else ["sh", script_path]
         elif spec.get("full"):
-            argv = [sys.executable, FULLTEST, "--min-free-gb", str(spec.get("min_free_gb", 0)), "--", spec["run"]]
+            argv = [sys.executable, FULLTEST, "--min-free-gb", str(spec.get("min_free_gb", 0))]
+            if spec.get("at") == "merge":
+                argv.extend(["--head", pr["headRefOid"]])
+            argv.extend(["--", spec["run"]])
         else:
             argv, shell = spec["run"], True
         with command_log(pr, spec, ctx.get("task_dir")) as log:
@@ -1002,8 +1160,7 @@ def template(task_loop, loop_sha=None, pr=None):
     ready, the verification session's at merge), the full tests, the
     project's own checks, and the standing
     checks."""
-    lead = task_loop.get("lead_profile")
-    shared_profile = task_loop.get("roles_may_share_lead_profile") is True
+    excluded = excluded_profiles(task_loop)
     roles = task_loop.get("roles", {})
     work = task_loop["work"]
     qa = task_loop.get("qa")
@@ -1012,6 +1169,9 @@ def template(task_loop, loop_sha=None, pr=None):
     if loop_sha:
         checks.append({"check": "loop-file", "sha256": loop_sha})
     steps = {"check": "steps", "ids": [s["id"] for s in work if s["stage"] != last_stage]}
+    if any(shortcut_outcome(s) == "approved" for s in work):
+        steps["approved_review"] = True
+        steps["not_profiles"] = excluded
     if route := task_loop.get("triage"):
         steps["triage"] = {key: route[key] for key in ("mode", "dag_required")}
     ci = {"check": "ci"}
@@ -1023,8 +1183,8 @@ def template(task_loop, loop_sha=None, pr=None):
     for which, at in (("work", None), ("check", "merge")):
         for role in dict.fromkeys(s["actor"] for s in task_loop[which] if s["actor"] in roles):
             spec = {"check": "verdict", "role": role, "accept": roles[role].get("accept", ["approved"])}
-            if not shared_profile:
-                spec["not_profiles"] = [lead] if lead else []
+            if excluded:
+                spec["not_profiles"] = excluded
             if at:
                 spec["at"] = at
                 if task_loop.get("post_answers"):
@@ -1032,10 +1192,12 @@ def template(task_loop, loop_sha=None, pr=None):
             checks.append(spec)
     if qa:
         checks.append({"check": "qa-handoff", "trivial": task_loop["trivial"], "at": "merge"})
-    if task_loop.get("tests_full") and (not qa or qa["timing"] == "before-merge"):
+    if task_loop.get("tests_full"):
         full = {"check": "command", "run": task_loop["tests_full"], "full": True,
                 "min_free_gb": task_loop.get("disk_min_free_gb", 0)}
-        if task_loop.get("tests_full_mode") == "qa-replay":
+        if qa and qa["timing"] == "after-merge":
+            full["at"] = "merge"
+        elif task_loop.get("tests_full_mode") == "qa-replay":
             if not any(c.get("check") == "verdict" and c.get("role") == "qa" and c.get("at") == "merge" for c in checks):
                 raise ValueError("QA full-test replay needs an enabled QA verification step")
             full["replay"] = "qa"

@@ -26,9 +26,11 @@ A loop is a list of steps. A step: {"id", "stage", "actor", "does",
 {difficulty: "always"|"never"|"if-not-trivial"|"if-complex"}}. "if-complex" runs when task triage
 requires an implementation graph. "if-not-trivial" runs unless the foreman
 marked the task trivial: docs or text only, a typo, or a rename that changes
-no behavior. The last outcome in "next" is the success path, and from the
-work loop's first step and from each check step it must reach "stop"; a step
-that does not run for a task passes straight to its success path.
+no behavior. A task triaged to a pane always runs plan-check, whatever its
+rule: the person approves that task's plan. The last outcome in "next" is
+the success path, and from the work loop's first step and from each check
+step it must reach "stop"; a step that does not run for a task passes
+straight to its success path.
 
 A stage is a run of consecutive steps with the same "stage"; a step without
 one is a stage of its own. Tab labels, status lines and reports follow the
@@ -52,7 +54,9 @@ each status line against it, `gate.py template` builds the gate from it, and
 with.
 
 `render --from-task` uses the task's saved workflow, skill resolution, and
-model tiers when rendering a revised brief.
+model tiers when rendering a revised brief. Pass --trivial again when the
+revised brief is still trivial; it is not carried over, and a task that
+lost it cannot get it back.
 
 `prompt`, run in a role agent's own clone, writes that agent's next prompt
 into the task folder's reviews/ (`<agent>-<n>.prompt.md`), filled in from
@@ -247,7 +251,7 @@ def stage_ids(loop, which="work"):
     return out
 
 
-def plan(loop, difficulty, trivial=False, which="work", complex_task=False):
+def plan(loop, difficulty, trivial=False, which="work", complex_task=False, pane=False):
     """The steps that run for one task, with `next` rewired past the ones
     that do not run, and each step's stage."""
     steps = loop.get(which, [])
@@ -255,8 +259,25 @@ def plan(loop, difficulty, trivial=False, which="work", complex_task=False):
     for s in steps:
         rule = s.get("run", {}).get(difficulty, "always")
         runs[s["id"]] = (rule == "always" or (rule == "if-not-trivial" and not trivial)
-                         or (rule == "if-complex" and complex_task))
+                         or (rule == "if-complex" and complex_task)
+                         or (pane and s["id"] == "plan-check"))  # check_plan_route requires it
     by_id = {s["id"]: s for s in steps}
+    short_review = False
+    default_verify = None
+    if which == "work" and "review" in by_id and "verify" in by_id:
+        from config import standard
+        defaults = standard()["loop"]
+        review_steps = ("review", "simplify", "fix", "recheck")
+        default_steps = {s["id"]: s for s in defaults["work"]}
+        default_verify = default_steps["verify"]
+        # The two fast paths bypass the standard review suffix only. A project
+        # can require different actions, evidence, skills or additional steps.
+        start = steps.index(by_id["review"])
+        short_review = (not trivial and runs.get("finalize") and
+                        [s["id"] for s in steps[start:start + 5]] == [*review_steps, "finalize"] and
+                        all(by_id[name] == default_steps[name] and runs[name] for name in review_steps) and
+                        loop.get("roles", {}).get("pair") == defaults["roles"]["pair"] and
+                        loop.get("prompts", {}).get("review") == defaults["prompts"]["review"])
 
     def land(target, seen=()):
         while target != STOP and target in runs and not runs[target]:  # a target in another loop stays as it is
@@ -273,16 +294,19 @@ def plan(loop, difficulty, trivial=False, which="work", complex_task=False):
         item = {k: v for k, v in s.items() if k != "run"}
         item["stage"] = stage_of(s)
         item["next"] = {k: land(v) for k, v in s["next"].items()}
+        if s["id"] == "review" and short_review:
+            item["next"] = {"approved": "finalize", **item["next"]}
+        if s["id"] == "verify":
+            if short_review and s == default_verify and by_id["verify"]["next"].get("done") == "review":
+                item["next"] = {"scenario-fixed": "finalize", **item["next"]}
         out.append(item)
     return out
 
 
-def triage_route(file, previous, difficulty):
+def triage_route(data, previous, difficulty):
     from score import IMPORTANCE
     route = copy.deepcopy(previous) if previous else None
-    if file:
-        with open(file, encoding="utf-8") as f:
-            data = json.load(f)
+    if data is not None:
         route = data["triage"]
         if data["difficulty"] not in LEVELS or LEVELS.index(data["difficulty"]) > LEVELS.index(difficulty):
             raise ValueError("--difficulty cannot be lower than the saved triage")
@@ -302,8 +326,6 @@ def triage_route(file, previous, difficulty):
     if difficulty == "high" and route["mode"] == "prompt":
         route["mode"] = "pane"
         route["approval_reasons"].append("high difficulty")
-    if route["mode"] == "pane" and difficulty != "high":
-        raise ValueError("pane triage needs --difficulty high")
     return route
 
 
@@ -351,10 +373,11 @@ def task_steps(cfg, difficulty, trivial, which):
         workflow = {**workflow, "check": [
             {**step, "run": dict.fromkeys(LEVELS, "never")} if step["actor"] == "qa" else step
             for step in workflow.get("check", [])]}
-    return plan(workflow, difficulty, trivial, which, complex_task=bool(route and route["dag_required"]))
+    return plan(workflow, difficulty, trivial, which, complex_task=bool(route and route["dag_required"]),
+                pane=bool(route and route["mode"] == "pane"))
 
 
-def task_qa_route(policy, route, previous, base):
+def task_qa_route(policy, route, previous, base, difficulty):
     if policy is None:
         return None
     qa = (route or {}).get("qa")
@@ -365,8 +388,8 @@ def task_qa_route(policy, route, previous, base):
         raise ValueError("expected a Tester timing and reason from score.py estimate")
     if qa["timing"] == "before-merge":
         return qa
-    if route["mode"] == "pane":
-        return {"timing": "before-merge", "reason": "the task requires human approval"}
+    if difficulty == "high":  # the person merges a high task, so QA cannot wait until after merge
+        return {"timing": "before-merge", "reason": "the person approves the merge"}
     if base != "main":
         return {"timing": "before-merge", "reason": "the target branch is not main"}
     environment = policy.get("staging_environment")
@@ -714,8 +737,9 @@ def role_run(task_loop, task_dir, step_id, agent, head, launch, preview=None):
     n = max(taken, default=0) + 1
     prompt_file, out = os.path.join(reviews, f"{agent}-{n}.prompt.md"), os.path.join(reviews, f"{agent}-{n}.json")
     m = re.search(r"-(\d+)$", agent)
+    from gate import excluded_profiles
     lead = task_loop.get("lead_profile")
-    fallback = [lead] if task_loop.get("roles_may_share_lead_profile") is True and lead in candidates else []
+    fallback = [lead] if lead in candidates and not excluded_profiles(task_loop) else []
     preferred = [profile for profile in candidates if profile not in fallback]
     first = (int(m.group(1)) - 1) % len(preferred) if m and preferred else 0
     no_edit = role.get("no_edit", bool(role.get("deny_tools")))  # a loop.json written before no_edit
@@ -750,6 +774,9 @@ def render(cfg, task, difficulty, trivial, resolved, profiles, call_name, which=
         lines += [f"**Tester**: {qa['timing']} ({qa['reason']}).", ""]
     if (not qa or qa["timing"] == "before-merge") and cfg.get("tests", {}).get("full_mode") == "qa-replay":
         lines += ["**Full tests**: QA runs the suite. Use `--before-qa` for the draft handoff.", ""]
+    elif qa and qa["timing"] == "after-merge" and cfg.get("tests", {}).get("full"):
+        lines += ["**Full tests**: Foreman runs the source suite on the PR head at the merge gate. "
+                  "Tester runs the scenario on staging after deployment.", ""]
     ops = cfg["ops"]
     lines += [f"**Status**: a `start` and an `end` line for every step you run (`status.py note`, as loop.md says), "
               f"and a `progress` line at least every {ops['report_minutes']} minutes in a long step; "
@@ -939,7 +966,9 @@ def _cli(argv):
             if args.base and args.base != previous["base"]:
                 raise ValueError("--base must match the task's saved base")
             args.base = previous["base"]
-            args.trivial = previous["trivial"]
+            if args.difficulty and LEVELS.index(args.difficulty) < LEVELS.index(previous["difficulty"]):
+                raise ValueError("difficulty cannot be lower than the saved task's difficulty")
+            lost_trivial = not previous["trivial"]
             args.lead = args.lead or previous["lead_profile"]
             saved_triage = previous.get("triage")
             saved_qa = previous.get("qa")
@@ -989,16 +1018,30 @@ def _cli(argv):
     if not (args.task and args.difficulty):
         print("loop.py: render needs --task and --difficulty", file=sys.stderr)
         return 2
+    if args.trivial and args.from_task and lost_trivial:
+        print("loop.py: --trivial cannot return to a task that already lost it", file=sys.stderr)
+        return 2
     if args.json and not args.base:
         print("loop.py: render --json needs --base, the branch the task starts from", file=sys.stderr)
         return 2
     try:
-        cfg["triage"] = triage_route(args.triage, saved_triage, args.difficulty)
-        cfg["qa_route"] = task_qa_route(cfg["ops"].get("qa"), cfg["triage"], saved_qa, args.base or "main")
+        estimate = None
+        if args.triage:
+            with open(args.triage, encoding="utf-8") as f:
+                estimate = json.load(f)
+            if not isinstance(estimate, dict):
+                raise ValueError("expected triage from score.py estimate")
+        cfg["triage"] = triage_route(estimate, saved_triage, args.difficulty)
+        if args.difficulty == "high":
+            args.trivial = False
+        if args.trivial and estimate is not None and estimate.get("trivial_candidate") is False:
+            raise ValueError("--trivial needs an estimate that marks the task a trivial candidate")
+        cfg["qa_route"] = task_qa_route(cfg["ops"].get("qa"), cfg["triage"], saved_qa, args.base or "main",
+                                       args.difficulty)
         if cfg["triage"]:
             if cfg["qa_route"]:
                 cfg["triage"]["qa"] = cfg["qa_route"]
-            if cfg["triage"]["dag_required"] or cfg["triage"]["mode"] == "pane":
+            if cfg["triage"]["dag_required"]:
                 args.trivial = False
             check_plan_route(task_steps(cfg, args.difficulty, args.trivial, "work"), cfg["triage"])
     except (OSError, ValueError, KeyError, TypeError) as error:

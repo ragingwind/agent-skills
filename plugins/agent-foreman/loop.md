@@ -13,8 +13,10 @@ For example, a plan can report `plan.md: 4 rows, scenario.md: 6 steps`.
 A build reports the commit for each work item. A reviewer reports where
 the foreman can find its answer and verdict.
 
-The foreman runs `gate.py record` before the task goes on. The step's
-`records` in `loop.json` tell the gate which files it checks. A skill can
+Run `status.py note --event end` from the working clone. It checks the step's
+`records` in `loop.json` before returning the next step. On exit 6, correct
+the evidence named in the message and retry the end command. Foreman can
+inspect the same evidence with `gate.py record`. A skill can
 choose how to do the work. Its results still need the records listed for
 the step.
 
@@ -76,7 +78,7 @@ brief, `plan.md` if it exists, and the last lines of `status.jsonl`. When
 
 During a long step, add a `--event progress` line as often as the table's
 **Status** line says. No line for as long as it says counts as a stall. The
-gate blocks until every step before finalize has an `end` line.
+gate checks the steps on the selected path before finalize.
 
 `--round` is the build session's pass: 1 at first; the foreman gives the next
 number when it sends the task back.
@@ -95,8 +97,8 @@ item from `plan.md` and list only its direct prerequisites by ID.
 ]
 ```
 
-Cite the file in the step's end evidence and run `gate.py record --step
-implementation-graph --task-dir "$AF_TASK_DIR"` from the bundle. Build an
+Cite the file in the step's end evidence. The end command validates the
+graph against the work items in the plan. Build an
 item only after its prerequisites pass their checks. When review or QA
 adds work items, update the graph to include them before starting build.
 If planning first reveals that a saved task needs a graph, write a
@@ -113,10 +115,15 @@ The default pair review gives `changes` for an open `must-fix` or a
 unless the person agrees to defer a `should-fix`. A `could` finding is
 optional.
 
-Record each scheduled step. For a default recheck in a clean clone at the
-same head, reuse the latest successful pair answer if it approved that
-head and the deferral decisions it relied on still apply. Cite its file
-in the `approved` end record. Follow the saved loop's instructions for a
+When the saved review offers `approved → finalize`, the Lead first assesses
+the diff for cleanup and confirms any approved deferrals still apply. End
+`review` with `approved` when the Pair approved this head in this round
+and the Lead has no edits to make. Otherwise use `done` and follow
+`simplify → fix → recheck`. A changed head needs fresh review evidence.
+For a default recheck at the same committed
+head, reuse the latest successful pair answer if it approved that head and
+the deferral decisions it relied on still apply. Cite its path in the
+`approved` end record's `--done`, as `reviews/<answer>.json`. Follow the saved loop's instructions for a
 custom recheck.
 
 For a new review or a recheck after changes, including simplify edits:
@@ -142,8 +149,8 @@ For a new review or a recheck after changes, including simplify edits:
    you to recheck, even outside the selected diff.
 3. Run the first command there and wait. Exit 5 (a usage limit or a gateway
    error): run the next one. An allowed fallback to your profile comes last.
-4. The last line it prints has `verdict`. In `review`, end the step with
-   `done` whatever the verdict. In `recheck`, end it with the verdict as the
+4. The last line it prints has `verdict`. In `review`, choose the saved
+   outcome as described above. In `recheck`, end it with the verdict as the
    outcome (`approved` or `changes`). No verdict: run it once more; then stop
    as blocked.
 
@@ -163,6 +170,8 @@ existing pull request. With `tests_full_mode: qa-replay`, return an existing
 ready PR to draft with `gh pr ready <N> --undo` before pushing a replacement
 head.
 Use handoff.md for the body unless the project provides its own format.
+Include a **How to test** section in each PR with steps, the expected
+result and a reference to the evidence from Verify.
 When the task's `loop.json` contains `qa`, load the `foreman-kit:assign-tester`
 skill and follow **Publish the handoff**. Use the pushed head and current
 verification evidence.
@@ -195,8 +204,13 @@ you think is wrong.
 The foreman sends you the blocking Redteam and QA findings, the step to go
 back to (build, or verify when only the scenario script was wrong), and the
 next `--round`. Start that step with that round. In build, each finding you
-fix is a new row in `plan.md`. Then go through the steps after it again, up
-to finalize. The gate's verdicts must all be for your new head commit.
+fix is a new row in `plan.md`. Follow the saved work loop through finalize.
+For a QA `script` return, correct and replay the scenario, record the
+observed results, and end Verify with `scenario-fixed` when offered. This
+requires the same committed product head, a Pair approval there and the
+independent QA failure that sent the scenario back. Update the PR handoff
+in Finalize and ask Foreman to rerun QA. If product code changed or another
+fix is required, use the ordinary build and review path.
 
 ## Defer a should-fix
 
@@ -251,8 +265,8 @@ Stop only at these, and report:
    with a question dialog and relays the answer; a review request you post
    on GitHub records the decision, but the person does not answer there.
 3. **Blocked**: something you cannot get or do, after trying once more.
-4. **Waiting for the foreman**: the next step is the foreman's (`plan-check`,
-   at high difficulty). Write the stop line on that step (`--step
+4. **Waiting for the foreman**: the saved loop calls for `plan-check`.
+   Write the stop line on that step (`--step
    plan-check`). Only the foreman writes that step's `end` line. When the
    foreman tells you to wait for something else, write the stop line on
    your current step, with `--done "waiting: <for what>"`.
@@ -356,7 +370,8 @@ Verdict: <pass or fail>
 Under Checks in `plan.md`, use a heading starting with
 `### Tests near the change:` for focused tests and `### Smoke:` for smoke
 tests. Record the command and actual output with secrets masked.
-Replace the previous run's entries when Verify runs again.
+Replace the previous run's entries when Verify runs again. A trivial task
+needs only its focused checks.
 
 When the project has no smoke command, use its documented build or start
 commands and exercise the changed behavior once. Decide what output to expect

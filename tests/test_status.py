@@ -346,6 +346,47 @@ class Read(unittest.TestCase):
         r = run("status.py", "read", "--project", "o/r", "--stall", "60", env=self.env)
         self.assertFalse(json.loads(r.stdout)["tasks"]["issue-8"]["stalled"])
 
+    def test_pending_testers_survive_cleanup_and_discard_stale_results(self):
+        def event(pr, kind, head, **fields):
+            data = {"pr": pr, "environment": "staging", "pr_head": head, **fields}
+            log.add("o/r", "tester-" + kind, str(pr), data=data)
+        event(1, "handoff", "old")
+        event(1, "handoff", "new")
+        event(1, "handoff", "old")
+        event(1, "result", "new", verdict="pass")
+        for pr in range(2, 33):
+            event(pr, "handoff", "head")
+            event(pr, "start", "head", deployed_sha="deploy")
+            event(pr, "result", "head", deployed_sha="deploy", verdict="pass")
+        result = run("status.py", "read", "--project", "o/r", env=self.env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("pending_testers", json.loads(result.stdout))
+        pending = json.loads(run("log.py", "pending-testers", "--project", "o/r").stdout)
+        self.assertEqual([(p["pr_head"], p["state"]) for p in pending], [("new", "pending")])
+        event(1, "start", "new", deployed_sha="first")
+        event(1, "start", "new", deployed_sha="second")
+        event(1, "start", "new", deployed_sha="first")
+        event(1, "result", "new", deployed_sha="first", verdict="pass")
+        self.assertEqual(log.pending_testers("o/r")[0]["state"], "running")
+        event(1, "result", "new", deployed_sha="second", verdict="blocked")
+        self.assertEqual(log.pending_testers("o/r")[0]["state"], "blocked")
+        event(1, "result", "new", deployed_sha="second", verdict="fail")
+        self.assertEqual(log.pending_testers("o/r")[0]["state"], "fail")
+        event(1, "result", "new", deployed_sha="second", verdict="fail", issue_url="https://example.org/issues/8")
+        self.assertEqual(json.loads(run("log.py", "pending-testers", "--project", "o/r").stdout), [])
+
+    def test_pending_testers_match_task_rows_and_skip_malformed_rows(self):
+        log.add("o/r", "tester-handoff", "1229", data={"pr": 8, "environment": "staging", "pr_head": "h"})
+        log.add("o/r", "tester-start", "1229", data={"environment": "staging", "pr_head": "h", "deployed_sha": "d"})
+        self.assertEqual([p["state"] for p in log.pending_testers("o/r")], ["running"])
+        for data in ("not an object", {"pr": 8, "environment": 3, "pr_head": "h", "verdict": "pass"},
+                     {"pr": 8, "environment": "staging", "pr_head": 4, "verdict": "pass"}):
+            log.add("o/r", "tester-result", "1229", data=data)
+        self.assertEqual([p["state"] for p in log.pending_testers("o/r")], ["running"])
+        log.add("o/r", "tester-result", "1229",
+                data={"environment": "staging", "pr_head": "h", "deployed_sha": "d", "verdict": "pass"})
+        self.assertEqual(log.pending_testers("o/r"), [])
+
     def test_unknown_machine_is_reported(self):
         out = {"stall_minutes": 30, "tasks": {}, "unreadable": []}
         with self.assertRaises(ValueError):

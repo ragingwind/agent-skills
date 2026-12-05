@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 from helpers import TempHome, run
-from test_gate import HEAD, pr
+from test_gate import HEAD, git_repo, pr
 
 import config
 import gate
@@ -64,10 +64,47 @@ class TesterRoutes(unittest.TestCase):
         before_checks, after_checks = self.checks(before), self.checks(after)
         self.assertEqual(before_checks["command"]["replay"], "qa")
         self.assertTrue(before_checks["verdict:qa"]["posted"])
-        self.assertEqual(set(before_checks) - set(after_checks), {"verdict:qa", "command"})
+        self.assertEqual(set(before_checks) - set(after_checks), {"verdict:qa"})
+        self.assertEqual(after_checks["command"]["at"], "merge")
+        self.assertNotIn("replay", after_checks["command"])
         self.assertIn("ci", after_checks)
         for name in ("verdict:redteam", "qa-handoff", "base-fresh"):
             self.assertEqual(before_checks[name], after_checks[name])
+
+    def test_staging_source_suite_runs_only_at_merge_on_the_clean_pr_head(self):
+        work, git = git_repo(self.home)
+        head = git("rev-parse", "HEAD")
+        self.project["tests"]["full"] = 'echo ran >> "$AF_TASK_DIR/runs" && test -f passes'
+        self.project["ops"]["disk_min_free_gb"] = 0
+        self.write_project()
+        after = self.render(self.estimate("--qa-timing", "after-merge"))
+        gate_file = {"repo": "o/r", "pr": 7, "checks": [self.checks(after)["command"]]}
+        def check(revision=head, **phase):
+            return gate.evaluate(pr(headRefOid=revision), gate_file, cwd=work, task_dir=self.home.root, **phase)
+
+        counter = Path(self.home.root, "runs")
+        self.assertEqual(check(before_ready=True)["checks"], [])
+        self.assertFalse(counter.exists())
+        self.assertEqual(check("a" * 40)["blocked"], ["command"])
+        Path(work, "a.txt").write_text("different from the PR\n")
+        self.assertEqual(check()["blocked"], ["command"])
+        self.assertFalse(counter.exists())
+        git("restore", "a.txt")
+        self.assertEqual(check()["blocked"], ["command"])
+        self.assertEqual(counter.read_text().splitlines(), ["ran"])
+        Path(work, "passes").touch()  # an untracked file is not in the PR and could make the suite pass
+        self.assertEqual(check()["blocked"], ["command"])
+        self.assertEqual(counter.read_text().splitlines(), ["ran"])
+        git("add", "passes")
+        git("commit", "-qm", "add passing input")
+        self.assertTrue(check(git("rev-parse", "HEAD"))["pass"])
+        self.assertEqual(counter.read_text().splitlines(), ["ran", "ran"])
+
+    def test_plan_check_keeps_the_after_merge_route(self):
+        after = self.render(self.estimate("--plan-check", "--qa-timing", "after-merge"))
+        self.assertEqual(after["triage"]["mode"], "pane")
+        self.assertEqual(after["qa"]["timing"], "after-merge")
+        self.assertIn("plan-check", [s["id"] for s in after["work"]])
 
     def test_before_merge_can_start_qa_while_ci_runs_but_cannot_pass_ready(self):
         before = self.checks(self.render(self.estimate()))

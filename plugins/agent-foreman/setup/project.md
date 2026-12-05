@@ -42,8 +42,16 @@ in one call:
 - **Full test command**: for a saved project with one, `Keep: <it>`
   (recommended). Otherwise the one found first (recommended), the others
   found, or none. The project's own file comes before any guess: when
-  `CLAUDE.md` names one, recommend it. QA runs it in the verification
-  session, and the gate runs it before merge.
+  `CLAUDE.md` names one, recommend it. State which source checks this
+  command covers and which checks CI already runs. Choose none when CI
+  covers the required suite and the person wants CI to own it.
+- **Executor**: for a new full command with one prompt-mode QA step per
+  task variant and `<full test command>` in that step's prompt or
+  instructions, recommend `qa-replay`. QA runs the suite on the PR head
+  once and Foreman checks its saved result. Offer `inline` when the
+  workflow needs fresh runs at each gate or lacks a compatible QA step.
+  Keep an existing project's mode unless the person approves a change.
+  For staging routes, see [Tester routing](loop.md#tester-routing).
 
 For a chosen machine with no passing path, ask for its path in one more
 call, one question per machine.
@@ -101,7 +109,7 @@ At the project's level (`setup.md` "4. Save"). A new project's settings:
     "local": "~/src/api",
     "build-01": "~/work/api"
   },
-  "tests": {"full": "make test"}
+  "tests": {"full": "make test", "full_mode": "qa-replay"}
 }
 ```
 
@@ -112,19 +120,9 @@ full test command; leave `tests` out when there is none. For an existing
 project, start from its `config.py show --project <repo>` output and change
 the machine, terminal and test settings the person approved.
 
-To avoid running the same full suite in QA and in the gates, add
-`"full_mode": "qa-replay"` inside the project's `tests` object and keep the
-existing `full` command:
-
-```json
-{"tests": {"full": "make test", "full_mode": "qa-replay"}}
-```
-
-This requires a prompt-mode QA step for every task variant and
-`<full test command>` in its prompt or step instructions. Preview the
-complete settings with `config.py save project --project <repo> --dry-run`
-before saving. New tasks use the mode saved in their `loop.json`. Set
-`full_mode` back to `inline` to restore the default for new tasks.
+Preview the complete settings with
+`config.py save project --project <repo> --dry-run` before saving.
+An omitted `full_mode` means `inline`. Each task uses its saved loop.
 
 ## Interactive terminal
 
