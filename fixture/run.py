@@ -19,7 +19,7 @@ It needs `claude` logged in on this machine and network; every run costs
 real tokens. --dry-run prepares everything and prints the lead's command,
 with no model call.
 
-Settings, the ledger, the log and the bundle live in DIR (default: a new
+Settings, the work record, the log and the bundle live in DIR (default: a new
 folder under the system's temporary folder), never in the person's own.
 --providers FILE gives the run a providers.json (setup/models.md), such as
 one whose mid tier starts with a Codex model; by default the run has the

@@ -14,9 +14,10 @@ the task folder. Tell the lead to read the brief, run its approved steps
 through the PR handoff and return its `REPORT:`. For a follow-up, name the
 saved evidence and where to continue. Use a new numbered attempt and UUID.
 
-Record the machine, profile, clone, task folder, gate hash and session UUID
-in the ledger before starting. Put the result path in `next_action` and in
-the launch event's `data.out`. Leave the tab and pane fields empty. On the
+Record the machine, clone, task folder and gate hash in the item's `run`
+(`work.py update`) before starting. Put the result path in `next_action` and
+in the launch event's `data.out`, and the profile and session UUID in the
+launch event's `data`. On the
 task's machine, in the lead's clone, run
 the command in the background. For a remote clone, use
 `remote.py <machine> --project <repo> --cwd <clone> -- <command>`.

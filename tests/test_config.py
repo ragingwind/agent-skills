@@ -829,7 +829,7 @@ class Cli(unittest.TestCase):
     def test_paths_and_show(self):
         r = run("config.py", "paths", "--project", "o/r")
         self.assertEqual(r.returncode, 0)
-        self.assertTrue(json.loads(r.stdout)["ledger"].endswith("projects/o-r/ledger.md"))
+        self.assertTrue(json.loads(r.stdout)["work"].endswith("projects/o-r/work.json"))
         r = run("config.py", "show")
         self.assertEqual(json.loads(r.stdout)["launch"]["permission"], "bypass")
 

@@ -418,16 +418,15 @@ project's memory, with a proposed rule, test or hook. Each report sorts the
 open pull requests for the person: safe to merge, needs a real review, hold,
 close.
 
-**Work-guide batch.** Foreman saves the issue graph in the project's state
-directory and claims eligible issues through `issue_graph.py`, up to
-`ops.batch` at once. The
-priority order considers prerequisites that can advance the selected
+**Work record.** Every task is an item in the project's work record, and
+Foreman claims eligible items through `work.py`, up to `ops.batch` at once.
+The priority order considers prerequisites that can advance the selected
 milestones. An active claim holds the queue across sessions. Foreman
-checks completion against the guide before releasing dependent issues.
-Cleanup records a merged issue `done` and reports the issues it released.
+checks completion against the guide before releasing dependent items.
+Cleanup records a merged item `done` and reports the items it released.
 A dependency found later, such as scope deferred to another issue or a file
-overlap, is added with `issue_graph.py link`.
-Each issue still runs through the management loop. See the
+overlap, is added with `work.py link`.
+Each item still runs through the management loop. See the
 [sequence and recovery procedure](SKILL.md#sequence-issues-from-a-work-guide).
 
 **Epic batch loop** (optional, for projects that use epics): sync the epic
@@ -509,7 +508,7 @@ Pass conditions are code, not prose (`scripts/gate.py`).
   the full test command when the project has one, the project's own checks,
   `tests-weakened`, `size` (a warning) and `ready`. The foreman adds
   commands, or an `allow` for what the task asks.
-- The foreman records `gate.py hash <gate.json>` in the ledger and passes it
+- The foreman records `gate.py hash <gate.json>` in the work record and passes it
   to every gate run of its own with `--sha`; a changed gate file blocks as
   `gate-file`.
 - On a staging route, see [Tester routing](setup/loop.md#tester-routing)
@@ -662,16 +661,17 @@ Pass conditions are code, not prose (`scripts/gate.py`).
   append only (`log.py add`, `log.py tail`): every event, instruction sent,
   report received, decision of the person, sub-agent run, difficulty and
   outcome. No secret values.
-- **Ledger**: `ledger.md` in the same folder: state and links only, one row
-  per task with its gate hash. The foreman uses `ledger.py` to read or
-  update task rows. It validates the columns and task IDs and preserves
-  Markdown outside the task table. A new foreman reads the ledger to take
-  over. Decisions, findings and briefs live in the task folder.
-- **Issue graph**: `issue-graph.json` in the same folder holds the work guide
-  reference, issue dependencies, milestone priorities, claims and completion
-  evidence for an active batch. `issue_graph.py` saves claims, state changes
-  and added dependencies with their evidence. Cleanup records a merged issue
-  `done`.
+- **Work record**: `work.json` in the same folder is the single source for
+  which work exists, its order, its state and where it runs. Each item is
+  an issue (keyed by its number, or split under its own id) or a chore
+  with no issue. It holds dependencies with their evidence, milestone
+  priorities, the optional work guide, claims, the `run` fields (machine,
+  clone, task folder, base, pull request, gate hash) and what the item
+  waits on. `work.py` is its only writer, under one lock. Facts kept
+  elsewhere are not copied: step and round in the task journal, tab, pane
+  and session in the terminal record, difficulty in `loop.json`. A new
+  foreman reads it to take over. Decisions, findings and briefs live in
+  the task folder.
 - **Retro**: `retro.py facts` reads the archived task folders and the log. It
   reports the steps that tasks went back to, minutes per step, findings by
   role and severity, gate blocks, stops and stalls. The foreman reads these

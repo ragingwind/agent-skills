@@ -49,7 +49,7 @@ tokens: the lead, the pair, the red team and QA run on the standard tiers
 (mid: the lead on sonnet, the others on opus). It takes a while; the lead
 alone may work for most of an hour.
 
-Settings, the ledger, the log, the bundle and the report go in the run folder
+Settings, the work record, the log, the bundle and the report go in the run folder
 (`--dir`, or a new temporary one); the person's own settings are not read or
 changed. The task folders and clones go where the scripts always put them,
 under `fixture-repo`, and are removed at the end.

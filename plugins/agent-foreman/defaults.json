@@ -325,7 +325,7 @@
       {
         "id": "register",
         "actor": "foreman",
-        "does": "Write the task as task.md (goal, done-when, out of scope) from the person's words, in a new task folder.",
+        "does": "Write the task as task.md (goal, done-when, out of scope) from the person's words, in a new task folder, add it to the work record with its dependencies (work.py add), and claim it before it starts (work.py claim).",
         "skills": [],
         "next": {
           "done": "triage"
@@ -342,7 +342,7 @@
       {
         "id": "brief",
         "actor": "foreman",
-        "does": "Use the saved triage to write loop.json (loop.py render --json), the gate file (gate.py template) and brief.md in the task folder, and record the gate file's hash in the ledger.",
+        "does": "Use the saved triage to write loop.json (loop.py render --json), the gate file (gate.py template) and brief.md in the task folder, and record the gate file's hash in the work record (work.py update).",
         "skills": [],
         "next": {
           "done": "launch"
@@ -405,7 +405,7 @@
       {
         "id": "cleanup",
         "actor": "foreman",
-        "does": "Run ops.after_merge in order: stop the agents and close the tab, archive the task folder, remove the clones and the folder, then delete the remote branch, and record the disk; then the project's own steps from its memory. When a review finding recurs, write it into the project's memory and propose a rule, a test or a hook.",
+        "does": "Record the item done in the work record (work.py record), then run ops.after_merge in order: stop the agents and close the tab, archive the task folder, remove the clones and the folder, then delete the remote branch, and check the disk; then the project's own steps from its memory. When a review finding recurs, write it into the project's memory and propose a rule, a test or a hook.",
         "skills": [],
         "next": {
           "done": "stop"
@@ -533,8 +533,8 @@
       "Remove the task's clones and its task folder: `clone.py remove --project <repo> --task <task> --machine <label>`; a refusal names what would be lost, which goes to the person.",
       "Delete the pull request's branch on the remote when the merge left it: `gh api -X DELETE repos/<repo>/git/refs/heads/<branch>`.",
       "Remove the task's containers and build directories on its machine.",
-      "Check `df -h ~` on the task's machine and record it in the ledger.",
-      "Remove the task's rows from the ledger and log the event."
+      "Check `df -h ~` on the task's machine and tell the person when it is under `ops.disk_min_free_gb`.",
+      "Log the cleanup event."
     ]
   }
 }

@@ -101,14 +101,13 @@ foreman session. This session keeps the old path.
 | --- | --- |
 | `scripts/config.py` | Settings: `providers` (the models file; `--init` makes it), `check` (`--models` also asks each provider for its model list), `show`, `report`, `paths`, `save`, `check-machine`, `machines`, `projects`, `profiles`, `tier`, `skills` |
 | `scripts/score.py` | `estimate` records issue triage and difficulty; `diff` checks the actual change for escalation |
-| `scripts/issue_graph.py` | Validate a work guide's issue DAG, claim eligible issues up to `ops.batch`, record completion or blockers, and link dependencies |
+| `scripts/work.py` | The work record: every item of work, its dependencies, claims up to `ops.batch`, where it runs, its state, `check` for work off the DAG, and `migrate` from the old ledger and issue graph |
 | `scripts/loop.py` | Loops: `show` the stages and steps, `render` one task's loop (`--json` for `loop.json`), `prompt` a role agent's prompt and launch commands from `loop.json`, `post` a saved answer on the pull request |
-| `scripts/gate.py` | Pass conditions as code: `record` checks one step's evidence when it ends, `template` writes a task's gate file from its `loop.json`, `hash` its hash for the ledger, `run` checks it |
+| `scripts/gate.py` | Pass conditions as code: `record` checks one step's evidence when it ends, `template` writes a task's gate file from its `loop.json`, `hash` its hash for the work record, `run` checks it |
 | `scripts/bundle.py` | `push <machine>`: the project's bundle (skills, scripts, lead guide), put on a machine once |
 | `scripts/clone.py` | Agent clones: `make`, `check` (made by the foreman), `remove` (refuses to lose work), `archive` (the task folder to the foreman's project folder) |
 | `scripts/launch.py` | Starts one agent from a profile; run it from the bundle |
 | `scripts/status.py` | Find task folders, read timings and free disk, and wait for actionable status alerts |
-| `scripts/ledger.py` | Initialize the project ledger and read, update, or remove its task rows |
 | `scripts/pr_wait.py` | Wait in the background until one pull request merges, closes or changes head |
 | `scripts/log.py` | The project's log: `add`, `tail`, and the interval between `status-report` events |
 | `scripts/retro.py` | `facts`: what the project's finished tasks show (steps gone back to, minutes, findings, gate blocks, stops, stalls), for the retro |
@@ -128,7 +127,7 @@ foreman session. This session keeps the old path.
 
 ## Words
 
-- **Project**: one repository, with its settings, ledger, log and memory
+- **Project**: one repository, with its settings, work record, log and memory
   (`config.py paths --project <repo>`). One foreman may run several.
 - **Machine**: a saved machine label (`local` is this one) and the project's
   checkout path there. The project's `workspace` setting identifies its
@@ -222,7 +221,7 @@ from the shared flow. Use it when this skill names `CronCreate`,
 `run_in_background`, `AskUserQuestion`, or Claude's edit tool.
 
 Read this file, the guides in **Terminal operations** for the running modes
-and agent kinds, and each project's ledger and memory at the start and
+and agent kinds, and each project's work record and memory at the start and
 again after the conversation is summarized. For work requests, follow
 **Resume** first at the start of each session.
 
@@ -247,19 +246,24 @@ list --project <repo>` shows them.
 2. **Check**: `config.py check --project <repo>`. Exit 3: "Setup" (every
    part), then continue.
 3. **Settings and memory**: `config.py show --project <repo>`; read
-   `memory.md`. Run `ledger.py init --project <repo>`, then read the ledger
-   and use `ledger.py read --project <repo>` for its task rows.
+   `memory.md`. Read the work record: `work.py show --project <repo>`.
+   When the project still has `ledger.md` or `issue-graph.json` and no work
+   record, run `work.py migrate --project <repo>`. Show the person its notes
+   and conflicts, settle each conflict with them (`--resolve`), then run it
+   again with `--write`.
 4. **Machines**: for each, `config.py check-machine <machine> <path>
    --project <repo>`. The terminal CLI opens the first task tab in the configured workspace.
    A machine that fails gets no task; tell the person why.
 5. **Bundle**: `bundle.py push <machine> --project <repo>` for each machine;
    record its `hash`, `path` and `cache`. A `missing` skill is named to the
    person with its fix (setup, loop).
-6. **Reconcile** the ledger with live state before acting: `status.py read
-   --project <repo>`, `terminal.py list --project <repo>` and `inspect` for active pane tasks,
-   and `gh pr list --repo <repo> --state open`. Fix a row whose pane agent
-   is gone or whose pull request merged first. Reconcile a prompt lead
-   from its saved launch event, result and journal.
+6. **Reconcile** the work record with live state before acting: `work.py
+   check --project <repo> --batch <ops.batch> --gh`, `status.py read
+   --project <repo>`, `terminal.py list --project <repo>` and `inspect` for
+   active pane tasks, and `gh pr list --repo <repo> --state open`. First fix
+   an item whose pane agent is gone or whose pull request merged (Cleanup),
+   and adopt a running lead the record does not list (`work.py adopt`).
+   Reconcile a prompt lead from its saved launch event, result and journal.
 7. **Check timer**: a recurring `CronCreate` every `ops.check_minutes`. It
    lives only in this session and expires after 7 days; start it again then.
 
@@ -270,18 +274,17 @@ In Codex Foreman, identify legacy worker rows as described in
 
 When this session ends, what ran inside it ends too: the check timer, the
 waits on the agents, and the red team's and QA's runs. Leads and pairs run
-in their own panes and keep going. The ledger and the task folders hold the
+in their own panes and keep going. The work record and the task folders hold the
 rest. A new session opens with the earlier foreman's last exchanges (the
 plugin's start hook adds them, `scripts/session.py`): read them first, for
 what the person asked and what waits on them; the whole conversation is in
 the file they name. Then, at the start of every session, one resumed with
 `--resume` included, and whenever the check timer is gone:
 
-1. `config.py projects`. For each project with task rows or a saved
-   `issue-graph.json`, run
-   "Preflight, per project": it checks the machines and reconciles the
-   ledger with live state.
-2. For each task row, read the saved brief to get the task's absolute bundle
+1. `config.py projects`. For each project with a work record, or an old
+   `ledger.md` or `issue-graph.json`, run "Preflight, per project": it
+   checks the machines and reconciles the work record with live state.
+2. For each active item, read the saved brief in its `run.task_folder` to get the task's absolute bundle
    path. Use that bundle for its lead and role commands. Read the saved
    `loop.json` and gate rather than rebuilding them from the current setup.
    Then act on what the live state shows:
@@ -305,12 +308,12 @@ the file they name. Then, at the start of every session, one resumed with
      again; `loop.py prompt` writes the next prompt.
    - **It waits on the person**: ask again.
 3. Run `log.py pending-testers --project <repo>` for unresolved staging handoffs,
-   including projects with an empty Builder ledger. When a handoff is
+   including projects with no active item. When a handoff is
    pending, load `assign-tester` and follow **Test a merged change**.
 4. Start the check timer again (Preflight 7).
 5. Report once: each task, where it was, and what you resumed.
-6. For a saved work-guide batch, reconcile the claimed issue and continue
-   the queue under **Sequence issues from a work guide**.
+6. Reclaim the items your earlier session held (`work.py claim --reclaim`)
+   and continue the queue under **Sequence issues from a work guide**.
 
 ## Manage loop
 
@@ -320,86 +323,72 @@ merge, cleanup. Each is a section below.
 
 ### Sequence issues from a work guide
 
-When the person asks to work through a guide, several issues, or named
-milestones, read the guide and the matching GitHub issues first. Take the
-remaining issue set from that scope and use the guide to identify each
-issue's milestone. Capture direct dependencies from the guide and issue
-records, including completed prerequisites needed by the
+All work runs through the work record, one per project. A single request
+is one item; a guide, several issues or named milestones are many. For a
+guide, read it and the matching GitHub issues first. Take the remaining
+issue set from that scope and use the guide to identify each issue's
+milestone. Capture direct dependencies from the guide and the issues'
+"Depends on" lines, including completed prerequisites needed by the
 remaining work. Keep unresolved prerequisites outside the requested scope
-as blocked nodes with evidence. Use the guide's completion criteria and the
+as blocked items with evidence. Use the guide's completion criteria and the
 issue's scope in each brief. Resolve conflicting requirements before
 starting the affected issue.
 
-Save one `issue-graph.json` for the active batch in the project state
-directory from `config.py paths`. `guide` is the path or URL to the work
-guide. List priority milestone titles in the requested order. The `issues`
-array breaks ties within a milestone. Each `depends_on` entry is another
-node, with completed prerequisites marked `done` and linked to evidence.
-
-```json
-{
-  "repo": "owner/name",
-  "guide": "docs/work-guide.md",
-  "priority_milestones": ["M5 Observability and Monitoring", "M7 External channels"],
-  "issues": [
-    {"issue": 42, "milestone": "M5 Observability and Monitoring", "depends_on": []},
-    {"issue": 57, "milestone": "M7 External channels", "depends_on": [42]}
-  ]
-}
-```
-
-Reconcile the graph with live PRs, existing ledger rows and their journals
-before claiming work. Record existing in-scope runs in `states` as
-`active`, keyed by issue number with an `evidence` field. Keep a task
-`active` while it is running or waiting on an approval, check or handoff.
-`read` shows the projected remaining order, ready issues and blockers.
-`claim` stores the next eligible issue as active before you start its
-lead and returns it as `claimed`. Pass the project's `ops.batch` as
-`--batch` to `read` and `claim` (`none` for `null`): `claim` takes issues
-until that many run at once, and `next` is empty when the batch is full.
-Claim again for each further lead. An issue whose numbered ledger row is
-not `done` or `merged` runs outside a claim: `read` lists it as
-`untracked`, it counts against the batch, and `claim` never takes it.
-Record it in `states` so it is tracked. Prerequisites inherit
-the highest milestone priority they unblock. Priority only ranks eligible
-issues, so dependencies still go first. Use a stable identifier for your
-Foreman session as `--owner`. On resume, inspect the active claims, their
-owner, the ledger and saved task files. If the owning session is gone,
-take over with `claim --owner <your-session> --reclaim <prior-claim-id>`.
-Continue existing work if a lead was already started. When a claim has no
-launch yet, only the session holding the current claim starts its lead.
-Existing runs imported without a claim ID are observed through their task
-records. Omit `--claim-id` when recording their verified result.
+Pass the guide with `--guide` and the priority milestones in the requested
+order with `--priority` (repeat it) on the first `add`. The order items were
+added breaks ties within a milestone. Prerequisites inherit the highest
+milestone priority they unblock. Priority only ranks eligible items, so
+dependencies still go first.
 
 ```bash
-python3 <skill>/scripts/issue_graph.py read --file <issue-graph.json> --batch <ops.batch or none>
-python3 <skill>/scripts/issue_graph.py claim --file <issue-graph.json> --owner <foreman-session> \
-  --batch <ops.batch or none>
-python3 <skill>/scripts/issue_graph.py record --file <issue-graph.json> --issue 42 \
-  --claim-id <active-claim-id> --state done \
-  --evidence '<merged PR URL and verified base, or guide acceptance link>'
-python3 <skill>/scripts/issue_graph.py link --file <issue-graph.json> --issue 57 \
-  --depends-on 42 --evidence '<ruling, PR or file overlap that orders them>'
+python3 <skill>/scripts/work.py add --project <repo> --id 42 --kind issue \
+  --milestone 'M5 Observability and Monitoring' --guide docs/work-guide.md \
+  --priority 'M5 Observability and Monitoring' --priority 'M7 External channels'
+python3 <skill>/scripts/work.py add --project <repo> --id 57 --kind issue \
+  --milestone 'M7 External channels' --depends-on 42 --evidence '#57 Depends on #42'
+python3 <skill>/scripts/work.py read --project <repo> --batch <ops.batch or none>
+python3 <skill>/scripts/work.py claim --project <repo> --owner <foreman-session> \
+  --batch <ops.batch or none> [--id <item>]
+python3 <skill>/scripts/work.py update --project <repo> --id 42 --claim-id <claim ID> \
+  --data '{"machine": "<machine>", "clone": "<clone>", "task_folder": "<task folder>", "base": "main"}'
+python3 <skill>/scripts/work.py record --project <repo> --id 42 --claim-id <claim ID> \
+  --state done --evidence '<merged PR URL and verified base, or guide acceptance link>'
+python3 <skill>/scripts/work.py link --project <repo> --id 57 --depends-on 42 \
+  --evidence '<ruling, PR or file overlap that orders them>'
 ```
 
-Add a dependency with `link` instead of editing the JSON. It refuses an
-issue outside the graph and an edge that makes a cycle, and leaves the
-file unchanged. An edge that already exists is left as it is. When
-**Place** finds that a claimed issue must wait for a running one, release
-the claim and add the edge in one command:
-`record --issue 57 --claim-id <its claim ID> --state pending --depends-on 42
---evidence '<the overlap>'`.
+`read` shows the projected remaining order, the active, verifying, ready
+and waiting items, and the claims. `claim` stores the next eligible item as
+active and returns it as `claimed`; `--id` claims a named ready item. Pass
+the project's `ops.batch` as `--batch` (`none` for `null`): `claim` takes
+items until that many are active, and `next` is empty when the batch is
+full. Claim again for each further lead, and start a lead only for a claimed
+item. Use a stable identifier for your Foreman session as `--owner`. On
+resume, take over your earlier session's claims with `claim --owner
+<your-session> --reclaim <prior-claim-id>`. A lead that started outside a
+claim enters the record with `work.py adopt --id <item> --owner
+<your-session> --evidence '<what started it>'`.
 
-Send the lead the work guide reference and the applicable requirements in
-its task brief. Run the issue through Register, Triage, Launch, Watch and
-its configured verification and handoff. Record `done` after verifying
-merge to the intended base or another completion rule in the guide, with
-evidence. For a merge, **Cleanup** records it. A draft, a ready PR, an unmerged closed PR or an issue closure
-alone leaves prerequisites unresolved. Record `blocked` only when the task
-has stood down and include what must change. Return it to `pending` when the
-blocker is cleared. Keep claiming and completing issues without a new
-request until the batch is `complete` or a real blocker prevents progress.
-Report each blocker with its issue or PR link and continue on its resolution.
+Change the record only through `work.py`. `link` refuses an item outside
+the record and an edge that makes a cycle, and leaves the file unchanged.
+An edge that already exists is left as it is. When **Place** finds that a
+claimed item must wait for a running one, release the claim and add the
+edge in one command: `record --id 57 --claim-id <its claim ID> --state
+pending --depends-on 42 --evidence '<the overlap>'`.
+
+Send the lead the work guide reference, when there is one, and the
+applicable requirements in its task brief. Run each item through Register,
+Triage, Launch, Watch and its configured verification and handoff. Record
+`done` after verifying merge to the intended base or another completion
+rule in the guide, with evidence. For a merge, **Cleanup** records it. With
+after-merge QA, record `verifying` at the merge and `done` after the
+Tester's passing result; dependents wait until then. A draft, a ready PR, an
+unmerged closed PR or an issue closure alone leaves prerequisites
+unresolved. Record `blocked` only when the task has stood down and include
+what must change. Return it to `pending` when the blocker is cleared. Keep
+claiming and completing items without a new request until the record is
+`complete` or a real blocker prevents progress. Report each blocker with its
+issue or PR link and continue on its resolution.
 
 Example request:
 
@@ -412,15 +401,24 @@ scope, then assign and finish eligible issues.
 ### Register
 
 Turn the person's request into tasks of the smallest useful size. Each task
-gets a short id (an issue's number when the person names an issue) and a
-`task.md` in its own words: `## Goal`, `## Done when` (observable
-conditions), `## Out of scope`, and the files it is expected to touch.
+is one item in the work record and gets a `task.md` in its own words:
+`## Goal`, `## Done when` (observable conditions), `## Out of scope`, and the
+files it is expected to touch.
+
+- **Issue work**: the item's id is the issue number. When one issue splits
+  into several tasks, give each its own id and the issue with `--issue`
+  (`1093-console --issue 1093`). When one task delivers several issues, list
+  each with `--issue`.
+- **Operational work with no issue** (sync, promotion, ADR drafting, a QA
+  round): a `chore` item. Do not open an issue for it.
+- **Dependencies**: record each one the issue states ("Depends on" lines)
+  or the epic plan gives with `--depends-on` and its evidence.
 
 The project may plan many issues itself: an epic's sub-issue list and its
 dependency order, from the issue or from the project's planning skill. When
-it does, use that plan. Each unit is a task, and its order is the start
-order ("Place"). Start nothing through the project's own wave or batch
-runner. The foreman starts every lead, and the foreman merges.
+it does, add each unit as an item and its order as edges. Start nothing
+through the project's own wave or batch runner. The foreman starts every
+lead, and the foreman merges.
 
 ### Triage
 
@@ -446,8 +444,7 @@ python3 <skill>/scripts/score.py estimate --project <repo> [--issue <N>] \
 
 Save the JSON as `triage.json` in the task folder and log a `triage` event
 for every task with its importance, difficulty, matching labels, mode and
-reason. When no priority label matches, record `normal`. Record the
-difficulty in the ledger. Large estimates and `--complex` enable the
+reason. When no priority label matches, record `normal`. Large estimates and `--complex` enable the
 `implementation-graph` step under `plan`. Use `--complex` when work needs an
 explicit dependency order even if the estimated diff is small.
 Mark the task **trivial** only for docs or text only, a typo, or a rename
@@ -518,7 +515,8 @@ machine, follow the CLI guide's brief delivery procedure.
   project's own checks (`gate` in its settings), and the hash of
   `loop.json`. Add a `command` check for what must pass that the gate
   does not know, and an `allow` on `tests-weakened` only for what the task
-  asks. Then `gate.py hash <gate.json>`: the hash goes in the ledger, and
+  asks. Then `gate.py hash <gate.json>`: the hash goes in the item's `run`
+  (`work.py update --data '{"gate_hash": "<hash>"}'`), and
   every gate run of yours passes it with `--sha`. The lead can write in its
   task folder; the hash is how a changed gate or loop file is caught.
 - `brief.md`, in this order:
@@ -559,9 +557,10 @@ Code, use these steps. Tasks saved before triage keep their original mode.
 
 1. Create the lead clone on the machine selected during placement. Write
    its approved brief and saved loop before launching.
-2. Record the machine, clone, bundle and session UUID in the ledger. Use
-   **Terminal operations** to start the lead with that UUID and the brief
-   as its initial prompt. Record the returned tab and pane and log the launch.
+2. Record the machine, clone, task folder and base in the item's `run`
+   (`work.py update`). Use **Terminal operations** to start the lead with a
+   new session UUID and the brief as its initial prompt; the terminal record
+   keeps the UUID, tab and pane. Log the launch.
 3. Wait for the first result on that task. On a lost connection, inspect
    the saved terminal and journal before sending another instruction.
 
@@ -588,7 +587,9 @@ value.
   lead with a pane.
 - Every `ops.check_minutes` (the check timer): `status.py read --project
   <repo>`, the recorded terminal events,
-  and `gh` for the pull requests. Update the task rows with `ledger.py upsert`,
+  and `gh` for the pull requests. Update each item's `waits_on`
+  and `next_action` with `work.py update`, run `work.py check --project
+  <repo> --batch <ops.batch> --gh`,
   reconcile Tester handoffs as in **Resume**, and report queued or blocked work.
 - Without a check timer, see merges and head changes through the
   `pr_wait.py` waits that **Merge** and **Coordinate** start. Keep one per
@@ -784,7 +785,7 @@ machine:
 ```bash
 python3 <skill>/scripts/remote.py <machine> --project <repo> --cwd <lead's clone> -- \
   python3 <bundle>/scripts/gate.py run <task folder>/gate.json --pr <N> --cwd <lead's clone> \
-  --task-dir <task folder> --sha <the gate hash in the ledger>
+  --task-dir <task folder> --sha <the gate hash in the work record>
 ```
 
 (`local`: run it there directly.) Exit 6 lists what blocks; send it to the
@@ -827,7 +828,7 @@ without your plan-check: tell the person, and merge nothing.
 
 Exit 0: before you merge, log the pass: `log.py add --project <repo> --event
 merge-gate --task <task> --data '{"head": "<head SHA>", "pass": true,
-"gate_hash": "<the ledger's hash>"}'`.
+"gate_hash": "<the work record's hash>"}'`.
 This log is yours, and the lead cannot write it. The lead can write the task
 folder's `gates.jsonl`. A clean rebase after approval keeps eligible
 review verdicts when the change is the same. The gate compares patches with
@@ -854,15 +855,15 @@ staging handoff** after the gate passes and before the PR is merged.
 
 ### Cleanup
 
-When the project has an `issue-graph.json` that lists the task's issue,
-first record it `done` with the merged PR URL and merge commit as
-evidence. Pass `--claim-id` when the issue holds a claim
-("Sequence issues from a work guide"). The output has the same fields as
-`read`. Tell the person which `ready` issues depended on the merged one.
+First record the item `done` with the merged PR URL and merge commit as
+evidence (`work.py record --claim-id <its claim ID>`), or `verifying` for
+after-merge QA ("Sequence issues from a work guide"). The output has the
+same fields as `read`. Tell the person which `ready` items depended on the
+merged one, and claim the next ones up to `ops.batch`.
 
 Then run `ops.after_merge` in order. Use **Terminal operations** to exit agents
 and close their task tabs. Use `clone.py archive`, then `clone.py remove`,
-for the task folder and clones, and `ledger.py remove` for the task row.
+for the task folder and clones.
 The branch is deleted last:
 the lead's clone holds the branch's commits, and `clone.py remove` refuses a
 clone whose commits are on no remote. Then run the project's own steps from
@@ -874,13 +875,13 @@ to, a stall, a gate block, a stop. The retro reads these facts again.
 ### Stop a task
 
 When the person says to stop a task, exit its agents and close its tab using
-**Terminal operations**, then run `clone.py archive` and `clone.py remove
---project <repo> --task <task> --machine <machine>`; a refusal names work
-that would be lost and goes to the person. Leave the issue and the pull request as they are unless the
-person says to close them. Log it and remove the ledger row with `ledger.py remove`.
-For an issue in the active work-guide batch, record `blocked` in its graph
-after archiving and removing the lead, with the stop decision as evidence.
-Requeue it only when the person asks to resume it.
+**Terminal operations**. Record the item `blocked` with its claim ID, the
+stop decision and what must change as evidence, and cancel its status
+watcher. Then run `clone.py archive` and `clone.py remove --project <repo>
+--task <task> --machine <machine>`; a refusal names work that would be lost
+and goes to the person. Leave the issue and the pull request as they are
+unless the person says to close them. Log it. Return the item to `pending`
+only when the person asks to resume it.
 
 ## Retro
 
@@ -927,8 +928,9 @@ the person asks, run one.
   command uses that language when the setting is `auto` and honors a
   fixed language or a custom template in the settings. Write in the
   returned language and use the returned address when set.
-- Query `status.py read`, the task's terminal events, and `gh pr view`
-  in the same turn before reporting status.
+- Query `work.py read --batch <ops.batch>` first: its active, verifying,
+  ready and waiting items are the work to report. Then query `status.py
+  read`, the task's terminal events, and `gh pr view` in the same turn.
 - On every check, print one report per project using the returned
   template's headings and columns.
 - In the status column, show the current stage or step, its state, and
@@ -986,43 +988,37 @@ Follow "Setup" with the person's request; it goes to the part that request
 names (project, models, loop, or other settings). Running agents keep the
 settings and bundle they started with.
 
-## Ledger
+## Work record
 
-The ledger holds the project state and links a new foreman needs to resume.
-Use `ledger.py` on the Foreman's machine for every change to `## Tasks`.
-Update the row in the same turn as the event, and record the event with
-`log.py add`. Keep decisions, specs, findings and briefs in the task folder.
-Update `Updated` in UTC and record the Foreman session and pane in Markdown
-above the task table. For each machine, record its checkout, workspace ID and
-ownership, bundle hash, and free disk. Under `## Waiting on the person`, say
-what needs attention, where to find it, and how long it has waited.
-
-Run these examples with `<skill>` set to the plugin directory and
-`<repo>` set to the project repository in `owner/name` form.
+The work record (`work.json`, from `config.py paths`) holds every item of
+work in the project and what a new foreman needs to resume it: its order,
+state and claim, where it runs, what it waits on and the next action. Change
+it only with `work.py` on the Foreman's machine, in the same turn as the
+event, and record the event with `log.py add`. Keep decisions, specs,
+findings and briefs in the task folder, the step and round in the task's
+journal, the tab, pane and session in the terminal record, and free disk in
+`status.py read`.
 
 ```bash
-python3 <skill>/scripts/ledger.py init --project <repo>
-python3 <skill>/scripts/ledger.py upsert --project <repo> --task 1228 \
-  --data '{"stage_step":"test · QA","round":1,"state":"working","next_action":"Read the QA result"}'
-python3 <skill>/scripts/ledger.py read --project <repo> --task 1228
+python3 <skill>/scripts/work.py show --project <repo>
+python3 <skill>/scripts/work.py update --project <repo> --id 1228 --claim-id <claim ID> \
+  --data '{"pr": 1234, "waits_on": "the person: plan approval", "next_action": "Read the QA result"}'
+python3 <skill>/scripts/work.py check --project <repo> --batch <ops.batch or none> --gh
 ```
 
-Remove a task row during cleanup or after archiving a task the person asked
-to stop. Keep the row at workflow stop points such as plan-check.
-
-```bash
-python3 <skill>/scripts/ledger.py remove --project <repo> --task 1228
-```
-
-`read` without `--task` returns all rows as JSON. `upsert` creates a row or
-updates only the supplied fields. Use `null` to clear a field and `--help`
-for the exact field names. The script enforces the column order and unique
-task IDs. If it reports a malformed table, inspect the cited line before
-making further ledger changes.
+`show` prints the items not yet done as a table for the person. `update`
+sets the `run` fields (`machine`, `clone`, `task_folder`, `base`, `pr`,
+`gate_hash`) of an active item and the notes `waits_on` and `next_action`;
+`null` clears one. `check` exits 1 with a list when work runs off the DAG: a
+lead outside the record, an item started before its dependencies were done,
+a ready item left unclaimed with room in the batch, or, with `--gh`, an
+active item whose pull request merged. Fix each with the command it names.
+Run it on Preflight, on each `pr_wait.py` result, when a task stops, and on
+the check timer where the project has one.
 
 ## Rules
 
-- Settings, ledgers, task folders, bundles and clones stay out of product
+- Settings, work records, task folders, bundles and clones stay out of product
   repositories.
 - No AI attribution in git or GitHub text.
 - Never have one agent post another agent's answer or verdict. The lead
@@ -1031,6 +1027,6 @@ making further ledger changes.
 - Before you tell the person that a record exists (a comment, a label, a
   test run), open it. Check its content, who wrote it, the commit it names
   and when it was written.
-- No secrets in records: settings, ledgers and logs hold variable names only.
+- No secrets in records: settings, work records and logs hold variable names only.
 - Close only the agents, tabs, panes and workspaces the foreman created,
   unless the person asks.

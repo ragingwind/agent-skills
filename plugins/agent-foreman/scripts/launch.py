@@ -8,7 +8,7 @@ Usage:
                     [--session-id UUID] [--task-dir DIR] [--status FILE] [--no-edit] [--dry-run]
 
 --resume UUID starts the agent again with its earlier conversation (the
-session id the ledger holds), in the clone it ran in: a lead whose process
+session id the terminal record or launch event holds), in the clone it ran in: a lead whose process
 ended keeps what it knew. It does not go with --print or --session-id.
 
 --no-edit takes the edit tools from the agent (a reviewer edits no file).

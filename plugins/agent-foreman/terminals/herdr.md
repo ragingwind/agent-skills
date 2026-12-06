@@ -26,8 +26,8 @@ H workspace list                                  # the project's workspace has 
 The foreman makes a project's workspace when it opens the first task tab
 on that machine ("Open a task tab"), not before, so no tab sits idle. herdr
 closes a workspace with its last tab: when the last task's tab closes, the
-workspace goes too, and the next task makes it again. Record its id in the
-ledger each time. A workspace the person made is used as it is, and the
+workspace goes too, and the next task makes it again. Log its id
+(`log.py add --event workspace`) each time. A workspace the person made is used as it is, and the
 foreman never closes it.
 
 Panes start from the machine's herdr server, so they have the user groups
