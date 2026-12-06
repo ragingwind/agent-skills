@@ -147,9 +147,10 @@ class Hooks(unittest.TestCase):
     def test_the_plugin_hooks_run_session_py(self):
         with open(os.path.join(PLUGIN, "hooks", "hooks.json")) as f:
             hooks = json.load(f)["hooks"]
-        self.assertEqual(set(hooks), {"SessionStart", "Stop"})
+        self.assertEqual(set(hooks), {"SessionStart", "Stop", "PreToolUse"})
         self.assertEqual(hooks["SessionStart"][0]["matcher"], "startup")
-        for event, arg in (("SessionStart", "start"), ("Stop", "stop")):
+        self.assertEqual(hooks["PreToolUse"][0]["matcher"], "Bash|Edit|Write|MultiEdit|NotebookEdit")
+        for event, arg in (("SessionStart", "start"), ("Stop", "stop"), ("PreToolUse", "guard")):
             command = hooks[event][0]["hooks"][0]["command"]
             self.assertEqual(command, f'python3 "${{CLAUDE_PLUGIN_ROOT}}/scripts/session.py" {arg}')
         self.assertTrue(os.path.isfile(os.path.join(PLUGIN, "scripts", "session.py")))

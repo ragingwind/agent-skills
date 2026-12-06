@@ -440,6 +440,16 @@ def main(argv):
         if args.agent is not None and not NAME.match(args.agent):
             return bad("--agent may hold letters, digits, '.', '_' and '-' only")
         key = args.project.replace("/", "-")
+        if args.command == "archive" or (args.command == "remove" and args.agent is None):
+            from work import load
+            try:
+                items = load(args.project).get("items", [])
+            except (OSError, ValueError) as e:
+                return bad(f"cannot read the work record: {e}")
+            item = next((i for i in items if isinstance(i, dict) and i.get("id") == args.task), None)
+            if item is not None and item.get("state") == "active":
+                return bad(f"{args.task} is still active in the work record; record it done, verifying or "
+                           "blocked first (work.py record)")
         if args.command == "archive":
             from config import project_dir
             try:

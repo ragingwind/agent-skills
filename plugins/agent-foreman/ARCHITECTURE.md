@@ -671,7 +671,11 @@ Pass conditions are code, not prose (`scripts/gate.py`).
   elsewhere are not copied: step and round in the task journal, tab, pane
   and session in the terminal record, difficulty in `loop.json`. A new
   foreman reads it to take over. Decisions, findings and briefs live in
-  the task folder.
+  the task folder. The plugin's hooks hold the foreman session to it: a
+  PreToolUse hook (`session.py guard`) refuses hand edits of the record,
+  and the Stop hook blocks a turn's end once while `work.py check` finds
+  work off the DAG. `clone.py` refuses to archive or remove an active
+  item's task.
 - **Retro**: `retro.py facts` reads the archived task folders and the log. It
   reports the steps that tasks went back to, minutes per step, findings by
   role and severity, gate blocks, stops and stalls. The foreman reads these

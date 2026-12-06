@@ -17,18 +17,30 @@ Both read the hook's JSON on stdin and act only in a session started with
 the `owner/repo` of the folder's git origin; outside a checkout, the folder.
 
 Usage:
-  session.py stop|start < hook-input.json
+  guard  (PreToolUse hook) refuses a tool call that touches the project's
+         work record (work.json), or the ledger.md and issue-graph.json it
+         replaced, outside work.py. Exit 2 with the reason on stderr.
+  stop   also runs the local part of `work.py check` for each project with a
+         work record and blocks the turn's end once with what is off the
+         DAG; with `stop_hook_active` set it lets the turn end.
+  codex-guard is guard for the Codex Foreman (AF_FOREMAN_CHECKOUT).
+
+Usage:
+  session.py stop|start|guard|codex-guard < hook-input.json
 """
 import datetime
 import hashlib
 import json
 import os
+from pathlib import Path
 import re
 import subprocess
 import sys
 
 from adapters.codex import native_id
 from config import state_dir, write_json
+
+RECORDS = re.compile(r"(?:work\.json|ledger\.md|issue-graph\.json)(?!\.migrated)")
 
 AGENT = {"agent-foreman", "agent-foreman:agent-foreman"}  # as a plugin agent, with the plugin's name first
 CONTEXT_MAX = 9000  # Claude Code moves a hook's added context over 10,000 characters to a file
@@ -114,14 +126,52 @@ def context(saved, name):
     return head + "".join(lines)
 
 
+def guarded(tool_input):
+    """Why a tool call that writes or reads the work record by hand is refused, or None."""
+    text = json.dumps(tool_input)
+    projects = os.path.join(state_dir(), "projects")
+    roots = {projects, projects.replace(os.path.expanduser("~"), "~", 1)}
+    if any(root in text for root in roots) and RECORDS.search(text) and "work.py" not in text:
+        return ("the work record changes only through work.py (show, read, update, record, link, claim, "
+                "adopt); ledger.md and issue-graph.json are replaced by it (work.py migrate)")
+    return None
+
+
+def off_the_dag():
+    """[(repo, violation)] from the local work.py check of every project with a work record."""
+    import config
+    import work
+    found = []
+    for path in sorted(Path(state_dir(), "projects").glob("*/work.json")):
+        try:
+            doc = config.read_json(str(path))
+            batch = config.load(doc["repo"]).get("ops", {}).get("batch")
+            found += [(doc["repo"], v) for v in work.violations(doc, batch, False)]
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    return found
+
+
 def main():
-    if len(sys.argv) != 2 or sys.argv[1] not in ("stop", "start", "codex"):
+    if len(sys.argv) != 2 or sys.argv[1] not in ("stop", "start", "codex", "guard", "codex-guard"):
         print(__doc__, file=sys.stderr)
         return 2
     data = json.load(sys.stdin)
     if sys.argv[1] == "codex":
         return record_codex(data)
+    if sys.argv[1] == "codex-guard":
+        reason = guarded(data.get("tool_input")) if os.environ.get("AF_FOREMAN_CHECKOUT") else None
+        if reason:
+            print(reason, file=sys.stderr)
+            return 2
+        return 0
     if data.get("agent_type") not in AGENT or data.get("agent_id"):
+        return 0
+    if sys.argv[1] == "guard":
+        reason = guarded(data.get("tool_input"))
+        if reason:
+            print(reason, file=sys.stderr)
+            return 2
         return 0
     cwd = data.get("cwd") or os.getcwd()
     name = project(cwd)
@@ -129,6 +179,14 @@ def main():
     if sys.argv[1] == "stop":
         write_json(path, {"session": data["session_id"], "transcript": data["transcript_path"], "cwd": cwd,
                           "at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")})
+        if data.get("stop_hook_active"):
+            return 0
+        found = off_the_dag()
+        if found:
+            lines = [f"{repo} {v['id']}: {v['problem']} — {v['fix']}" for repo, v in found]
+            print(json.dumps({"decision": "block",
+                              "reason": "Work is off the DAG (work.py check). Fix these, or tell the person why "
+                                        "they stay:\n" + "\n".join(lines)}, ensure_ascii=False))
         return 0
     if data.get("source") != "startup":
         return 0

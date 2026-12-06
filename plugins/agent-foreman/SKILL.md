@@ -1016,6 +1016,13 @@ active item whose pull request merged. Fix each with the command it names.
 Run it on Preflight, on each `pr_wait.py` result, when a task stops, and on
 the check timer where the project has one.
 
+The plugin holds you to this. Its PreToolUse hook refuses a tool call that
+touches `work.json`, or the `ledger.md` and `issue-graph.json` it replaced,
+outside `work.py`. Its Stop hook runs the local part of `check` at the end
+of each turn and keeps the turn going once with what is off the DAG: fix it,
+or tell the person why it stays. `clone.py archive` and `clone.py remove`
+refuse a task whose item is still active, so record its state first.
+
 ## Rules
 
 - Settings, work records, task folders, bundles and clones stay out of product

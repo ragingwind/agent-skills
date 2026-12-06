@@ -48,8 +48,8 @@ def command(root, session=None, model=None):
             "-a", "on-request", "-c", "allow_login_shell=false", "-c", f"sandbox_workspace_write.writable_roots={writable}"]
     if model:
         argv.extend(["--model", model])
-    hook = shlex.join([sys.executable, str(SKILL / "scripts" / "session.py"), "codex"])
-    for event in ("SessionStart", "Stop"):
+    for event, mode in (("SessionStart", "codex"), ("Stop", "codex"), ("PreToolUse", "codex-guard")):
+        hook = shlex.join([sys.executable, str(SKILL / "scripts" / "session.py"), mode])
         body = f'{{type="command",command={json.dumps(hook)}}}'
         argv.extend(["-c", f"hooks.{event}=[{{hooks=[{body}]}}]"])
     if session:

@@ -1,11 +1,40 @@
 {
-  "description": "Keep the foreman's place across sessions: each turn's end notes where its conversation is, and a new foreman session starts with the last one's exchanges.",
+  "description": "Keep the foreman's place across sessions and its work on the DAG: each turn's end notes where its conversation is and checks the work record, a new foreman session starts with the last one's exchanges, and the work record changes only through work.py.",
   "hooks": {
     "SessionStart": [
-      {"matcher": "startup", "hooks": [{"type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/session.py\" start", "timeout": 10}]}
+      {
+        "matcher": "startup",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/session.py\" start",
+            "timeout": 10
+          }
+        ]
+      }
     ],
     "Stop": [
-      {"hooks": [{"type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/session.py\" stop", "timeout": 10}]}
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/session.py\" stop",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash|Edit|Write|MultiEdit|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/session.py\" guard",
+            "timeout": 10
+          }
+        ]
+      }
     ]
   }
 }
