@@ -412,16 +412,20 @@ verification session.
 `brief.md`) → launch → watch
 → coordinate (same-file tasks in sequence; relay the person's words as said)
 → verify-session → merge-gate → merge (high difficulty: the person) →
-cleanup (archive, then remove) → the project's steps from memory (tag,
-docs). A review finding that recurs goes into the project's memory, with a
-proposed rule, test or hook. Each report sorts the open pull requests for
-the person: safe to merge, needs a real review, hold, close.
+cleanup (record the graph done, archive, then remove) → the project's
+steps from memory (tag, docs). A review finding that recurs goes into the
+project's memory, with a proposed rule, test or hook. Each report sorts the
+open pull requests for the person: safe to merge, needs a real review, hold,
+close.
 
 **Work-guide batch.** Foreman saves the issue graph in the project's state
 directory and claims one eligible issue through `issue_graph.py`. The
 priority order considers prerequisites that can advance the selected
 milestones. An active claim holds the queue across sessions. Foreman
 checks completion against the guide before releasing dependent issues.
+Cleanup records a merged issue `done` and reports the issues it released.
+A dependency found later, such as scope deferred to another issue or a file
+overlap, is added with `issue_graph.py link`.
 Each issue still runs through the management loop. See the
 [sequence and recovery procedure](SKILL.md#sequence-issues-from-a-work-guide).
 

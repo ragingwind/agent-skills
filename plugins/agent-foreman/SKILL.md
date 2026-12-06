@@ -382,7 +382,7 @@ Send the lead the work guide reference and the applicable requirements in
 its task brief. Run the issue through Register, Triage, Launch, Watch and
 its configured verification and handoff. Record `done` after verifying
 merge to the intended base or another completion rule in the guide, with
-evidence. A draft, a ready PR, an unmerged closed PR or an issue closure
+evidence. For a merge, **Cleanup** records it. A draft, a ready PR, an unmerged closed PR or an issue closure
 alone leaves prerequisites unresolved. Record `blocked` only when the task
 has stood down and include what must change. Return it to `pending` when the
 blocker is cleared. Keep claiming and completing issues without a new

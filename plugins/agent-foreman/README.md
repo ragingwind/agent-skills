@@ -146,6 +146,10 @@ Give the foreman the guide and the milestones to prioritize. It records
 the issue dependencies and starts one eligible issue at a time. It moves
 on when the issue meets the guide's completion criteria.
 
+When an issue's pull request merges, the foreman records the issue as done
+and tells you which issues can now start. When work shows a new dependency,
+such as scope deferred to another issue, the foreman adds it to the graph.
+
 ```text
 Follow our work guide. Prioritize M5 Observability and Monitoring and
 M7 External channels. Map the remaining issue dependencies, then assign
