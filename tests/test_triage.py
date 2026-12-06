@@ -49,6 +49,32 @@ class Triage(unittest.TestCase):
         self.assertEqual((safe["triage"]["importance"], safe["triage"]["mode"]), ("normal", "prompt"))
         self.assertEqual(safe["work"][0]["next"], {"done": "build"})
 
+    def test_a_triage_applies_only_to_its_own_issue(self):
+        """Issue 8's prompt-mode triage cannot brief issue 1228, a database change that needs a plan review."""
+        estimate = self.estimate("database")
+        self.assertEqual(estimate.returncode, 0, estimate.stderr)
+        data = json.loads(estimate.stdout)
+        self.assertEqual((data["triage"]["repo"], data["triage"]["issue"]), ("o/r", 1228))
+
+        def render(triage, task="1228", project="o/r"):
+            path = self.home.write("task/other.json", triage)
+            return run("loop.py", "render", "--project", project, "--task", task, "--machine", "local",
+                       "--difficulty", "high", "--base", "main", "--triage", path, "--json")
+
+        route = data["triage"]
+        for wrong, words in (({**route, "issue": 8}, "is for o/r issue 8, not o/r issue 1228"),
+                             ({**route, "repo": "other/r"}, "is for other/r issue 1228, not o/r issue 1228"),
+                             ({**route, "issue": None}, "is for o/r issue None, not o/r issue 1228"),
+                             ({k: v for k, v in route.items() if k != "repo"}, "names no repository")):
+            result = render({**data, "triage": wrong})
+            self.assertEqual(result.returncode, 2, wrong)
+            self.assertIn(words, result.stderr)
+            self.assertIn("run score.py estimate --project o/r --issue 1228 again", result.stderr)
+        self.assertEqual(render(data).returncode, 0)
+        chore = run("loop.py", "render", "--project", "o/r", "--task", "cleanup", "--machine", "local",
+                    "--difficulty", "mid", "--base", "main", "--chore", "--json")
+        self.assertEqual(chore.returncode, 0, chore.stderr)  # work with no issue has no triage to bind
+
     def test_requested_plan_pause_keeps_the_docs_workflow_and_merge_authority(self):
         estimate = self.estimate(extra=("--paths", "README.md", "--plan-check"))
         task = self.rendered(estimate, "--trivial")

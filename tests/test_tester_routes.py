@@ -21,7 +21,9 @@ class TesterRoutes(unittest.TestCase):
         gh = Path(self.home.write("bin/gh", "#!/usr/bin/env python3\n"
                                   "import os, sys\n"
                                   "endpoint = sys.argv[4]\n"
-                                  "if endpoint.endswith('/statuses'):\n"
+                                  "if sys.argv[1] == 'issue':\n"
+                                  "    print('{\"title\": \"t\", \"labels\": []}')\n"
+                                  "elif endpoint.endswith('/statuses'):\n"
                                   "    print('[{\"state\":\"success\",\"environment_url\":\"https://qa.example.test\"}]')\n"
                                   "elif os.getenv('NO_STAGE'):\n"
                                   "    print('[]')\n"
@@ -35,7 +37,7 @@ class TesterRoutes(unittest.TestCase):
         self.home.write("state/agent-foreman/projects/o-r/project.json", self.project)
 
     def estimate(self, *options):
-        result = run("score.py", "estimate", "--project", "o/r", *options, env=self.env)
+        result = run("score.py", "estimate", "--project", "o/r", "--issue", "7", *options, env=self.env)
         self.assertEqual(result.returncode, 0, result.stderr)
         return self.home.write("triage.json", json.loads(result.stdout))
 

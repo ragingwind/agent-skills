@@ -185,7 +185,7 @@ def staging_deployment(project, environment):
     raise ValueError(f"{environment} needs a successful deployment with its SHA and URL")
 
 
-def triage(scored, labels, cfg, issue=None, approval_reasons=(), complex_task=False):
+def triage(scored, labels, cfg, repo, issue=None, approval_reasons=(), complex_task=False):
     names = {label_name(label): label for label in labels}
     importance = "normal"
     matched_priority = []
@@ -210,7 +210,7 @@ def triage(scored, labels, cfg, issue=None, approval_reasons=(), complex_task=Fa
         if value is not None and (value >= limit if key == "dirs" else value > limit):
             graph_reasons.append(f"estimated {key}: {value} (threshold {limit})")
 
-    return {"issue": issue, "labels": labels, "importance": importance, "importance_labels": matched_priority,
+    return {"repo": repo, "issue": issue, "labels": labels, "importance": importance, "importance_labels": matched_priority,
             "mode": "pane" if reasons else "prompt", "approval_reasons": reasons,
             "dag_required": bool(graph_reasons), "dag_reasons": graph_reasons}
 
@@ -266,7 +266,7 @@ def main(argv):
                    "recent_fixes": recent}
     scored = result(L, l_reasons, I, i_reasons, docs_only, args.previous, metrics, judge)
     if args.mode == "estimate":
-        route = triage(scored, labels, cfg, args.issue, args.approval_reason, args.complex)
+        route = triage(scored, labels, cfg, args.project, args.issue, args.approval_reason, args.complex)
         scored["triage"] = route
         if route["mode"] == "pane":
             scored.update(difficulty="high", person_approves_merge=True, trivial_candidate=False)

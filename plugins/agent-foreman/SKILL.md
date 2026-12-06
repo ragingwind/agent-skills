@@ -445,11 +445,14 @@ before classifying it. Every issue item is triaged; a chore item has no
 issue and skips triage (Brief passes `--chore`).
 
 ```bash
-python3 <skill>/scripts/score.py estimate --project <repo> [--issue <N>] \
+python3 <skill>/scripts/score.py estimate --project <repo> --issue <N> \
   [--paths <comma-separated paths>] [--lines <estimate>] [--files <estimate>] \
   [--bug] [--plan-check] [--approval-reason <reason>] [--complex] [--qa-timing <route>] [--qa-reason <reason>]
 ```
 
+The output names the repository and issue. `loop.py render --triage`
+refuses a file written for another issue or repository, and a file from
+before this binding: run the estimate again for that issue.
 Save the JSON as `triage.json` in the task folder and log a `triage` event
 for every task with its importance, difficulty, matching labels, mode and
 reason. When no priority label matches, record `normal`. Large estimates and `--complex` enable the
@@ -553,7 +556,8 @@ Pass `--from-task <old loop.json>` to both render commands. Use a
 temporary copy of the old snapshot until both succeed, so a newly enabled
 step uses the approved instructions captured when the task started. The
 saved triage follows the task. Pass `--triage <triage.json>` when updating
-the decision. Preserve any task-specific checks when replacing the gate and
+the decision; an older `triage.json` with no repository is refused, so
+estimate the issue again. Preserve any task-specific checks when replacing the gate and
 record its new hash. If the old snapshot has no saved `workflow`, rebrief
 it with the release and settings that started the task.
 

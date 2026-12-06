@@ -318,6 +318,16 @@ def plan(loop, difficulty, trivial=False, which="work", complex_task=False, pane
     return out
 
 
+def triage_identity(route, repo, task):
+    """None when a saved triage is the one score.py estimate wrote for this repository's issue `task`."""
+    again = f"run score.py estimate --project {repo} --issue {task} again"
+    if not isinstance(route, dict) or "repo" not in route:
+        return f"the triage file names no repository (written before triage was bound to its issue); {again}"
+    if route["repo"] != repo or str(route.get("issue")) != str(task):
+        return f"the triage file is for {route['repo']} issue {route.get('issue')}, not {repo} issue {task}; {again}"
+    return None
+
+
 def triage_route(data, previous, difficulty):
     from score import IMPORTANCE
     route = copy.deepcopy(previous) if previous else None
@@ -1131,6 +1141,9 @@ def _cli(argv):
                 estimate = json.load(f)
             if not isinstance(estimate, dict):
                 raise ValueError("expected triage from score.py estimate")
+            triage_problem = triage_identity(estimate.get("triage"), args.project, args.task)
+            if triage_problem:
+                raise ValueError(triage_problem)
         cfg["triage"] = triage_route(estimate, saved_triage, args.difficulty)
         if args.difficulty == "high":
             args.trivial = False
