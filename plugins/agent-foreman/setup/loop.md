@@ -3,7 +3,7 @@
 The build session's loop (`work`) and the verification session's loop
 (`check`): their stages and steps, who acts in each step, the skill each step
 uses, and how the loops change with a task's difficulty. Also the foreman's
-management loop, the epic loop, and the project's own gate checks. They are
+management loop and the project's own gate checks. They are
 saved at the person's level (every project) or at a project's level.
 
 A step can use a project or personal skill. Bind the skill to the step

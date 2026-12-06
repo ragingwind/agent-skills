@@ -434,7 +434,8 @@ measured difficulty and the project's merge policy. Use prompt
 mode for other work when the launch settings permit unattended operations.
 Delegate it through
 pull request creation and the ready handoff. Resolve a failed issue lookup
-before classifying it.
+before classifying it. Every issue item is triaged; a chore item has no
+issue and skips triage (Brief passes `--chore`).
 
 ```bash
 python3 <skill>/scripts/score.py estimate --project <repo> [--issue <N>] \
@@ -505,7 +506,8 @@ machine, follow the CLI guide's brief delivery procedure.
 - `task.md` from "Register".
 - `loop.json`: `loop.py render --project <repo> --task <task> --difficulty
   <d> --machine <machine> --base <base> --lead <profile> --triage
-  <triage.json> [--trivial] --json`.
+  <triage.json> [--trivial] --json`. A chore has no issue to triage: pass
+  `--chore` instead of `--triage`. Without either, `render --json` refuses.
   The task's whole loop, the lead's profile and each role's prompt and
   profiles: `status.py note`, `loop.py prompt` and the gate read it, so the
   task keeps the settings it started with.

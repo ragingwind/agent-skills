@@ -365,7 +365,7 @@ class Cli(unittest.TestCase):
         args = ["loop.py", "render", "--project", "o/r", "--task", "9", "--difficulty", "low", "--machine", "local",
                 "--json"]
         self.assertEqual(run(*args).returncode, 2)  # needs --base
-        data = json.loads(run(*args, "--base", "main", "--trivial").stdout)
+        data = json.loads(run(*args, "--base", "main", "--trivial", "--chore").stdout)
         self.assertEqual(([s["id"] for s in data["check"]], data["trivial"], data["base"], data["lead_profile"]),
                          (CHECK, True, "main", "haiku"))
         plan, build = data["work"][:2]
@@ -385,6 +385,11 @@ class Cli(unittest.TestCase):
         self.home.write(project, settings)
         args = ["loop.py", "render", "--project", "o/r", "--task", "9", "--machine", "local", "--json"]
         r = run(*args, "--difficulty", "mid", "--base", "main", "--trivial")
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("needs --triage", r.stderr)
+        r = run(*args, "--difficulty", "mid", "--base", "main", "--trivial", "--chore", "--triage", "t.json")
+        self.assertEqual(r.returncode, 2)
+        r = run(*args, "--difficulty", "mid", "--base", "main", "--trivial", "--chore")
         self.assertEqual(r.returncode, 0, r.stderr)
         original = json.loads(r.stdout)
         self.assertNotIn("plan-check", [s["id"] for s in original["work"]])

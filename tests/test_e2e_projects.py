@@ -107,7 +107,7 @@ class Projects(unittest.TestCase):
 
         # The task's loop: each step's skills as the lead reads them.
         args = ["--project", repo, "--task", "1", "--difficulty", "mid", "--machine", "local", "--lead", "sonnet"]
-        r = run("loop.py", "render", *args, "--base", "main", "--json", env=env)
+        r = run("loop.py", "render", *args, "--base", "main", "--json", "--chore", env=env)
         self.assertEqual(r.returncode, 0, r.stderr)
         task_loop = json.loads(r.stdout)
         steps = {s["id"]: s["skills"] for w in ("work", "check") for s in task_loop[w]}

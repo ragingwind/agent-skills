@@ -149,7 +149,8 @@ completion criteria.
 
 When an issue's pull request merges, the foreman records the issue as done
 and tells you which issues can now start. When work shows a new dependency,
-such as scope deferred to another issue, the foreman adds it to the graph.
+such as scope deferred to another issue, the foreman adds it to the
+project's work record, where every task and its dependencies are kept.
 
 ```text
 Follow our work guide. Prioritize M5 Observability and Monitoring and

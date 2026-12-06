@@ -76,7 +76,8 @@ class Walk(unittest.TestCase):
     def brief(self, *flags, difficulty="mid"):
         """What the foreman writes into the task folder before the lead starts."""
         r = self.sh("loop.py", "render", "--project", "o/r", "--task", "7", "--difficulty", difficulty, "--machine",
-                    "local", "--base", "main", "--json", *flags, lead=False)
+                    "local", "--base", "main", "--json", *flags, *([] if "--triage" in flags else ["--chore"]),
+                    lead=False)
         self.assertEqual(r.returncode, 0, r.stderr)
         with open(os.path.join(self.task, "loop.json"), "w") as f:
             f.write(r.stdout)

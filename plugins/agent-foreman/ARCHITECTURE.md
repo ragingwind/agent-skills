@@ -36,7 +36,6 @@ text; a loop is drawn as a sequence, with its outcomes listed under it.
 | Pair | Reviews the lead's diff (step `review`) and the fixes (step `recheck`) | Lead | A prompt-mode run (`launch.py --print --role pair`) in its own clone at the lead's head |
 | Red team | Tries to break the change (step `redteam-review`) | Foreman | A prompt-mode run in its own clone at the lead's head |
 | QA | Runs the PR scenario and assigned source tests, or tests the deployed version on a staging route | Foreman | An independent prompt-mode run |
-| Helper, audit lead, scenario agent | The epic loop's roles | Foreman | A pane |
 | Person | Decisions that need approval, high-difficulty merges, blocked removals, permission prompts, findings no script can settle | — | — |
 
 ```text
@@ -405,14 +404,14 @@ A script holds that every loop can reach `stop` (`config.py check`). Only
 prompts hold that a cycle ends: fix and recheck, and the rounds of the
 verification session.
 
-### Management and epic loops
+### Management loop
 
 **Management loop** (foreman; the picture in section 1): register (`task.md`)
 → triage (`triage.json`) → brief (`loop.json`, `gate.json` and its hash,
 `brief.md`) → launch → watch
 → coordinate (same-file tasks in sequence; relay the person's words as said)
 → verify-session → merge-gate → merge (high difficulty: the person) →
-cleanup (record the graph done, archive, then remove) → the project's
+cleanup (record the item done, archive, then remove) → the project's
 steps from memory (tag, docs). A review finding that recurs goes into the
 project's memory, with a proposed rule, test or hook. Each report sorts the
 open pull requests for the person: safe to merge, needs a real review, hold,
@@ -428,11 +427,6 @@ A dependency found later, such as scope deferred to another issue or a file
 overlap, is added with `work.py link`.
 Each item still runs through the management loop. See the
 [sequence and recovery procedure](SKILL.md#sequence-issues-from-a-work-guide).
-
-**Epic batch loop** (optional, for projects that use epics): sync the epic
-onto main, then tell every branch cut from the epic to rebase → persona audit
-→ fixes through the work loop → user scenarios → epic-to-main pull request →
-the person approves.
 
 ## 7. Skills
 

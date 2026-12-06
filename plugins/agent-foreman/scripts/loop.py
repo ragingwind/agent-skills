@@ -13,7 +13,6 @@ Settings shape (`loop` in the settings):
   check    the verification session's steps, started by the foreman once the
            lead is ready; an outcome may send the task back to a work step
   manage   the foreman's loop
-  epic     the batch loop before an epic goes to main
 
 A step's "does" gives the instructions, "skills" names any bound skills,
 and "records" lists the checks for its evidence. A project's skills are
@@ -38,10 +37,11 @@ stages; the rules above stay on the steps. A stage whose steps all do not
 run for a task is skipped.
 
 Usage:
-  loop.py show [--project OWNER/REPO] [--loop work|check|manage|epic]
+  loop.py show [--project OWNER/REPO] [--loop work|check|manage]
   loop.py skills --project OWNER/REPO --machine MACHINE
   loop.py render --project OWNER/REPO --task N --difficulty low|mid|high (--machine MACHINE | --from-task LOOP.json)
-                 [--base BRANCH] [--lead PROFILE] [--triage FILE] [--loop work|check] [--trivial] [--agent KIND] [--json]
+                 [--base BRANCH] [--lead PROFILE] [--triage FILE | --chore] [--loop work|check] [--trivial]
+                 [--agent KIND] [--json]
   loop.py prompt --step ID [--task-dir DIR] [--agent NAME]
   loop.py post --step ID --pr N [--task-dir DIR] [--agent NAME]
 
@@ -91,7 +91,7 @@ import sys
 from score import QA_TIMINGS
 
 LEVELS = ["low", "mid", "high"]
-LOOPS = ["work", "check", "manage", "epic"]
+LOOPS = ["work", "check", "manage"]
 LEGACY_STEP_SKILLS = {
     "work": {
         "plan": ["work-breakdown", "cross-check"],
@@ -914,6 +914,8 @@ def _cli(argv):
     ap.add_argument("--json", action="store_true", help="render: the task's loop as data, for loop.json")
     ap.add_argument("--from-task", metavar="LOOP.json", help="render a revised brief from the task's saved workflow")
     ap.add_argument("--triage", metavar="FILE", help="render: saved JSON from score.py estimate")
+    ap.add_argument("--chore", action="store_true",
+                    help="render --json: operational work with no issue, so no triage (a chore in the work record)")
     ap.add_argument("--step", help="prompt, post: the step a role agent runs")
     ap.add_argument("--task-dir", help="prompt, post: the task folder (default: AF_TASK_DIR)")
     ap.add_argument("--agent", help="render: the agent kind; prompt: the role agent's name (default <role>-1); "
@@ -941,8 +943,10 @@ def _cli(argv):
         return 2
     if args.from_task and args.command != "render":
         ap.error("--from-task is only for render")
-    if args.triage and args.command != "render":
-        ap.error("--triage is only for render")
+    if (args.triage or args.chore) and args.command != "render":
+        ap.error("--triage and --chore are only for render")
+    if args.triage and args.chore:
+        ap.error("--chore is for work with no triage; pass one of --triage and --chore")
     saved_triage = None
     saved_qa = None
     cfg = {} if args.from_task else load(args.project)
@@ -1023,6 +1027,10 @@ def _cli(argv):
         return 2
     if args.json and not args.base:
         print("loop.py: render --json needs --base, the branch the task starts from", file=sys.stderr)
+        return 2
+    if args.json and args.loop == "work" and not (args.triage or args.chore or args.from_task):
+        print("loop.py: render --json needs --triage (score.py estimate), or --chore for work with no issue",
+              file=sys.stderr)
         return 2
     try:
         estimate = None

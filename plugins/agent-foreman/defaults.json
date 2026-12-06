@@ -150,18 +150,6 @@
         "accept": [
           "pass"
         ]
-      },
-      "helper": {
-        "mode": "pane",
-        "step": 0
-      },
-      "audit-lead": {
-        "mode": "pane",
-        "step": 0
-      },
-      "scenario-agent": {
-        "mode": "pane",
-        "step": 0
       }
     },
     "prompts": {
@@ -406,63 +394,6 @@
         "id": "cleanup",
         "actor": "foreman",
         "does": "Record the item done in the work record (work.py record), then run ops.after_merge in order: stop the agents and close the tab, archive the task folder, remove the clones and the folder, then delete the remote branch, and check the disk; then the project's own steps from its memory. When a review finding recurs, write it into the project's memory and propose a rule, a test or a hook.",
-        "skills": [],
-        "next": {
-          "done": "stop"
-        }
-      }
-    ],
-    "epic": [
-      {
-        "id": "sync",
-        "actor": "helper",
-        "does": "Rebase the epic onto main, run CI on a draft pull request, then move the epic branch; tell every branch cut from the epic to rebase.",
-        "skills": [],
-        "next": {
-          "done": "audit"
-        }
-      },
-      {
-        "id": "audit",
-        "actor": "audit-lead",
-        "does": "Audit the epic as a whole with the project's audit roles; verify each finding and post it on the epic's issue.",
-        "skills": [],
-        "next": {
-          "done": "audit-fix"
-        }
-      },
-      {
-        "id": "audit-fix",
-        "actor": "foreman",
-        "does": "Turn findings above low into issues and run them through the work loop; then audit again or go on, as the foreman judges.",
-        "skills": [],
-        "next": {
-          "again": "audit",
-          "done": "scenarios"
-        }
-      },
-      {
-        "id": "scenarios",
-        "actor": "scenario-agent",
-        "does": "Run the project's user scenarios on the combined epic, with evidence on the epic's issue, each retraced.",
-        "skills": [],
-        "next": {
-          "done": "epic-pr"
-        }
-      },
-      {
-        "id": "epic-pr",
-        "actor": "foreman",
-        "does": "Open the epic-to-main pull request: per-feature report, batch summary, tests, decisions.",
-        "skills": [],
-        "next": {
-          "done": "approve"
-        }
-      },
-      {
-        "id": "approve",
-        "actor": "person",
-        "does": "Approve and merge the epic; the foreman closes the issues and runs the project's follow-up steps.",
         "skills": [],
         "next": {
           "done": "stop"

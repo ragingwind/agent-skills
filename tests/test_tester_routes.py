@@ -43,6 +43,8 @@ class TesterRoutes(unittest.TestCase):
         options = ["--from-task", previous] if previous else ["--machine", "local"]
         if triage:
             options += ["--triage", triage]
+        elif not previous:
+            options.append("--chore")
         result = run("loop.py", "render", "--project", "o/r", "--task", "7", "--difficulty", difficulty,
                      "--base", base, "--json", *options)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
