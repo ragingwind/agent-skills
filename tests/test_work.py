@@ -1,0 +1,235 @@
+from concurrent.futures import ThreadPoolExecutor
+import json
+import os
+from pathlib import Path
+import unittest
+
+from helpers import TempHome, run
+
+import config
+
+M5 = "M5 Observability and Monitoring"
+M7 = "M7 External channels"
+
+
+class WorkRecord(unittest.TestCase):
+    def setUp(self):
+        self.home = TempHome()
+        self.addCleanup(self.home.close)
+        self.path = Path(config.work_path("o/r"))
+        self.add("30")
+        self.add("11")
+        self.add("20", "--milestone", M7, "--depends-on", "11", "--evidence", "guide order")
+        self.add("21", "--milestone", M7)
+        self.add("5", "--milestone", M5, "--priority", M5, "--priority", M7, "--guide", "docs/work-guide.md")
+        self.add("10", "--milestone", M5, "--depends-on", "5", "--evidence", "guide order")
+        self.done("5")
+
+    def cli(self, command, *args, env=None):
+        return run("work.py", command, "--project", "o/r", *args, env=env)
+
+    def call(self, command, *args):
+        result = self.cli(command, *args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)
+
+    def add(self, key, *args, kind="issue"):
+        return self.call("add", "--id", key, "--kind", kind, *args)
+
+    def claim(self, *args):
+        return self.call("claim", "--owner", "foreman-1", *args)
+
+    def claim_id(self, key):
+        return self.call("read")["claims"][key]["id"]
+
+    def done(self, key):
+        token = ("--claim-id", self.claim_id(key)) if key in self.call("read")["claims"] else ()
+        return self.call("record", "--id", key, "--state", "done", "--evidence", f"PR for {key} merged", *token)
+
+    def item(self, key):
+        return next(i for i in json.loads(self.path.read_text())["items"] if i["id"] == key)
+
+    def test_priority_and_dependencies_order_serial_claims(self):
+        plan = self.call("read")
+        self.assertEqual((plan["guide"], plan["remaining_order"]), ("docs/work-guide.md", ["10", "11", "20", "21", "30"]))
+        for key in ("10", "11", "20", "21", "30"):
+            self.assertEqual(self.claim()["claimed"]["id"], key)
+            self.assertIsNone(self.claim()["claimed"])
+            after = self.done(key)
+        self.assertTrue(after["complete"])
+
+    def test_batch_claims_and_a_named_claim(self):
+        self.assertEqual([self.claim("--batch", "2")["claimed"]["id"] for _ in range(2)], ["10", "11"])
+        before = self.path.read_bytes()
+        self.assertIsNone(self.claim("--batch", "2")["claimed"])
+        self.assertEqual(self.path.read_bytes(), before)
+        self.assertEqual(self.claim("--batch", "none", "--id", "30")["claimed"]["id"], "30")
+        refused = self.cli("claim", "--owner", "f", "--batch", "none", "--id", "20")
+        self.assertIn("20 is not ready", refused.stderr)
+        for bad in ("0", "two"):
+            self.assertEqual(self.cli("read", "--batch", bad).returncode, 2)
+
+    def test_reclaim_one_of_several(self):
+        for _ in range(3):
+            self.claim("--batch", "none")
+        held = self.claim_id("21")
+        taken = self.call("claim", "--owner", "foreman-2", "--reclaim", held)
+        self.assertEqual((taken["claimed"]["id"], taken["claims"]["21"]["owner"]), ("21", "foreman-2"))
+        self.assertIn("no item holds", self.cli("claim", "--owner", "f", "--reclaim", held).stderr)
+
+    def test_run_fields_notes_and_the_claim_guard(self):
+        self.claim()
+        key = self.claim_id("10")
+        data = {"machine": "isla-001", "pr": 1683, "task_folder": "/t/10", "waits_on": "the person"}
+        self.call("update", "--id", "10", "--claim-id", key, "--data", json.dumps(data))
+        item = self.item("10")
+        self.assertEqual((item["run"], item["waits_on"]), ({"machine": "isla-001", "pr": 1683, "task_folder": "/t/10"},
+                                                            "the person"))
+        self.assertIn("current --claim-id", self.cli("update", "--id", "10", "--claim-id", "old",
+                                                     "--data", "{}").stderr)
+        self.assertIn("may set", self.cli("update", "--id", "10", "--claim-id", key,
+                                          "--data", '{"stage": "build"}').stderr)
+        self.assertIn("only an active item", self.cli("update", "--id", "30", "--data", '{"pr": 1}').stderr)
+        done = self.done("10")
+        self.assertNotIn("run", self.item("10"))
+        self.assertNotIn("waits_on", self.item("10"))
+        self.assertIn("11", done["ready"])
+
+    def test_after_merge_qa_holds_dependents_until_done(self):
+        self.claim()
+        self.claim("--batch", "2")
+        self.call("record", "--id", "11", "--state", "verifying", "--claim-id", self.claim_id("11"),
+                  "--evidence", "PR 9 merged; staging QA pending")
+        plan = self.call("read", "--batch", "2")
+        self.assertEqual((plan["verifying"], "20" in plan["ready"]), (["11"], False))
+        self.assertEqual(plan["next"]["id"], "21")  # verifying work does not hold a batch slot
+        self.done("11")
+        self.assertIn("20", self.call("read")["ready"])
+
+    def test_chores_and_split_issues(self):
+        self.add("promo-1015", kind="chore")
+        self.add("1093-console", "--issue", "1093")
+        self.add("932", "--issue", "932", "--issue", "928")
+        self.assertEqual(self.item("932")["issues"], [932, 928])
+        self.assertEqual(self.claim("--batch", "none", "--id", "promo-1015")["claimed"]["kind"], "chore")
+        self.assertIn("needs --issue", self.cli("add", "--id", "adr-1574", "--kind", "issue").stderr)
+        self.assertIn("already in", self.cli("add", "--id", "30", "--kind", "issue").stderr)
+
+    def test_link_and_release_on_overlap(self):
+        linked = self.call("link", "--id", "21", "--depends-on", "11", "--evidence", "PR 60 defers labels")
+        self.assertNotIn("21", linked["ready"])
+        self.assertEqual(self.item("21")["link_evidence"], {"11": "PR 60 defers labels"})
+        before = self.path.read_bytes()
+        for args, error in ((("--id", "11", "--depends-on", "20"), "dependency cycle"),
+                            (("--id", "11", "--depends-on", "44"), "44 is not in"),
+                            (("--id", "11", "--depends-on", "11"), "dependency cycle")):
+            r = self.cli("link", *args, "--evidence", "x")
+            self.assertEqual(r.returncode, 2)
+            self.assertIn(error, r.stderr)
+            self.assertEqual(self.path.read_bytes(), before)
+        self.claim("--batch", "2")
+        self.claim("--batch", "2")
+        released = self.call("record", "--id", "11", "--state", "pending", "--depends-on", "10",
+                             "--claim-id", self.claim_id("11"), "--evidence", "edits the relay list PR 79 changes")
+        self.assertEqual((released["active"], self.item("11")["depends_on"]), (["10"], ["10"]))
+        self.assertIn("only with --state pending",
+                      self.cli("record", "--id", "10", "--state", "done", "--depends-on", "11", "--evidence", "x").stderr)
+
+    def test_adopt_brings_a_running_lead_into_the_record(self):
+        adopted = self.call("adopt", "--id", "20", "--owner", "foreman-1", "--evidence", "lead started by hand")
+        self.assertEqual(adopted["claimed"]["state"], "active")
+        self.assertIn("only pending or blocked", self.cli("adopt", "--id", "20", "--owner", "f", "--evidence", "x").stderr)
+
+    def test_check_reports_work_off_the_dag(self):
+        self.assertEqual(json.loads(self.cli("check", "--batch", "1").stdout)["violations"],
+                         [{"id": "10", "problem": "ready with room in the batch, and nobody claimed it",
+                           "fix": "work.py claim, or tell the person why it waits"}])
+        self.call("adopt", "--id", "20", "--owner", "f", "--evidence", "started early")
+        self.home.write(f"state/agent-foreman/projects/o-r/terminals/99.json", {"task": "99", "state": "open"})
+        r = self.cli("check")
+        self.assertEqual(r.returncode, 1)
+        problems = {(v["id"], v["problem"]) for v in json.loads(r.stdout)["violations"]}
+        self.assertEqual(problems, {("20", "runs before 11 is done"), ("99", "a lead runs outside the work record")})
+
+    def test_check_asks_github_about_merged_pull_requests(self):
+        self.claim()
+        self.call("update", "--id", "10", "--claim-id", self.claim_id("10"), "--data", '{"pr": 7}')
+        gh = self.home.write("bin/gh", "#!/bin/sh\necho true\n")
+        Path(gh).chmod(0o755)
+        r = self.cli("check", "--gh", env={"PATH": str(Path(gh).parent) + os.pathsep + os.environ["PATH"]})
+        self.assertIn(("10", "pull request #7 merged but the item is still active"),
+                      {(v["id"], v["problem"]) for v in json.loads(r.stdout)["violations"]})
+
+    def test_invalid_records_and_arguments_leave_the_file(self):
+        before = self.path.read_bytes()
+        data = json.loads(before)
+        data["items"][0].update(state="active", evidence="started")
+        self.path.write_text(json.dumps(data))
+        self.assertIn("holds a claim", self.cli("read").stderr)
+        self.path.write_bytes(before)
+        for args in (("record", "--id", "10", "--state", "done"), ("link", "--id", "10", "--depends-on", "11"),
+                     ("read", "--owner", "x"), ("add", "--id", "bad id", "--kind", "chore")):
+            self.assertEqual(self.cli(*args).returncode, 2, args)
+        self.assertEqual(self.path.read_bytes(), before)
+
+    def test_parallel_claims_take_one_item(self):
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = [f.result() for f in [pool.submit(self.claim) for _ in range(2)]]
+        self.assertEqual([r["claimed"]["id"] for r in results if r["claimed"]], ["10"])
+
+    def test_show_prints_the_running_table(self):
+        self.claim()
+        self.call("update", "--id", "10", "--claim-id", self.claim_id("10"),
+                  "--data", '{"machine": "isla-001", "pr": 12, "next_action": "read QA"}')
+        out = self.cli("show").stdout
+        self.assertIn("| 10 | issue | #10 | active | isla-001 | #12 |  | read QA |", out)
+        self.assertIn("| 11 | issue | #11 | ready |", out)
+        self.assertIn("1 done.", out)
+
+
+class Migration(unittest.TestCase):
+    def setUp(self):
+        self.home = TempHome()
+        self.addCleanup(self.home.close)
+        base = "state/agent-foreman/projects/o-r"
+        self.home.write(f"{base}/issue-graph.json", {
+            "repo": "o/r", "guide": "g.md", "priority_milestones": ["M1"],
+            "issues": [{"issue": 1, "milestone": "M1", "depends_on": []},
+                       {"issue": 2, "milestone": "M1", "depends_on": [1]},
+                       {"issue": 3, "milestone": None, "depends_on": []}],
+            "states": {"1": {"state": "active", "evidence": "lead started by hand"},
+                       "3": {"state": "done", "evidence": "PR 30 merged"}}})
+        cols = "| Task | Difficulty | PR | Machine | Tab | Pane | Profile | Model shown | Session | Clone | Task folder | " \
+               "Gate hash | Stage · step | Round | State | Waits on | Next action |"
+        sep = "|" + " --- |" * 17
+        row = lambda task, pr, state: f"| {task} | mid | {pr} | 001 |  |  |  |  |  | /c/{task} | /t/{task} | h |  |  | {state} |  | go |"
+        self.home.write(f"{base}/ledger.md", "\n".join(["# o/r", "", "## Tasks", "", cols, sep, row("1", "#41", "working"),
+                                                         row("3", "#30", "working"), row("ops-sync", "-", "working"),
+                                                         row("old", "#9", "done"), "", "## Notes", "text"]) + "\n")
+        self.base = Path(self.home.root) / base
+
+    def migrate(self, *args):
+        r = run("work.py", "migrate", "--project", "o/r", *args)
+        return r, json.loads(r.stdout) if r.stdout.strip() else None
+
+    def test_conflicts_block_the_write_until_resolved(self):
+        r, out = self.migrate("--write")
+        self.assertEqual(r.returncode, 2)
+        self.assertEqual({c["id"] for c in out["conflicts"]}, {"3", "ops-sync"})
+        self.assertFalse(Path(config.work_path("o/r")).exists())
+        r, out = self.migrate("--resolve", "3=graph", "--resolve", "ops-sync=keep", "--write")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        items = {i["id"]: i for i in out["record"]["items"]}
+        self.assertEqual(items["1"]["run"], {"machine": "001", "clone": "/c/1", "task_folder": "/t/1", "gate_hash": "h",
+                                             "pr": 41})
+        self.assertEqual((items["1"]["claim"]["owner"], items["3"]["state"], items["ops-sync"]["kind"]),
+                         ("migrated", "done", "chore"))
+        self.assertNotIn("old", items)
+        self.assertTrue((self.base / "ledger.md.migrated").exists())
+        self.assertFalse((self.base / "issue-graph.json").exists())
+        self.assertEqual(run("work.py", "read", "--project", "o/r").returncode, 0)
+        self.assertIn("already exists", self.migrate()[0].stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,600 @@
+#!/usr/bin/env python3
+"""The project's work record: every piece of work the Foreman runs, its
+order, its state and where it runs, in one file with one writer.
+
+  work.py read     --project R [--batch N|none]
+  work.py show     --project R
+  work.py add      --project R --id ID --kind issue|chore [--issue N ...] [--milestone M]
+                   [--depends-on ID ... --evidence TEXT] [--guide G] [--priority M ...]
+  work.py link     --project R --id ID --depends-on ID --evidence TEXT
+  work.py claim    --project R --owner SESSION [--batch N|none] [--id ID] [--reclaim CLAIM_ID]
+  work.py adopt    --project R --id ID --owner SESSION --evidence TEXT
+  work.py update   --project R --id ID --claim-id C --data JSON
+  work.py record   --project R --id ID --state pending|blocked|verifying|done --evidence TEXT
+                   [--claim-id C] [--depends-on ID]
+  work.py check    --project R [--batch N|none] [--gh]
+  work.py migrate  --project R [--resolve ID=graph|ledger|keep|drop ...] [--write]
+
+An item is delivery work keyed by its GitHub issue (`issue`, its id the
+issue number unless one issue is split into several items) or operational
+work with no issue of its own (`chore`). `depends_on` names item ids.
+States: pending (not started; ready when its dependencies are done),
+active (claimed; `run` says where it runs), verifying (merged, waiting on
+after-merge QA), blocked (stood down, with what must change), done.
+
+Facts kept elsewhere are not stored: step, round and stops (the task's
+status.jsonl), profile, pane and session (the terminal record), difficulty
+and mode (loop.json, triage.json), free disk (status.py read).
+
+Exit 0 on success, 1 when `check` finds violations, 2 on a refused change
+or bad arguments. A refused change leaves the file as it was.
+"""
+import argparse
+import fcntl
+from graphlib import CycleError, TopologicalSorter
+import heapq
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+from uuid import uuid4
+
+from config import NAME, REPO, project_dir, read_json, work_path, write_json
+
+KINDS = ("issue", "chore")
+STATES = ("pending", "active", "verifying", "blocked", "done")
+RUN_FIELDS = ("machine", "clone", "task_folder", "base", "pr", "gate_hash")
+NOTE_FIELDS = ("waits_on", "next_action")
+FINISHED_ROWS = ("done", "merged")  # ledger states of a row that runs nothing
+
+
+def text(value):
+    return isinstance(value, str) and bool(value.strip())
+
+
+# ---- the record ----
+
+def empty(repo):
+    return {"repo": repo, "priority_milestones": [], "items": []}
+
+
+def validate(doc):
+    if not isinstance(doc, dict) or not text(doc.get("repo")) or not REPO.fullmatch(doc["repo"]):
+        raise ValueError("the record needs repo (owner/name)")
+    if "guide" in doc and not text(doc["guide"]):
+        raise ValueError("guide must be a path or URL when present")
+    priorities = doc.get("priority_milestones", [])
+    if not isinstance(priorities, list) or not all(text(m) for m in priorities) or len(set(priorities)) != len(priorities):
+        raise ValueError("priority_milestones must be an ordered list of distinct milestone names")
+    if not isinstance(doc.get("items"), list):
+        raise ValueError("items must be a list")
+    items = {}
+    for item in doc["items"]:
+        if not isinstance(item, dict) or not isinstance(item.get("id"), str) or not NAME.fullmatch(item["id"]):
+            raise ValueError("each item needs an id of letters, digits, '.', '_' and '-'")
+        key = item["id"]
+        if key in items:
+            raise ValueError(f"duplicate item {key}")
+        issues = item.get("issues", [])
+        if item.get("kind") not in KINDS:
+            raise ValueError(f"{key}: kind must be issue or chore")
+        if (not isinstance(issues, list) or not all(type(n) is int and n > 0 for n in issues)
+                or len(set(issues)) != len(issues) or (item["kind"] == "issue" and not issues)):
+            raise ValueError(f"{key}: issues must list distinct issue numbers, at least one for an issue item")
+        if item.get("milestone") is not None and not text(item["milestone"]):
+            raise ValueError(f"{key}: milestone must be a name or null")
+        needs = item.get("depends_on", [])
+        if not isinstance(needs, list) or not all(isinstance(n, str) for n in needs) or len(set(needs)) != len(needs):
+            raise ValueError(f"{key}: depends_on must list distinct item ids")
+        links = item.get("link_evidence", {})
+        if not isinstance(links, dict) or not all(text(v) for v in links.values()) or not set(links) <= set(needs):
+            raise ValueError(f"{key}: link_evidence must map its dependencies to evidence")
+        state = item.get("state")
+        if state not in STATES:
+            raise ValueError(f"{key}: state must be one of {', '.join(STATES)}")
+        if state != "pending" and not text(item.get("evidence")):
+            raise ValueError(f"{key}: the {state} state needs evidence")
+        claim = item.get("claim")
+        if (claim is None) != (state not in ("active", "verifying")):
+            raise ValueError(f"{key}: an active or verifying item holds a claim, and no other item does")
+        if claim is not None and not (isinstance(claim, dict) and text(claim.get("id")) and text(claim.get("owner"))):
+            raise ValueError(f"{key}: a claim needs an id and an owner")
+        run = item.get("run")
+        if run is not None and (state != "active" or not isinstance(run, dict) or not set(run) <= set(RUN_FIELDS)
+                                or not all(v is None or isinstance(v, (str, int)) for v in run.values())):
+            raise ValueError(f"{key}: run holds {', '.join(RUN_FIELDS)} of an active item only")
+        for field in NOTE_FIELDS:
+            if item.get(field) is not None and (not text(item[field]) or state == "done"):
+                raise ValueError(f"{key}: {field} must be text, and a done item has none")
+        items[key] = item
+    for key, item in items.items():
+        if unknown := set(item.get("depends_on", [])) - items.keys():
+            raise ValueError(f"{key}: unknown dependencies {', '.join(sorted(unknown))}")
+    return items
+
+
+def order(dependencies, rank):
+    graph = TopologicalSorter(dependencies)
+    try:
+        graph.prepare()
+    except CycleError as error:
+        raise ValueError(f"dependency cycle: {' → '.join(error.args[1])}") from None
+    ready = [(rank[key], key) for key in graph.get_ready()]
+    heapq.heapify(ready)
+    while ready:
+        _, key = heapq.heappop(ready)
+        yield key
+        graph.done(key)
+        for successor in graph.get_ready():
+            heapq.heappush(ready, (rank[successor], successor))
+
+
+def schedule(doc, batch=1):
+    items = validate(doc)
+    priorities = {name: i for i, name in enumerate(doc.get("priority_milestones", []))}
+    rank = {key: (priorities.get(item.get("milestone"), len(priorities)), i)
+            for i, (key, item) in enumerate(items.items())}
+    dependencies = {key: item.get("depends_on", []) for key, item in items.items()}
+    full = list(order(dependencies, rank))
+    state = {key: item["state"] for key, item in items.items()}
+    done = {key for key, s in state.items() if s == "done"}
+    remaining = {key: [n for n in needs if n not in done] for key, needs in dependencies.items() if key not in done}
+    blocked = {key for key, s in state.items() if s == "blocked"}
+    for key in full:
+        if any(n in blocked for n in remaining.get(key, ())):
+            blocked.add(key)
+    for key in reversed(full):  # a prerequisite takes the priority of the work it unblocks
+        if key not in blocked:
+            for n in remaining.get(key, ()):
+                rank[n] = (min(rank[n][0], rank[key][0]), rank[n][1])
+    active = [key for key, s in state.items() if s == "active"]
+    ready = sorted((key for key, needs in remaining.items() if state[key] == "pending" and not needs), key=rank.get)
+    waiting = [{"id": key, "depends_on": needs, "evidence": items[key].get("evidence")}
+               for key, needs in remaining.items() if state[key] in ("pending", "blocked") and key not in ready]
+    room = batch is None or len(active) < batch
+    return {"repo": doc["repo"], "guide": doc.get("guide"), "remaining_order": list(order(remaining, rank)),
+            "active": active, "verifying": [k for k, s in state.items() if s == "verifying"],
+            "claims": {key: items[key]["claim"] for key in active + [k for k, s in state.items() if s == "verifying"]},
+            "ready": ready, "waiting": waiting, "complete": not remaining,
+            "next": items[ready[0]] if ready and room else None}
+
+
+def load(repo):
+    if not os.path.exists(work_path(repo)):
+        return empty(repo)
+    return read_json(work_path(repo))
+
+
+class Locked:
+    """The record under its lock; `save` writes only a record that validates."""
+
+    def __init__(self, repo):
+        self.repo, self.path = repo, Path(work_path(repo))
+
+    def __enter__(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.lock = self.path.with_suffix(".lock").open("a")
+        fcntl.flock(self.lock, fcntl.LOCK_EX)
+        self.doc = load(self.repo)
+        if isinstance(self.doc, dict) and self.doc.get("repo") != self.repo:
+            raise ValueError(f"the record belongs to {self.doc['repo']}")
+        schedule(self.doc)
+        return self
+
+    def save(self, batch=1):
+        result = schedule(self.doc, batch)  # refuses an invalid record or a cycle before writing
+        write_json(str(self.path), self.doc)
+        return result
+
+    def __exit__(self, *exc):
+        self.lock.close()
+
+
+def item_of(doc, key):
+    found = next((item for item in doc["items"] if item["id"] == key), None)
+    if found is None:
+        raise ValueError(f"{key} is not in the work record")
+    return found
+
+
+def holds(item, claim_id):
+    if item.get("claim") and item["claim"]["id"] != claim_id:
+        raise ValueError(f"{item['id']}: provide its current --claim-id")
+
+
+def add_edge(doc, key, prerequisite, evidence):
+    item, _ = item_of(doc, key), item_of(doc, prerequisite)
+    needs = item.setdefault("depends_on", [])
+    if prerequisite in needs:
+        return False
+    needs.append(prerequisite)
+    item.setdefault("link_evidence", {})[prerequisite] = evidence
+    return True
+
+
+def clear(item, *fields):
+    for field in fields:
+        item.pop(field, None)
+
+
+# ---- commands ----
+
+def cmd_add(args):
+    with Locked(args.project) as rec:
+        doc = rec.doc
+        if args.guide:
+            doc["guide"] = args.guide
+        if args.priority:
+            doc["priority_milestones"] = args.priority
+        if any(item["id"] == args.id for item in doc["items"]):
+            raise ValueError(f"{args.id} is already in the work record")
+        issues = args.issue or ([int(args.id)] if args.kind == "issue" and args.id.isdigit() else [])
+        item = {"id": args.id, "kind": args.kind, "issues": issues, "milestone": args.milestone,
+                "depends_on": [], "state": "pending"}
+        doc["items"].append(item)
+        for prerequisite in args.depends_on or ():
+            add_edge(doc, args.id, prerequisite, args.evidence)
+        return rec.save()
+
+
+def cmd_link(args):
+    with Locked(args.project) as rec:
+        if not add_edge(rec.doc, args.id, args.depends_on[0], args.evidence):
+            return schedule(rec.doc)
+        return rec.save()
+
+
+def take(item, owner, evidence):
+    item.update(state="active", evidence=evidence, claim={"id": uuid4().hex, "owner": owner})
+    clear(item, "run")
+
+
+def cmd_claim(args):
+    with Locked(args.project) as rec:
+        doc = rec.doc
+        if args.reclaim:
+            item = next((i for i in doc["items"] if (i.get("claim") or {}).get("id") == args.reclaim), None)
+            if item is None:
+                raise ValueError("no item holds that claim; read the record and reconcile before retrying")
+            item["claim"] = {"id": uuid4().hex, "owner": args.owner}
+            return {**rec.save(args.batch), "claimed": item}
+        plan = schedule(doc, args.batch)
+        if args.id:
+            item = item_of(doc, args.id)
+            if args.id not in plan["ready"]:
+                raise ValueError(f"{args.id} is not ready: its state is {item['state']} or a dependency is not done")
+            if plan["next"] is None:
+                return {**plan, "claimed": None}
+        elif plan["next"] is None:
+            return {**plan, "claimed": None}
+        else:
+            item = item_of(doc, plan["next"]["id"])
+        take(item, args.owner, "claimed for dispatch")
+        return {**rec.save(args.batch), "claimed": item}
+
+
+def cmd_adopt(args):
+    with Locked(args.project) as rec:
+        item = item_of(rec.doc, args.id)
+        if item["state"] not in ("pending", "blocked"):
+            raise ValueError(f"{args.id} is {item['state']}; only pending or blocked work is adopted")
+        take(item, args.owner, args.evidence)
+        return {**rec.save(), "claimed": item}
+
+
+def cmd_update(args):
+    try:
+        patch = json.loads(args.data)
+    except ValueError:
+        raise ValueError("--data must be a JSON object") from None
+    if not isinstance(patch, dict) or not set(patch) <= set(RUN_FIELDS + NOTE_FIELDS):
+        raise ValueError(f"--data may set {', '.join(RUN_FIELDS + NOTE_FIELDS)}")
+    with Locked(args.project) as rec:
+        item = item_of(rec.doc, args.id)
+        holds(item, args.claim_id)
+        for field, value in patch.items():
+            where = item.setdefault("run", {}) if field in RUN_FIELDS else item
+            if value is None:
+                where.pop(field, None)
+            else:
+                where[field] = value
+        if item.get("run") == {}:
+            del item["run"]
+        if item["state"] != "active" and "run" in item:
+            raise ValueError(f"{args.id}: only an active item has a run")
+        return rec.save()
+
+
+def cmd_record(args):
+    with Locked(args.project) as rec:
+        item = item_of(rec.doc, args.id)
+        holds(item, args.claim_id)
+        if args.depends_on:
+            add_edge(rec.doc, args.id, args.depends_on[0], args.evidence)
+        item.update(state=args.state, evidence=args.evidence)
+        if args.state == "verifying":
+            if not item.get("claim"):
+                raise ValueError(f"{args.id}: only claimed work waits on after-merge QA")
+            clear(item, "run")
+        else:
+            clear(item, "claim", "run")
+        if args.state == "done":
+            clear(item, *NOTE_FIELDS)
+        return rec.save()
+
+
+def open_terminals(repo):
+    directory = Path(project_dir(repo)) / "terminals"
+    found = []
+    for path in sorted(directory.glob("*.json")):
+        ref = read_json(str(path)) or {}
+        if ref.get("state") in ("opening", "open"):
+            found.append(path.stem)
+    return found
+
+
+def merged(repo, pr):
+    out = subprocess.run(["gh", "api", f"repos/{repo}/pulls/{pr}", "--jq", ".merged"], capture_output=True, text=True)
+    return None if out.returncode != 0 else out.stdout.strip() == "true"
+
+
+def violations(doc, batch, use_gh):
+    plan = schedule(doc, batch)
+    items = {item["id"]: item for item in doc["items"]}
+    found = []
+    for key in plan["active"]:
+        unmet = [n for n in items[key].get("depends_on", []) if items[n]["state"] != "done"]
+        if unmet:
+            found.append({"id": key, "problem": f"runs before {', '.join(unmet)} is done",
+                          "fix": f"work.py record --id {key} --state pending, or confirm the order with the person"})
+    for task in open_terminals(doc["repo"]):
+        if task not in items or items[task]["state"] != "active":
+            found.append({"id": task, "problem": "a lead runs outside the work record",
+                          "fix": f"work.py add/adopt --id {task}, or close its terminal"})
+    if plan["next"] is not None:
+        found.append({"id": plan["next"]["id"], "problem": "ready with room in the batch, and nobody claimed it",
+                      "fix": "work.py claim, or tell the person why it waits"})
+    if use_gh:
+        for key in plan["active"]:
+            pr = (items[key].get("run") or {}).get("pr")
+            if pr is not None and merged(doc["repo"], pr):
+                found.append({"id": key, "problem": f"pull request #{pr} merged but the item is still active",
+                              "fix": "run Cleanup, which records it done"})
+    return found
+
+
+def cmd_check(args):
+    doc = load(args.project)
+    found = violations(doc, args.batch, args.gh)
+    return {"violations": found}, (1 if found else 0)
+
+
+def cmd_show(args):
+    doc = load(args.project)
+    plan = schedule(doc)
+    rows = ["| Item | Kind | Issues | State | Machine | PR | Waits on | Next action |",
+            "| --- | --- | --- | --- | --- | --- | --- | --- |"]
+    done = 0
+    for item in doc["items"]:
+        if item["state"] == "done":
+            done += 1
+            continue
+        state = "ready" if item["id"] in plan["ready"] else item["state"]
+        run = item.get("run") or {}
+        cells = [item["id"], item["kind"], ", ".join(f"#{n}" for n in item.get("issues", [])), state,
+                 str(run.get("machine") or ""), f"#{run['pr']}" if run.get("pr") else "",
+                 item.get("waits_on") or "", item.get("next_action") or ""]
+        rows.append("| " + " | ".join(c.replace("|", r"\|") for c in cells) + " |")
+    return "\n".join(rows + ["", f"{done} done."])
+
+
+# ---- migration from issue-graph.json and ledger.md ----
+
+def ledger_rows(path):
+    try:
+        lines = Path(path).read_text(encoding="utf-8").splitlines()
+    except FileNotFoundError:
+        return {}
+    cells = lambda line: [c.strip().replace(r"\|", "|") for c in re.split(r"(?<!\\)\|", line.strip()[1:-1])]
+    try:
+        start = lines.index("## Tasks") + 1
+    except ValueError:
+        return {}
+    while start < len(lines) and not lines[start].strip():
+        start += 1
+    if start >= len(lines) or not lines[start].startswith("|"):
+        return {}
+    header = [h.lower() for h in cells(lines[start])]
+    rows = {}
+    for line in lines[start + 2:]:
+        if not line.lstrip().startswith("|"):
+            break
+        row = dict(zip(header, cells(line)))
+        if row.get("task"):
+            rows[row["task"]] = row
+    return rows
+
+
+def migrate(repo, resolve):
+    """(the proposed record, notes, conflicts)."""
+    base = Path(project_dir(repo))
+    graph = read_json(str(base / "issue-graph.json")) or {}
+    rows = ledger_rows(base / "ledger.md")
+    doc = empty(repo)
+    if graph.get("guide"):
+        doc["guide"] = graph["guide"]
+    doc["priority_milestones"] = graph.get("priority_milestones", [])
+    states = graph.get("states", {})
+    notes, conflicts = [], []
+    for node in graph.get("issues", []):
+        key = str(node["issue"])
+        item = {"id": key, "kind": "issue", "issues": [node["issue"]], "milestone": node.get("milestone"),
+                "depends_on": [str(n) for n in node.get("depends_on", [])], "state": "pending"}
+        if node.get("link_evidence"):
+            item["link_evidence"] = dict(node["link_evidence"])
+        saved = states.get(key)
+        row = rows.pop(key, None)
+        running = row is not None and row.get("state", "").strip().lower() not in FINISHED_ROWS
+        if saved:
+            item.update(state=saved["state"], evidence=saved["evidence"])
+            if saved["state"] == "active":
+                item["claim"] = {"id": saved.get("claim_id") or uuid4().hex, "owner": saved.get("owner") or "migrated"}
+                if not saved.get("claim_id"):
+                    notes.append(f"{key}: active without a claim; claimed for owner 'migrated', reclaim it")
+        if running and item["state"] != "active":
+            choice = resolve.get(key)
+            if choice == "ledger":
+                item.update(state="active", evidence=f"ledger row {key} is {row.get('state')}",
+                            claim={"id": uuid4().hex, "owner": "migrated"})
+            elif choice != "graph":
+                conflicts.append({"id": key, "graph": item["state"], "ledger": row.get("state"),
+                                  "resolve": f"--resolve {key}=graph or {key}=ledger"})
+        if row is not None and item["state"] == "active":
+            run = {f: row.get(f.replace("_", " ")) or None for f in ("machine", "clone", "task_folder", "gate_hash")}
+            pr = re.match(r"#?(\d+)", row.get("pr") or "")
+            run["pr"] = int(pr.group(1)) if pr else None
+            run = {k: v for k, v in run.items() if v is not None}
+            if run:
+                item["run"] = run
+            for src, dst in (("waits on", "waits_on"), ("next action", "next_action")):
+                if row.get(src):
+                    item[dst] = row[src]
+        doc["items"].append(item)
+    for task, row in rows.items():
+        if row.get("state", "").strip().lower() in FINISHED_ROWS or not NAME.fullmatch(task):
+            notes.append(f"{task}: finished ledger row dropped")
+            continue
+        kind = "issue" if task.isdigit() else "chore"
+        choice = resolve.get(task)
+        if choice == "drop":
+            notes.append(f"{task}: ledger row dropped as resolved")
+        elif choice == "keep":
+            item = {"id": task, "kind": kind, "issues": [int(task)] if task.isdigit() else [],
+                    "milestone": None, "depends_on": [], "state": "active",
+                    "evidence": f"ledger row {task} is {row.get('state') or 'unset'}"}
+            if row.get("state", "").strip().lower() == "blocked":
+                item["state"] = "blocked"
+            else:
+                item["claim"] = {"id": uuid4().hex, "owner": "migrated"}
+            doc["items"].append(item)
+        else:
+            conflicts.append({"id": task, "graph": None, "ledger": row.get("state"),
+                              "resolve": f"--resolve {task}=keep (it still runs, as an active {kind}) or {task}=drop"})
+    schedule(doc)
+    return doc, notes, conflicts
+
+
+def cmd_migrate(args):
+    resolve = {}
+    for entry in args.resolve or ():
+        key, _, choice = entry.partition("=")
+        if choice not in ("graph", "ledger", "keep", "drop"):
+            raise ValueError("--resolve takes ID=graph, ID=ledger, ID=keep or ID=drop")
+        resolve[key] = choice
+    if os.path.exists(work_path(args.project)):
+        raise ValueError("the work record already exists")
+    doc, notes, conflicts = migrate(args.project, resolve)
+    result = {"notes": notes, "conflicts": conflicts, "written": False, "record": doc}
+    if args.write:
+        if conflicts:
+            return result, 2
+        write_json(work_path(args.project), doc)
+        base = Path(project_dir(args.project))
+        for name in ("issue-graph.json", "ledger.md"):
+            if (base / name).exists():
+                (base / name).rename(base / (name + ".migrated"))
+        result["written"] = True
+    return result, 0
+
+
+# ---- arguments ----
+
+def batch_limit(value):
+    if value == "none":
+        return None
+    if not value.isdigit() or int(value) <= 0:
+        raise argparse.ArgumentTypeError("use a positive number or none")
+    return int(value)
+
+
+NEEDS = {
+    "read": (), "show": (), "check": (), "migrate": (),
+    "add": ("id", "kind"), "link": ("id", "depends_on", "evidence"), "claim": ("owner",),
+    "adopt": ("id", "owner", "evidence"), "update": ("id", "data"), "record": ("id", "state", "evidence"),
+}
+ALLOWED = {
+    "read": {"batch"}, "show": set(), "check": {"batch", "gh"}, "migrate": {"resolve", "write"},
+    "add": {"id", "kind", "issue", "milestone", "depends_on", "evidence", "guide", "priority"},
+    "link": {"id", "depends_on", "evidence"}, "claim": {"owner", "batch", "id", "reclaim"},
+    "adopt": {"id", "owner", "evidence"}, "update": {"id", "claim_id", "data"},
+    "record": {"id", "state", "evidence", "claim_id", "depends_on"},
+}
+OPTIONS = ("id", "kind", "issue", "milestone", "depends_on", "evidence", "guide", "priority", "owner", "batch",
+           "reclaim", "claim_id", "data", "state", "gh", "resolve", "write")
+DEFAULTS = {"batch": 1, "gh": False, "write": False}
+
+
+def main(argv):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("command", choices=sorted(NEEDS))
+    ap.add_argument("--project", required=True, metavar="OWNER/REPO")
+    ap.add_argument("--id")
+    ap.add_argument("--kind", choices=KINDS)
+    ap.add_argument("--issue", type=int, action="append")
+    ap.add_argument("--milestone")
+    ap.add_argument("--depends-on", action="append")
+    ap.add_argument("--evidence")
+    ap.add_argument("--guide")
+    ap.add_argument("--priority", action="append", help="add: a priority milestone, in order")
+    ap.add_argument("--owner", help="the Foreman session")
+    ap.add_argument("--batch", type=batch_limit, default=1, help="most items active at once, or none (default 1)")
+    ap.add_argument("--reclaim", metavar="CLAIM_ID")
+    ap.add_argument("--claim-id")
+    ap.add_argument("--data")
+    ap.add_argument("--state", choices=("pending", "blocked", "verifying", "done"))
+    ap.add_argument("--gh", action="store_true", help="check: also ask GitHub whether active pull requests merged")
+    ap.add_argument("--resolve", action="append", metavar="ID=graph|ledger|keep|drop")
+    ap.add_argument("--write", action="store_true")
+    args = ap.parse_args(argv)
+    if not REPO.fullmatch(args.project):
+        ap.error("--project must look like owner/name")
+    for name in NEEDS[args.command]:
+        value = getattr(args, name)
+        if value is None or (isinstance(value, str) and not value.strip()):
+            ap.error(f"{args.command} needs --{name.replace('_', '-')}")
+    for name in OPTIONS:
+        if name not in ALLOWED[args.command] and getattr(args, name) not in (None, DEFAULTS.get(name)):
+            ap.error(f"{args.command} does not take --{name.replace('_', '-')}")
+    if args.id is not None and not NAME.fullmatch(args.id):
+        ap.error("--id may hold letters, digits, '.', '_' and '-' only")
+    if args.depends_on and (args.command in ("link", "record") and len(args.depends_on) != 1):
+        ap.error(f"{args.command} takes one --depends-on")
+    if args.depends_on and not text(args.evidence):
+        ap.error("--depends-on needs --evidence")
+    if args.command == "record" and args.depends_on and args.state != "pending":
+        ap.error("record takes --depends-on only with --state pending")
+    if args.command == "add" and args.kind == "issue" and not args.issue and not args.id.isdigit():
+        ap.error("an issue item whose id is not its issue number needs --issue")
+    path = work_path(args.project)
+    code = 0
+    try:
+        if args.command == "read":
+            result = schedule(load(args.project), args.batch)
+        elif args.command == "show":
+            print(cmd_show(args))
+            return 0
+        elif args.command in ("check", "migrate"):
+            result, code = (cmd_check if args.command == "check" else cmd_migrate)(args)
+        else:
+            result = globals()[f"cmd_{args.command}"](args)
+    except (OSError, ValueError) as error:
+        print(f"work.py: {path}: {error}", file=sys.stderr)
+        return 2
+    print(json.dumps(result, ensure_ascii=False))
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

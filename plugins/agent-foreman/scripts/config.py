@@ -182,6 +182,11 @@ def ledger_path(repo):
     return os.path.join(project_dir(repo), "ledger.md")
 
 
+def work_path(repo):
+    """The work record (work.py): every item of work, its order, state and run."""
+    return os.path.join(project_dir(repo), "work.json")
+
+
 def log_path(repo):
     return os.path.join(project_dir(repo), "log.jsonl")
 
@@ -1443,7 +1448,7 @@ def _cli(argv):
         info = {"standard": defaults_path(), "user": user_path(), "providers": providers_path(), "state": state_dir(),
                 "cache": cache_dir()}
         if args.project:
-            info.update(project=project_path(args.project), ledger=ledger_path(args.project),
+            info.update(project=project_path(args.project), work=work_path(args.project), ledger=ledger_path(args.project),
                         log=log_path(args.project), memory=memory_path(args.project))
         print(json.dumps(info, indent=2))
     elif args.command == "providers":
