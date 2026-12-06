@@ -524,7 +524,10 @@ Pass conditions are code, not prose (`scripts/gate.py`).
   machine's full-test lock, QA records its exit status and log digest in
   the task folder's `full-tests/`. The ready and merge gates match that
   record or a recorded reuse to the exact head and the accepted QA
-  answer. QA checks that tracked files match the head and the restored
+  answer. After a clean rebase, with `--cwd`, the record carries to the
+  new head when the change is the same by `git patch-id` and the base
+  commits gained since QA touch none of the PR's files; otherwise QA runs
+  again. QA checks that tracked files match the head and the restored
   instructions match the base before and after the suite. Missing evidence
   blocks the gate. The shared task folder is writable by the lead, so
   these records support reuse.

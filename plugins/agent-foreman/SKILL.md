@@ -823,8 +823,10 @@ accepted QA answer must match the execution or a reuse recorded by that QA
 attempt. QA runs the scenario as usual. The lead can write to the task
 folder, so the log digest and QA linkage support reuse but provide no
 independent proof. If evidence is missing or mismatched, return the PR
-to draft and repeat the QA handoff. A new head requires new QA even after a
-clean rebase. Keep other still-valid role answers when only QA needs a retry.
+to draft and repeat the QA handoff. A new head requires new QA, except after
+a clean rebase: with `--cwd`, QA's record carries to the new head when the
+change is the same by `git patch-id` and the base commits gained since QA
+touch none of the PR's files. The gate's evidence names both heads. Keep other still-valid role answers when only QA needs a retry.
 
 In the default mode, the full tests run one at a time on a machine
 (`scripts/fulltest.py`), so
@@ -855,7 +857,8 @@ merge-gate --task <task> --data '{"head": "<head SHA>", "pass": true,
 This log is yours, and the lead cannot write it. The lead can write the task
 folder's `gates.jsonl`. A clean rebase after approval keeps eligible
 review verdicts when the change is the same. The gate compares patches with
-`--cwd`. QA replay requires the exact head.
+`--cwd`. QA replay also needs the gained base commits to leave the PR's
+files alone.
 
 ### Merge
 

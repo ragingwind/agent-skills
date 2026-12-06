@@ -86,7 +86,9 @@ run`).
 runs the gate before the verification session. For QA-owned full tests,
 --before-qa defers the QA verdict and full-test record, then saves the test
 request on a passing draft. --before-ready then requires both at the exact
-head. --skip names checks to leave
+head, or at an earlier head after a clean rebase (with --cwd: the same change
+by git patch-id, and the base commits gained since QA touch none of the pull
+request's files). --skip names checks to leave
 out; a verdict check is named with its role, `verdict:qa`, and only when the
 person said so.
 
@@ -301,6 +303,57 @@ def same_change(cwd, base, a, b):
 
     mine = own_commits(a)
     return mine is not None and mine == own_commits(b)
+
+
+def rebase_keeps_qa(cwd, base, old, new):
+    """None when QA's full tests at `old` still hold at `new`: the two heads carry the same change, and the
+    base commits gained between their merge bases touch none of the pull request's files. Otherwise why not."""
+    if not same_change(cwd, base, old, new):
+        return "not the change QA tested (patch-id), or that head is missing"
+
+    def git(*args):
+        out = subprocess.run(["git", "-C", cwd, *args], capture_output=True, text=True)
+        return out.stdout.split("\n") if out.returncode == 0 else None
+
+    bases = [git("merge-base", f"refs/remotes/origin/{base}", sha) for sha in (old, new)]
+    if None in bases:
+        return f"no merge base with {base}"
+    old_base, new_base = (lines[0] for lines in bases)
+    gained = git("diff", "--name-only", "--no-renames", old_base, new_base)
+    changed = git("diff", "--name-only", "--no-renames", new_base, new)
+    if gained is None or changed is None:
+        return "git diff failed"
+    touched = sorted((set(gained) & set(changed)) - {""})
+    if touched:
+        return f"base commits gained since QA touch {', '.join(touched[:5])}"
+    return None
+
+
+def qa_evidence(ctx, scope, launch):
+    """(QA full-test proof or None, evidence note or None) for one QA launch: its run at the current head, or
+    its run at an earlier head carried across a clean rebase (rebase_keeps_qa)."""
+    from pathlib import Path
+    from fulltest import LAUNCH_ID, QA_RESULTS, json_object, qa_proof
+    if not isinstance(launch, str) or not LAUNCH_ID.fullmatch(launch):
+        return None, None
+    proof = qa_proof(ctx["task_dir"], scope, launch=launch)
+    if proof:
+        return proof, None
+    tested = json_object(Path(ctx["task_dir"]) / QA_RESULTS / f"{launch}.json").get("scope")
+    same = ("head", "base_sha")
+    if (not isinstance(tested, dict) or not isinstance(tested.get("head"), str) or tested["head"] == scope["head"]
+            or {k: v for k, v in tested.items() if k not in same} != {k: v for k, v in scope.items() if k not in same}):
+        return None, None
+    moved = f"QA at {tested['head'][:7]}, head {scope['head'][:7]}"
+    if not ctx.get("cwd"):
+        return None, f"{moved}: not carried, needs --cwd"
+    why_not = rebase_keeps_qa(ctx["cwd"], scope["base"], tested["head"], scope["head"])
+    if why_not:
+        return None, f"{moved}: not carried, {why_not}"
+    proof = qa_proof(ctx["task_dir"], tested, launch=launch)
+    if not proof:
+        return None, None
+    return proof, f"{moved}: carried, same change and the gained base commits touch none of its files"
 
 
 def section(body, name):
@@ -701,11 +754,10 @@ def check_verdict(pr, spec, ctx):
     for agent, meta, text in latest_answers(ctx["task_dir"], spec["role"]):
         verdict = last_verdict(text)
         head = str(meta.get("head") or "")
+        note = None
         if qa_scope:
-            from fulltest import qa_proof
-            launch = meta.get("launch_id")
-            at_head = (head == pr["headRefOid"] and bool(launch)
-                       and qa_proof(ctx["task_dir"], qa_scope, launch=launch) is not None)
+            proof, note = qa_evidence(ctx, qa_scope, meta.get("launch_id"))
+            at_head = proof is not None
         else:
             at_head = bool(head) and (same_sha(head, pr["headRefOid"]) or bool(
                 ctx.get("cwd") and same_change(ctx["cwd"], pr["baseRefName"], head, pr["headRefOid"])))
@@ -718,6 +770,7 @@ def check_verdict(pr, spec, ctx):
                     + ("" if meta.get("ok") is True else " (the run failed)")
                     + ("" if meta.get("profile") not in banned else " (the lead's profile)")
                     + (" (no matching QA full-test evidence at this head)" if qa_scope and not at_head else "")
+                    + (f" ({note})" if note else "")
                     + ("" if posted else " (not on the pull request as saved)"))
     return good > 0, f"{good} accepted {spec['role']} answer(s) at the head; seen: {', '.join(seen) or 'none'}"
 
@@ -985,10 +1038,18 @@ def qa_test_scope(pr, spec, ctx):
 def check_command(pr, spec, ctx):
     if spec.get("replay") == "qa":
         from fulltest import qa_proof
-        proof = qa_proof(ctx.get("task_dir"), qa_test_scope(pr, spec, ctx))
+        scope = qa_test_scope(pr, spec, ctx)
+        proof = qa_proof(ctx.get("task_dir"), scope)
         if proof:
             return True, f"reused QA full tests at {pr['headRefOid']} (log: {proof['log']})"
-        return False, "no valid QA full-test record at this head; run QA with the generated full test command"
+        notes = []
+        for _, meta, _ in latest_answers(ctx["task_dir"], "qa") if ctx.get("task_dir") else ():
+            proof, note = qa_evidence(ctx, scope, meta.get("launch_id"))
+            if proof:
+                return True, f"reused QA full tests: {note} (log: {proof['log']})"
+            notes += [note] if note else []
+        return False, ("no valid QA full-test record at this head; run QA with the generated full test command"
+                       + "".join(f" ({note})" for note in notes))
     if not ctx.get("cwd"):
         return False, "needs --cwd"
     env = {**os.environ, "AF_REPO": ctx.get("repo") or "", "AF_PR": str(pr.get("number") or ""),

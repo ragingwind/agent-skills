@@ -241,6 +241,62 @@ class QAReplay(unittest.TestCase):
         self.assertIn("reused QA full tests", stdout)
         self.assertEqual(self.counter.read_text(), "ran\n")
 
+    def rebase(self, *base_files, extra=None):
+        """Main gains a commit with `base_files`, and the PR head is rebased onto it (with `extra` added to it)."""
+        base, old = self.pr["baseRefOid"], self.head
+        tree = Path(self.home.root) / f"rebase-{len(base_files)}-{bool(extra)}"
+        self.git("worktree", "add", "-q", "--detach", str(tree), base)
+        git = lambda *args: subprocess.check_output(["git", "-c", "user.name=Test", "-c", "user.email=test@example.com",
+                                                      "-c", "commit.gpgsign=false", *args], cwd=tree, text=True).strip()
+        for name in base_files:
+            (tree / name).write_text("main moved on\n")
+        git("add", ".")
+        git("commit", "-qm", "main moves on")
+        new_base = git("rev-parse", "HEAD")
+        git("cherry-pick", "--allow-empty", old)
+        if extra:
+            (tree / extra).write_text("more\n")
+            git("add", ".")
+            git("commit", "-q", "--amend", "--no-edit")
+        self.git("update-ref", "refs/remotes/origin/main", new_base)
+        self.head = self.pr["headRefOid"] = git("rev-parse", "HEAD")
+        self.pr["baseRefOid"] = new_base
+        return old
+
+    def passed_qa(self):
+        self.git("update-ref", "refs/remotes/origin/main", self.pr["baseRefOid"])
+        self.check("--before-qa")
+        launch = "1" * 32
+        self.assertEqual(self.record(launch).returncode, 0)
+        self.answer(launch)
+        self.check("--before-ready")
+
+    def test_a_clean_rebase_keeps_the_qa_result(self):
+        self.passed_qa()
+        self.gate["checks"][1]["posted"] = True  # the answer posted at the old head still counts
+        agent, meta, answer = gate.latest_answers(self.task, "qa")[0]
+        self.pr["comments"] = [{"body": gate.answer_comment("qa", agent, 7, meta, answer)}]
+        old = self.rebase("unrelated.txt")
+        report = self.check("--before-ready")
+        carried = f"QA at {old[:7]}, head {self.head[:7]}: carried"
+        self.assertIn(carried, report["command"])
+        self.assertIn(carried, report["verdict:qa"])
+        self.assertEqual(self.counter.read_text(), "ran\n")  # QA's full tests ran once
+
+    def test_a_changed_patch_needs_a_new_qa_run(self):
+        self.passed_qa()
+        old = self.rebase("unrelated.txt", extra="more.txt")
+        report = self.check("--before-ready", blocked=("verdict:qa", "command"))
+        refused = f"QA at {old[:7]}, head {self.head[:7]}: not carried, not the change QA tested"
+        self.assertIn(refused, report["command"])
+        self.assertIn(refused, report["verdict:qa"])
+        del self.gate["checks"][1]  # without --cwd the gate cannot compare the heads
+        path = self.home.write("task/gate.json", self.gate)
+        output = io.StringIO()
+        with patch.object(gate, "fetch", return_value=self.pr), redirect_stdout(output):
+            gate.main(["run", path, "--task-dir", str(self.task), "--sha", gate.sha256_file(path), "--before-ready"])
+        self.assertIn("not carried, needs --cwd", output.getvalue())
+
     def test_real_exit_75_is_distinct_from_disk_refusal(self):
         self.gate["checks"][3]["run"] = "exit 75"
         self.check("--before-qa")
@@ -257,6 +313,57 @@ class QAReplay(unittest.TestCase):
         self.assertEqual(json.loads(receipt.read_text())["exit_code"], 75)
         self.answer(launch)
         self.check("--before-ready", blocked=("verdict:qa", "command"))
+
+
+class RebaseKeepsQA(unittest.TestCase):
+    """The base commits a clean rebase brings in must leave the pull request's files alone."""
+    def setUp(self):
+        self.home = TempHome()
+        self.addCleanup(self.home.close)
+        self.repo = self.home.root
+
+        def git(*args):
+            return subprocess.check_output(["git", "-c", "user.name=Test", "-c", "user.email=test@example.com",
+                                            "-c", "commit.gpgsign=false", *args], cwd=self.repo, text=True).strip()
+        self.git = git
+        git("init", "-q", "-b", "main")
+        self.write("app.py", [f"line {i}" for i in range(20)])
+        self.write("other.py", ["x"])
+        self.commit("base")
+        git("switch", "-q", "-c", "pr")
+        self.write("app.py", ["changed"] + [f"line {i}" for i in range(1, 20)])
+        self.old = self.commit("pr")
+        git("switch", "-q", "main")
+
+    def write(self, name, lines):
+        with open(os.path.join(self.repo, name), "w") as f:
+            f.write("\n".join(lines) + "\n")
+
+    def commit(self, message):
+        self.git("add", ".")
+        self.git("commit", "-qm", message)
+        return self.git("rev-parse", "HEAD")
+
+    def moved(self, name, lines):
+        self.write(name, lines)
+        self.commit("main moves on")
+        self.git("update-ref", "refs/remotes/origin/main", "main")
+        self.git("switch", "-q", "--detach", self.old)
+        self.git("rebase", "-q", "main")
+        new = self.git("rev-parse", "HEAD")
+        self.git("switch", "-q", "main")
+        return gate.rebase_keeps_qa(self.repo, "main", self.old, new)
+
+    def test_other_files_keep_it(self):
+        self.assertIsNone(self.moved("other.py", ["y"]))
+
+    def test_a_pull_request_file_loses_it(self):
+        self.assertEqual(self.moved("app.py", [f"line {i}" for i in range(19)] + ["last changed"]),
+                         "base commits gained since QA touch app.py")
+
+    def test_a_missing_head_loses_it(self):
+        self.git("update-ref", "refs/remotes/origin/main", "main")
+        self.assertIn("or that head is missing", gate.rebase_keeps_qa(self.repo, "main", "0" * 40, self.old))
 
 
 class ReplaySettings(unittest.TestCase):
