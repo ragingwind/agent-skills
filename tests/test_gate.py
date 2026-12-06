@@ -46,6 +46,16 @@ def task_folder(home, answers=(), plan=PLAN, handoff=HANDOFF, scenario=SCENARIO)
     return root
 
 
+def head_checkout(root):
+    """A git checkout with one commit, the pull request head a command check runs at: (path, its SHA)."""
+    path = os.path.join(root, "checkout")
+    subprocess.run(["git", "init", "-q", path], check=True)
+    subprocess.run(["git", "-C", path, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c",
+                    "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "head"], check=True)
+    return path, subprocess.run(["git", "-C", path, "rev-parse", "HEAD"], check=True, capture_output=True,
+                                text=True).stdout.strip()
+
+
 def status_lines(home, *steps):
     """status.jsonl with a heartbeat and an `end` line for each step."""
     rows = [{"event": "heartbeat", "agent": "7"}] + [{"stage": s, "step": s, "event": "end"} for s in steps]
@@ -126,23 +136,60 @@ class Checks(unittest.TestCase):
 
 
 class CommandChecks(unittest.TestCase):
+    def setUp(self):
+        self.home = TempHome()
+        self.addCleanup(self.home.close)
+        self.cwd, self.head = head_checkout(self.home.root)
+
+    def pr(self, **over):
+        return pr(headRefOid=self.head, **over)
+
     def test_a_command_gets_the_task_in_its_environment(self):
         script = ('test "$AF_REPO" = o/r && test "$AF_PR" = 7 && test "$AF_TASK" = 12 && test "$AF_BASE" = main '
-                  f'&& test "$AF_HEAD" = {HEAD} && test "$AF_TASK_DIR" = /t')
+                  f'&& test "$AF_HEAD" = {self.head} && test "$AF_TASK_DIR" = /t')
         g = {"repo": "o/r", "pr": 7, "task": "12", "checks": [{"check": "command", "name": "env", "run": script}]}
-        self.assertTrue(gate.evaluate(pr(), g, cwd=os.getcwd(), task_dir="/t")["pass"])
-        self.assertFalse(gate.evaluate(pr(baseRefName="dev"), g, cwd=os.getcwd(), task_dir="/t")["pass"])
-        self.assertEqual(gate.evaluate(pr(), g)["checks"][0]["evidence"], "needs --cwd")
+        self.assertTrue(gate.evaluate(self.pr(), g, cwd=self.cwd, task_dir="/t")["pass"])
+        self.assertFalse(gate.evaluate(self.pr(baseRefName="dev"), g, cwd=self.cwd, task_dir="/t")["pass"])
+        self.assertEqual(gate.evaluate(self.pr(), g)["checks"][0]["evidence"], "needs --cwd, the lead's clone")
+
+    def test_a_command_runs_only_at_the_pull_request_head(self):
+        """The test fails at the head and passes at its parent: a checkout at the parent proves nothing."""
+        git = lambda *a: subprocess.run(["git", "-C", self.cwd, "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+                                         "-c", "commit.gpgsign=false", *a], check=True, capture_output=True,
+                                        text=True).stdout.strip()
+        with open(os.path.join(self.cwd, "result"), "w") as f:
+            f.write("0\n")
+        git("add", "result")
+        git("commit", "-qm", "passes")
+        parent = git("rev-parse", "HEAD")
+        with open(os.path.join(self.cwd, "result"), "w") as f:
+            f.write("1\n")
+        git("commit", "-qam", "fails")
+        head = git("rev-parse", "HEAD")
+        g = {"repo": "o/r", "pr": 7, "checks": [{"check": "command", "run": 'exit "$(cat result)"'}]}
+        r = gate.evaluate(pr(headRefOid=head), g, cwd=self.cwd)
+        self.assertEqual((r["pass"], r["checks"][0]["evidence"].split(":")[0]), (False, "exit 1"))
+        git("checkout", "-q", parent)
+        r = gate.evaluate(pr(headRefOid=head), g, cwd=self.cwd)
+        self.assertFalse(r["pass"])
+        self.assertEqual(r["checks"][0]["evidence"],
+                         f"the checkout at {self.cwd} is at {parent}, not the pull request head {head}")
+        git("checkout", "-q", head)
+        with open(os.path.join(self.cwd, "result"), "w") as f:
+            f.write("0\n")  # the head's commit, but not the head's files
+        r = gate.evaluate(pr(headRefOid=head), g, cwd=self.cwd)
+        self.assertIn("has uncommitted changes to tracked files", r["checks"][0]["evidence"])
+        self.assertFalse(r["pass"])
 
     def test_command_saves_complete_ordered_output_in_a_private_log(self):
         home = TempHome()
         self.addCleanup(home.close)
         spec = {"check": "command", "name": "unit-tests", "run":
                 "for i in 1 2 3 4 5; do echo out-$i; echo err-$i >&2; done; exit 3"}
-        ctx = {"cwd": home.root, "task_dir": home.root}
-        ok, evidence = gate.check_command(pr(), spec, ctx)
+        ctx = {"cwd": self.cwd, "task_dir": home.root}
+        ok, evidence = gate.check_command(self.pr(), spec, ctx)
         self.assertFalse(ok)
-        logs = list((Path(home.root) / "gate-logs").glob(f"unit-tests-{HEAD[:8]}-*.log"))
+        logs = list((Path(home.root) / "gate-logs").glob(f"unit-tests-{self.head[:8]}-*.log"))
         self.assertEqual(len(logs), 1)
         path, = logs
         self.assertEqual(path.read_text().splitlines(),
@@ -155,7 +202,7 @@ class CommandChecks(unittest.TestCase):
         with tempfile.TemporaryDirectory() as cwd:
             for task_dir in (None, os.path.join(cwd, "absent")):
                 with self.subTest(task_dir=task_dir):
-                    ok, evidence = gate.check_command(pr(), spec, {"cwd": cwd, "task_dir": task_dir})
+                    ok, evidence = gate.check_command(self.pr(), spec, {"cwd": self.cwd, "task_dir": task_dir})
                     self.assertTrue(ok, evidence)
                     self.assertTrue(evidence.startswith("exit 0: hello (log: "), evidence)
                     path = Path(evidence.removeprefix("exit 0: hello (log: ").removesuffix(")"))
@@ -167,11 +214,11 @@ class CommandChecks(unittest.TestCase):
         home = TempHome()
         self.addCleanup(home.close)
         g = {"repo": "o/r", "pr": 7, "checks": [{"check": "command", "run": "true", "full": True, "min_free_gb": 1e9}]}
-        report = gate.evaluate(pr(), g, cwd=home.root)
+        report = gate.evaluate(self.pr(), g, cwd=self.cwd)
         self.assertEqual((report["pass"], report["blocked"]), (False, ["command"]))
         self.assertIn("exit 75: fulltest.py: not run:", report["checks"][0]["evidence"])
         g["checks"][0]["min_free_gb"] = 0
-        self.assertTrue(gate.evaluate(pr(), g, cwd=home.root)["pass"])
+        self.assertTrue(gate.evaluate(self.pr(), g, cwd=self.cwd)["pass"])
         self.assertTrue(os.path.exists(os.path.join(home.root, "cache", "agent-foreman", "locks", "full-test.lock")))
 
     def test_named_commands_report_and_skip_apart(self):
@@ -179,12 +226,12 @@ class CommandChecks(unittest.TestCase):
                                                 {"check": "command", "name": "closing-keyword", "run": "false"},
                                                 {"check": "command", "name": "done-label", "run": "false",
                                                  "severity": "warn"}]}
-        report = gate.evaluate(pr(), g, cwd=os.getcwd())
+        report = gate.evaluate(self.pr(), g, cwd=self.cwd)
         self.assertEqual([c["check"] for c in report["checks"]], ["command", "closing-keyword", "done-label"])
         self.assertEqual(report["blocked"], ["closing-keyword"])  # a warn check reports without blocking
-        report = gate.evaluate(pr(), g, cwd=os.getcwd(), skip={"closing-keyword"})
+        report = gate.evaluate(self.pr(), g, cwd=self.cwd, skip={"closing-keyword"})
         self.assertEqual(([c["check"] for c in report["checks"]], report["pass"]), (["command", "done-label"], True))
-        report = gate.evaluate(pr(), g, cwd=os.getcwd(), skip={"command"})  # the full tests alone
+        report = gate.evaluate(self.pr(), g, cwd=self.cwd, skip={"command"})  # the full tests alone
         self.assertEqual([c["check"] for c in report["checks"]], ["closing-keyword", "done-label"])
 
     def test_project_checks(self):
@@ -250,9 +297,9 @@ class FromBase(unittest.TestCase):
     def run_check(self, **over):
         return self.command(pr(baseRefOid=self.base, **over), self.repo, self.spec)
 
-    @staticmethod
-    def command(data, cwd, spec):
-        return gate.check_command(data, spec, {"cwd": cwd, "task_dir": None})
+    def command(self, data, cwd, spec):
+        head = subprocess.run(["git", "-C", cwd, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+        return gate.check_command({**data, "headRefOid": head}, spec, {"cwd": cwd, "task_dir": None})
 
     def test_runs_the_base_script(self):
         ok, evidence = self.run_check()
@@ -276,7 +323,7 @@ class FromBase(unittest.TestCase):
 
     def test_missing_base_script_creates_no_log(self):
         spec = {**self.spec, "from_base": "missing.sh"}
-        ok, evidence = gate.check_command(pr(baseRefOid=self.base), spec,
+        ok, evidence = gate.check_command(pr(baseRefOid=self.base, headRefOid=self.git("rev-parse", "HEAD")), spec,
                                           {"cwd": self.repo, "task_dir": self.home.root})
         self.assertFalse(ok)
         self.assertIn("no missing.sh at the base", evidence)
@@ -297,6 +344,8 @@ class FromBase(unittest.TestCase):
         clone = os.path.join(self.home.root, "clone")
         subprocess.run(["git", "init", "-q", clone], check=True)
         subprocess.run(["git", "-C", clone, "remote", "add", "origin", self.origin], check=True)
+        subprocess.run(["git", "-C", clone, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c",
+                        "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "the lead's own"], check=True)
         ok, evidence = self.command(pr(baseRefOid=self.base), clone, self.spec)
         self.assertTrue(ok, evidence)
 
@@ -863,21 +912,24 @@ class Cli(unittest.TestCase):
         data["gate"] = [{"check": "command", "name": "pr-body", "run": 'test "$AF_PR" = 7'},
                         {"check": "command", "name": "epic-tests", "run": "false", "at": "merge"}]
         self.loop = self.home.write("task/loop.json", data)
+        checkout, head = head_checkout(self.home.root)  # the lead's clone at the pull request head
+        self.env, _ = fake_gh(self.home, pr(headRefOid=head))
+        task_folder(self.home, [("pair-1", "pair", "sonnet", "approved", head, "2026-11-14T01:00:00Z")])
         g = self.template("--pr", "7")
         with open(g) as f:
             names = [gate.check_name(c) for c in json.load(f)["checks"]]
         self.assertEqual(names[names.index("verdict:qa") + 1:], ["pr-body", "epic-tests", "tests-weakened", "size",
                                                                 "ready"])
-        r = run("gate.py", "run", g, "--task-dir", self.task, "--cwd", self.home.root, "--before-ready", env=self.env)
+        r = run("gate.py", "run", g, "--task-dir", self.task, "--cwd", checkout, "--before-ready", env=self.env)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)  # epic-tests waits for the merge gate
         self.assertIn("pr-body", [c["check"] for c in json.loads(r.stdout)["checks"]])
-        r = run("gate.py", "run", g, "--task-dir", self.task, "--cwd", self.home.root, env=self.env)
+        r = run("gate.py", "run", g, "--task-dir", self.task, "--cwd", checkout, env=self.env)
         self.assertEqual(json.loads(r.stdout)["blocked"], ["verdict:redteam", "verdict:qa", "epic-tests"])
         with open(os.path.join(self.task, "gates.jsonl")) as f:
             rows = [json.loads(line) for line in f]
         self.assertEqual([(r["before_ready"], r["pass"], r["blocked"]) for r in rows],
                          [(True, True, []), (False, False, ["verdict:redteam", "verdict:qa", "epic-tests"])])
-        self.assertEqual(rows[0]["head"], HEAD)
+        self.assertEqual(rows[0]["head"], head)
 
     def test_template_and_bad_arguments(self):
         self.assertEqual(json.loads(run("gate.py", "template", "--loop", self.loop).stdout)["pr"], None)

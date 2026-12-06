@@ -32,7 +32,8 @@ def materialize(src, dest):
     """Copy a fixture tree. A folder named `dot-x` becomes `.x` and `.fixture`
     leaves a file's name, so the fixtures' `.claude` folders and guides stay
     out of the way of an agent working in this repository."""
-    for folder, _, names in os.walk(src):
+    for folder, folders, names in os.walk(src):
+        folders[:] = [f for f in folders if f != "__pycache__"]  # left by a local test run, ignored by git
         rel = os.path.relpath(folder, src)
         parts = [] if rel == "." else ["." + p[4:] if p.startswith("dot-") else p for p in rel.split(os.sep)]
         os.makedirs(os.path.join(dest, *parts), exist_ok=True)

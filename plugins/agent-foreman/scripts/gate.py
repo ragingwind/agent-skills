@@ -62,7 +62,9 @@ Checks (each may say "severity": "warn" to report without blocking):
                   agent-files)
   size            additions + deletions at most "max_lines"
   ready           the pull request is no longer a draft
-  command         "run" exits 0 in the clone (--cwd); it gets AF_REPO, AF_PR,
+  command         "run" exits 0 in the clone (--cwd), which must be at the
+                  pull request head with no uncommitted changes to tracked
+                  files, or the check blocks unrun; it gets AF_REPO, AF_PR,
                   AF_TASK, AF_TASK_DIR, AF_BASE, AF_BASE_SHA (the base
                   branch's head on GitHub) and AF_HEAD in its environment.
                   The log captures stdout and stderr in order. The evidence
@@ -1050,8 +1052,11 @@ def check_command(pr, spec, ctx):
             notes += [note] if note else []
         return False, ("no valid QA full-test record at this head; run QA with the generated full test command"
                        + "".join(f" ({note})" for note in notes))
-    if not ctx.get("cwd"):
-        return False, "needs --cwd"
+    head, problem = committed_head(ctx.get("cwd"))
+    if problem:
+        return False, problem
+    if head != pr.get("headRefOid"):
+        return False, f"the checkout at {ctx['cwd']} is at {head}, not the pull request head {pr.get('headRefOid')}"
     env = {**os.environ, "AF_REPO": ctx.get("repo") or "", "AF_PR": str(pr.get("number") or ""),
            "AF_TASK": str(ctx.get("task") or ""), "AF_TASK_DIR": ctx.get("task_dir") or "",
            "AF_BASE": pr.get("baseRefName") or "", "AF_BASE_SHA": pr.get("baseRefOid") or "",

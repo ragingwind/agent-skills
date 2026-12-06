@@ -487,7 +487,9 @@ Pass conditions are code, not prose (`scripts/gate.py`).
     edited CI file, changed coverage threshold, or edited agent instructions
     (`.claude/`, `CLAUDE.md`, `AGENTS.md`), except what `allow` names.
   - `size`, `ready`, and `command`. A `command` check is a command that must
-    pass in the clone. The command gets `AF_REPO`, `AF_PR`, `AF_TASK`,
+    pass in the clone. The clone must be at the PR head, with no
+    uncommitted changes to tracked files; otherwise the check blocks
+    without running and names both commits. The command gets `AF_REPO`, `AF_PR`, `AF_TASK`,
     `AF_TASK_DIR`, `AF_BASE`, `AF_BASE_SHA` and `AF_HEAD`. With `from_base`
     instead of `run`, the gate takes the script from GitHub's base commit
     itself and runs it. A script that the gate cannot get blocks.

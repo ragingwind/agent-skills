@@ -61,11 +61,21 @@ class QAReplay(unittest.TestCase):
         return subprocess.check_output(["git", "-c", "user.name=Test", "-c", "user.email=test@example.com",
                                         "-c", "commit.gpgsign=false", *args], cwd=self.checkout, text=True).strip()
 
+    def lead_clone(self):
+        """The lead's clone, where the gate runs: at the PR head, with the head's own instructions. The QA
+        clone (self.checkout) has the base's instructions put back."""
+        lead = Path(self.home.root) / "lead"
+        if lead.exists():
+            self.git("-C", str(lead), "checkout", "-q", "--detach", self.pr["headRefOid"])
+        else:
+            self.git("worktree", "add", "-q", "--detach", str(lead), self.pr["headRefOid"])
+        return lead
+
     def check(self, *opts, blocked=()):
         path = self.home.write("task/gate.json", self.gate)
         output = io.StringIO()
         with patch.object(gate, "fetch", return_value=self.pr), redirect_stdout(output):
-            code = gate.main(["run", path, "--cwd", str(self.checkout), "--task-dir", str(self.task),
+            code = gate.main(["run", path, "--cwd", str(self.lead_clone()), "--task-dir", str(self.task),
                               "--sha", gate.sha256_file(path), *opts])
         report = json.loads(output.getvalue())
         self.assertEqual(code, gate.EXIT_GATE_FAILED if blocked else 0, report)
