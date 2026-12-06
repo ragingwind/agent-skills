@@ -578,6 +578,12 @@ Pass conditions are code, not prose (`scripts/gate.py`).
   It returns one alert. Each role's updates belong to its launch ID, so a
   fallback can supersede a failed reviewer and active QA stays visible
   when Redteam ends.
+- **Pull request changes**: a merge or a new head happens on GitHub and
+  writes no journal line. `pr_wait.py` runs in the background on the
+  foreman's machine for each pull request the foreman waits on. It returns
+  one line when the pull request merges, closes or changes head, so a
+  project without the check timer still sees them. A failed `gh` read is
+  not a change.
 - **Report interval**: each project status report adds a `status-report`
   entry with the time since the previous report. The project log owns
   this clock. The task journal owns the clocks for task and step updates.

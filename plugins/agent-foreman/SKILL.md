@@ -109,6 +109,7 @@ foreman session. This session keeps the old path.
 | `scripts/launch.py` | Starts one agent from a profile; run it from the bundle |
 | `scripts/status.py` | Find task folders, read timings and free disk, and wait for actionable status alerts |
 | `scripts/ledger.py` | Initialize the project ledger and read, update, or remove its task rows |
+| `scripts/pr_wait.py` | Wait in the background until one pull request merges, closes or changes head |
 | `scripts/log.py` | The project's log: `add`, `tail`, and the interval between `status-report` events |
 | `scripts/retro.py` | `facts`: what the project's finished tasks show (steps gone back to, minutes, findings, gate blocks, stops, stalls), for the retro |
 | `scripts/transcript.py` | A session's last answers, whole |
@@ -576,6 +577,10 @@ value.
   <repo>`, the recorded terminal events,
   and `gh` for the pull requests. Update the task rows with `ledger.py upsert`,
   reconcile Tester handoffs as in **Resume**, and report queued or blocked work.
+- Without a check timer, see merges and head changes through the
+  `pr_wait.py` waits that **Merge** and **Coordinate** start. Keep one per
+  open pull request you wait on, and start it again after it returns.
+  Never poll `gh` in a loop of your own.
 - When a task starts or resumes, also arm one background status watcher
   on its machine. Use the current bundle's monitoring scripts and the
   task's saved journal path. For a remote task use
@@ -618,7 +623,7 @@ value.
 | blocked | a dialog on screen | A permission prompt goes to the person with the agent and the command; never answer it. A trust question: the adapter page. A question dialog is closed only when the person already answered it |
 | stalled | The task watcher returns a stall alert for its last recorded step update | Check the named step and role. Inspect its evidence before deciding whether it can continue |
 | exited | the backend no longer lists the agent and its task row is active | Renames the tab with the `exited` label and tells the person; with their yes, starts it again as "Resume" says |
-| merged | `gh` shows the pull request merged | First check your log: `log.py tail --project <repo> --event merge-gate --task <task>`. When it holds no passing `merge-gate` event at the merged head, and the person did not merge a high task, the merge did not pass the gate. In that case, tell the person first. Then do the cleanup, in every case |
+| merged | `gh` shows the pull request merged, or its `pr_wait.py` wait returns `merged` | First check your log: `log.py tail --project <repo> --event merge-gate --task <task>`. When it holds no passing `merge-gate` event at the merged head, and the person did not merge a high task, the merge did not pass the gate. In that case, tell the person first. Then do the cleanup, in every case |
 | all-ready | every task is at a stop point and no agent works | Print the work overview once, then check less often: one-shot checks, the first after `ops.backoff.first_hours`, each next `ops.backoff.factor` times as far; back to the timer when work moves |
 
 ### Talk with the agents
@@ -640,7 +645,9 @@ value.
 - When one task's decision changes another (a shared name, a schema), tell
   the other lead and log it.
 - After a merge, tell each lead on the same base to rebase in its next
-  finalize.
+  finalize. When you send a lead to rebase an open pull request, start a
+  background `pr_wait.py` on it from its current head; it returns when the
+  rebased head is pushed, or when the pull request merges or closes.
 - Tasks that touch the same files run as "Place" says.
 - To make a lead wait (for another task, or for the person), tell it to
   write a stop line, `--event stop --done "waiting: <for what>"`, and to
@@ -821,7 +828,16 @@ staging handoff** after the gate passes and before the PR is merged.
 - **Low and mid**: merge as the project's memory says, once the gate
   passes.
 - **High** (`person_approves_merge`): the person merges. Report the pull
-  request ready with its gate result and wait.
+  request ready with its gate result, then start one background wait on it
+  from the head you reported:
+
+  ```bash
+  python3 <skill>/scripts/pr_wait.py --repo <repo> --pr <N> --head <head SHA>
+  ```
+
+  `merged` starts **Cleanup**. `closed` goes to the person. `head-changed`
+  means the checked head is gone: return the PR to draft and run the
+  verification session again for the new head.
 
 ### Cleanup
 
