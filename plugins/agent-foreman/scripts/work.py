@@ -13,6 +13,7 @@ order, its state and where it runs, in one file with one writer.
   work.py record   --project R --id ID --state pending|blocked|verifying|done --evidence TEXT
                    [--claim-id C] [--depends-on ID]
   work.py check    --project R [--batch N|none] [--gh]
+  work.py followups --project R --id ID --file HANDOFF.md|- [--gh]
   work.py migrate  --project R [--resolve ID=graph|ledger|keep|drop ...] [--write]
 
 An item is delivery work keyed by its GitHub issue (`issue`, its id the
@@ -27,6 +28,13 @@ items its "Depends on" lines name (`- **Depends on**: #12, #14 (why).`),
 with the line as evidence. It skips `PR #N`, reports `owner/repo#N` as
 `external`, a number with no item as `missing`, and a line with no number
 that says more than "nothing" as `unread`, for the foreman to settle.
+
+`followups` reads a task's handoff or pull request body before it is
+marked ready: each issue named under `## Follow-ups`, or after `until`,
+that has an item must depend on the task, so no claim takes deferred
+scope early. With --gh it also checks that each such issue's body names
+the task's issue or pull request. A named issue with no item is listed as
+`outside`. Exit 1 when something must be fixed.
 
 Facts kept elsewhere are not stored: step, round and stops (the task's
 status.jsonl), profile, pane and session (the terminal record), difficulty
@@ -430,6 +438,54 @@ def cmd_check(args):
     return {"violations": found}, (1 if found else 0)
 
 
+def followup_refs(text, repo):
+    """[(line, [issue numbers])] named under `## Follow-ups` or after `until`."""
+    found, inside = [], False
+    url = re.compile(rf"https://github\.com/{re.escape(repo)}/issues/(\d+)")
+    for line in text.splitlines():
+        if re.match(r"#{1,6}\s", line):
+            inside = re.match(r"#{1,6}\s+follow-ups\b", line, re.IGNORECASE) is not None
+            continue
+        part = line if inside else " ".join(re.findall(r"\buntil\s+#\d+", line, re.IGNORECASE))
+        numbers = [int(n) for n in url.findall(part)]
+        part = PULL.sub("", EXTERNAL.sub("", url.sub("", part)))
+        numbers += [int(n) for n in re.findall(r"(?<![\w/])#(\d+)", part)]
+        if numbers:
+            found.append((line.strip(), list(dict.fromkeys(numbers))))
+    return found
+
+
+def cmd_followups(args):
+    doc = load(args.project)
+    validate(doc)
+    task = item_of(doc, args.id)
+    if args.file == "-":
+        text = sys.stdin.read()
+    else:
+        with open(args.file, encoding="utf-8") as f:
+            text = f.read()
+    pr = (task.get("run") or {}).get("pr")
+    names = [f"#{n}" for n in task.get("issues", [])] + ([f"#{pr}"] if pr else [])
+    found, outside, bodies = [], [], {}
+    for line, numbers in followup_refs(text, doc["repo"]):
+        for number in numbers:
+            targets = [i for i in doc["items"] if i["id"] != args.id
+                       and (i["id"] == str(number) or number in i.get("issues", []))]
+            if not targets and number not in task.get("issues", []) and number != pr and number not in outside:
+                outside.append(number)
+            for item in targets:
+                if args.id not in item.get("depends_on", []) and item["state"] != "done":
+                    found.append({"id": item["id"], "problem": f"deferred work from {args.id}, but it does not depend on it",
+                                  "fix": f"work.py link --id {item['id']} --depends-on {args.id} --evidence {json.dumps(line)}"})
+                if args.gh and number not in bodies:
+                    bodies[number] = issue_body(args.project, number)
+                    if names and not any(re.search(rf"(?<![\w/]){re.escape(n)}\b", bodies[number]) for n in names):
+                        found.append({"id": item["id"], "problem": f"issue #{number}'s body does not name the work "
+                                                                   f"deferred from {', '.join(names)}",
+                                      "fix": f"add the deferred item, with {names[0]}, to issue #{number}'s body"})
+    return {"violations": found, "outside": outside}, (1 if found else 0)
+
+
 def cmd_show(args):
     doc = load(args.project)
     plan = schedule(doc)
@@ -579,19 +635,20 @@ def batch_limit(value):
 
 
 NEEDS = {
-    "read": (), "show": (), "check": (), "migrate": (),
+    "read": (), "show": (), "check": (), "migrate": (), "followups": ("id", "file"),
     "add": ("id", "kind"), "link": ("id", "depends_on", "evidence"), "claim": ("owner",),
     "adopt": ("id", "owner", "evidence"), "update": ("id", "data"), "record": ("id", "state", "evidence"),
 }
 ALLOWED = {
     "read": {"batch"}, "show": set(), "check": {"batch", "gh"}, "migrate": {"resolve", "write"},
+    "followups": {"id", "file", "gh"},
     "add": {"id", "kind", "issue", "milestone", "depends_on", "evidence", "guide", "priority", "from_issue"},
     "link": {"id", "depends_on", "evidence"}, "claim": {"owner", "batch", "id", "reclaim"},
     "adopt": {"id", "owner", "evidence"}, "update": {"id", "claim_id", "data"},
     "record": {"id", "state", "evidence", "claim_id", "depends_on"},
 }
 OPTIONS = ("id", "kind", "issue", "milestone", "depends_on", "evidence", "guide", "priority", "owner", "batch",
-           "reclaim", "claim_id", "data", "state", "gh", "resolve", "write", "from_issue")
+           "reclaim", "claim_id", "data", "state", "gh", "resolve", "write", "from_issue", "file")
 DEFAULTS = {"batch": 1, "gh": False, "write": False, "from_issue": False}
 
 
@@ -605,6 +662,7 @@ def main(argv):
     ap.add_argument("--milestone")
     ap.add_argument("--depends-on", action="append")
     ap.add_argument("--evidence")
+    ap.add_argument("--file", help="followups: the handoff or pull request body; - reads stdin")
     ap.add_argument("--from-issue", action="store_true", help="add: link what the issues' Depends on lines name")
     ap.add_argument("--guide")
     ap.add_argument("--priority", action="append", help="add: a priority milestone, in order")
@@ -614,7 +672,8 @@ def main(argv):
     ap.add_argument("--claim-id")
     ap.add_argument("--data")
     ap.add_argument("--state", choices=("pending", "blocked", "verifying", "done"))
-    ap.add_argument("--gh", action="store_true", help="check: also ask GitHub whether active pull requests merged")
+    ap.add_argument("--gh", action="store_true", help="check: also ask GitHub whether active pull requests merged; "
+                                                       "followups: also read the named issues' bodies")
     ap.add_argument("--resolve", action="append", metavar="ID=graph|ledger|keep|drop")
     ap.add_argument("--write", action="store_true")
     args = ap.parse_args(argv)
@@ -647,8 +706,8 @@ def main(argv):
         elif args.command == "show":
             print(cmd_show(args))
             return 0
-        elif args.command in ("check", "migrate"):
-            result, code = (cmd_check if args.command == "check" else cmd_migrate)(args)
+        elif args.command in ("check", "migrate", "followups"):
+            result, code = globals()[f"cmd_{args.command}"](args)
         else:
             result = globals()[f"cmd_{args.command}"](args)
     except (OSError, ValueError) as error:

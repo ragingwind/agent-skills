@@ -206,6 +206,39 @@ class WorkRecord(unittest.TestCase):
         self.assertEqual(self.path.read_bytes(), before)
         self.assertEqual(self.cli("add", "--id", "c", "--kind", "chore", "--from-issue").returncode, 2)
 
+    def test_followups_must_wait_on_the_task_that_deferred_them(self):
+        self.claim()
+        claim = self.claim_id("10")
+        self.call("update", "--id", "10", "--claim-id", claim, "--data", '{"pr": 70}')
+        handoff = self.home.write("handoff.md", "## Summary\nOwner kinds wait until #21 lands; see #20.\n"
+                                  "## Follow-ups\n- https://github.com/o/r/issues/30 — label and owner\n"
+                                  "- Follow-ups from #70: https://github.com/o/r/issues/99\n"
+                                  "- PR #11 touches the same list; other/repo#5\n## Tests\n- none\n")
+        r = self.cli("followups", "--id", "10", "--file", handoff)
+        self.assertEqual(r.returncode, 1)
+        out = json.loads(r.stdout)
+        self.assertEqual(([v["id"] for v in out["violations"]], out["outside"]), (["21", "30"], [99]))
+        fix = out["violations"][1]["fix"]
+        self.assertTrue(fix.startswith("work.py link --id 30 --depends-on 10 --evidence "))
+        for key in ("21", "30"):
+            self.call("link", "--id", key, "--depends-on", "10", "--evidence", "deferred by PR 70")
+        self.assertEqual(self.cli("followups", "--id", "10", "--file", handoff).returncode, 0)
+
+        bodies = self.home.write("bodies.json", {"21": "Owner kinds, deferred from #10.", "30": "Labels."})
+        gh = self.home.write("bin/gh", "#!/usr/bin/env python3\nimport json, os, sys\n"
+                                       "print(json.load(open(os.environ['BODIES']))[sys.argv[3]])\n")
+        Path(gh).chmod(0o755)
+        env = {"PATH": str(Path(gh).parent) + os.pathsep + os.environ["PATH"], "BODIES": bodies}
+        r = self.cli("followups", "--id", "10", "--file", handoff, "--gh", env=env)
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual([(v["id"], v["problem"]) for v in json.loads(r.stdout)["violations"]],
+                         [("30", "issue #30's body does not name the work deferred from #10, #70")])
+
+        self.call("record", "--id", "10", "--claim-id", claim, "--state", "done", "--evidence", "PR 70 merged")
+        self.assertIn("30", self.call("read")["ready"])  # the merge released the deferred work
+        self.assertEqual(self.cli("followups", "--id", "nope", "--file", handoff).returncode, 2)
+        self.assertEqual(self.cli("followups", "--id", "10").returncode, 2)
+
     def test_invalid_records_and_arguments_leave_the_file(self):
         before = self.path.read_bytes()
         data = json.loads(before)

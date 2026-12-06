@@ -101,7 +101,7 @@ foreman session. This session keeps the old path.
 | --- | --- |
 | `scripts/config.py` | Settings: `providers` (the models file; `--init` makes it), `check` (`--models` also asks each provider for its model list), `show`, `report`, `paths`, `save`, `check-machine`, `machines`, `projects`, `profiles`, `tier`, `skills` |
 | `scripts/score.py` | `estimate` records issue triage and difficulty; `diff` checks the actual change for escalation |
-| `scripts/work.py` | The work record: every item of work, its dependencies (`add --from-issue` reads the issue's "Depends on" lines), claims up to `ops.batch`, where it runs, its state, `check` for work off the DAG, and `migrate` from the old ledger and issue graph |
+| `scripts/work.py` | The work record: every item of work, its dependencies (`add --from-issue` reads the issue's "Depends on" lines), claims up to `ops.batch`, where it runs, its state, `check` for work off the DAG, `followups` for deferred scope that does not wait on its task, and `migrate` from the old ledger and issue graph |
 | `scripts/loop.py` | Loops: `show` the stages and steps, `render` one task's loop (`--json` for `loop.json`), `prompt` a role agent's prompt and launch commands from `loop.json`, `post` a saved answer on the pull request, `sources` the hash of a skill section a step was extracted from |
 | `scripts/gate.py` | Pass conditions as code: `record` checks one step's evidence when it ends, `template` writes a task's gate file from its `loop.json`, `hash` its hash for the work record, `run` checks it |
 | `scripts/bundle.py` | `push <machine>`: the project's bundle (skills, scripts, lead guide), put on a machine once |
@@ -385,7 +385,10 @@ Triage, Launch, Watch and its configured verification and handoff. Record
 `done` after verifying merge to the intended base or another completion
 rule in the guide, with evidence. For a merge, **Cleanup** records it. With
 after-merge QA, record `verifying` at the merge and `done` after the
-Tester's passing result; dependents wait until then. A draft, a ready PR, an
+Tester's passing result; dependents wait until then. A failed staging
+result keeps the item `verifying` and its dependents waiting; add the
+issue the Tester opens with `work.py add --from-issue` and `link` the item
+to it. A draft, a ready PR, an
 unmerged closed PR or an issue closure alone leaves prerequisites
 unresolved. Record `blocked` only when the task has stood down and include
 what must change. Return it to `pending` when the blocker is cleared. Keep
@@ -748,10 +751,21 @@ steps above. Use the new verdict as evidence and keep any QA pass at
 that head. Add approved deferrals that Redteam confirms are still open to
 the same follow-up issue the lead uses for the pair.
 
+When a ruling or a pull request defers scope to another issue, link that
+issue to the task at once (`work.py link --id <that issue's item>
+--depends-on <task> --evidence '<the ruling or PR>'`) and add the deferred
+item to that issue's body, naming the task's issue or pull request. Until
+then a claim could take the deferred work before the task merges.
+
 When all enabled steps print `stop`, run the merge gate. For
 `tests_full_mode: qa-replay`, first run the hashed gate with `--before-ready`
 after posting QA's answer if required. If CI is still running, wait for the
-checks on that head and rerun the gate. Confirm the PR still has the checked
+checks on that head and rerun the gate. Check the deferred scope:
+`gh pr view <N> --repo <repo> --json body -q .body | work.py followups
+--project <repo> --id <task> --file - --gh`, and the same with the task
+folder's `handoff.md`. Exit 1 lists a named issue that does not wait on the
+task, with the `link` command that fixes it, or one whose body does not
+name the deferred item: fix each before going on. Confirm the PR still has the checked
 head with `gh pr view <N> --repo <repo> --json headRefOid,isDraft`, then run
 `gh pr ready <N> --repo <repo>` and check its head again. If the head moved,
 return the PR to draft and repeat the draft handoff for that head.

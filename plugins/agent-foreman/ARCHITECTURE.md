@@ -425,7 +425,9 @@ milestones. An active claim holds the queue across sessions. Foreman
 checks completion against the guide before releasing dependent items.
 Cleanup records a merged item `done` and reports the items it released.
 A dependency found later, such as scope deferred to another issue or a file
-overlap, is added with `work.py link`.
+overlap, is added with `work.py link`. Before a pull request goes ready,
+`work.py followups` checks that every issue named under its `## Follow-ups`
+or after `until` waits on the task.
 Each item still runs through the management loop. See the
 [sequence and recovery procedure](SKILL.md#sequence-issues-from-a-work-guide).
 
