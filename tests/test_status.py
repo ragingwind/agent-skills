@@ -346,6 +346,17 @@ class Read(unittest.TestCase):
         r = run("status.py", "read", "--project", "o/r", "--stall", "60", env=self.env)
         self.assertFalse(json.loads(r.stdout)["tasks"]["issue-8"]["stalled"])
 
+    def test_a_reply_with_unicode_line_separators_is_one_record(self):
+        now = time.time()
+        reply = json.dumps({"time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - 60)), "event": "turn-end",
+                            "agent": "9", "reply": "first\u2028second\u2029third"}, ensure_ascii=False)
+        self.assertIn("\u2028", reply)  # written as the character itself, as events.append writes UTF-8
+        self.home.write(".local/state/agent-foreman/tasks/o-r/issue-9/status.jsonl",
+                        row(45, now, stage="implement", event="start") + "\n" + reply + "\n")
+        r = run("status.py", "read", "--project", "o/r", env=self.env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertFalse(json.loads(r.stdout)["tasks"]["issue-9"]["stalled"])  # the turn's end is a heartbeat
+
     def test_pending_testers_survive_cleanup_and_discard_stale_results(self):
         def event(pr, kind, head, **fields):
             data = {"pr": pr, "environment": "staging", "pr_head": head, **fields}

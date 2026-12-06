@@ -86,7 +86,7 @@ for path in sorted(glob.glob(os.path.join(root, "*", "status.jsonl"))):
                      if isinstance(step, dict)] for phase in ("work", "check")
              if isinstance(loop, dict) and isinstance(loop.get(phase, []), list)}
     with open(path, encoding="utf-8", errors="replace") as f:
-        tasks[os.path.basename(folder)] = {"lines": f.read().splitlines(), "loop": steps}
+        tasks[os.path.basename(folder)] = {"lines": f.read().split("\\n"), "loop": steps}
 free = shutil.disk_usage(os.path.expanduser("~")).free
 print(json.dumps({"tasks": tasks, "free_gb": round(free / 1024 ** 3, 1), "now": time.time()}))
 """
