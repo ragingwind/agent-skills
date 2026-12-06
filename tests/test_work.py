@@ -178,7 +178,8 @@ class WorkRecord(unittest.TestCase):
         bodies = self.home.write("bodies.json", {
             "40": "## Scope\n- **Depends on**: #11, #1093 (the console part), #99. Its PR #77 adds a flag, after "
                   "lablup/lablup-console#557.\n- **Depends on**: M12 Agent tools.\n",
-            "41": "- **Depends on**: nothing.\n"})
+            "41": "- **Depends on**: nothing.\n",
+            "43": "- **Depends on**: nothing for the local stage. The online stage depends on the one below.\n"})
         gh = self.home.write("bin/gh", "#!/usr/bin/env python3\nimport json, os, sys\n"
                                        "body = json.load(open(os.environ['BODIES'])).get(sys.argv[3])\n"
                                        "sys.exit(1) if body is None else print(body)\n")
@@ -195,6 +196,9 @@ class WorkRecord(unittest.TestCase):
         self.assertTrue(item["link_evidence"]["11"].startswith("#40: - **Depends on**: #11"))
         none = json.loads(self.cli("add", "--id", "41", "--kind", "issue", "--from-issue", env=env).stdout)
         self.assertEqual(none["from_issue"], {"edges": [], "missing": [], "external": [], "unread": []})
+        later = json.loads(self.cli("add", "--id", "43", "--kind", "issue", "--from-issue", env=env).stdout)
+        self.assertEqual(later["from_issue"]["unread"], [
+            "- **Depends on**: nothing for the local stage. The online stage depends on the one below."])
         before = self.path.read_bytes()
         r = self.cli("add", "--id", "42", "--kind", "issue", "--from-issue", env=env)  # gh cannot read it
         self.assertEqual(r.returncode, 2)

@@ -26,7 +26,7 @@ after-merge QA), blocked (stood down, with what must change), done.
 items its "Depends on" lines name (`- **Depends on**: #12, #14 (why).`),
 with the line as evidence. It skips `PR #N`, reports `owner/repo#N` as
 `external`, a number with no item as `missing`, and a line with no number
-other than "nothing" as `unread`, for the foreman to settle.
+that says more than "nothing" as `unread`, for the foreman to settle.
 
 Facts kept elsewhere are not stored: step, round and stops (the task's
 status.jsonl), profile, pane and session (the terminal record), difficulty
@@ -274,7 +274,8 @@ def cmd_add(args):
         for number, body in bodies.items():
             for line, refs, external in depends_on(body):
                 found["external"] += external
-                if not refs and not external and not re.search(r"\bnothing\b", line, re.IGNORECASE):
+                said = DEPENDS.search(line).group(1).strip()
+                if not refs and not external and not re.fullmatch(r"nothing\W*", said, re.IGNORECASE):
                     found["unread"].append(line)
                 for ref in refs:
                     targets = [i["id"] for i in doc["items"] if i["id"] != args.id
