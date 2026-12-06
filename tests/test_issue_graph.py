@@ -94,6 +94,53 @@ class IssueGraph(unittest.TestCase):
         self.assertEqual(stale.returncode, 2)
         self.assertEqual(self.record(10, "blocked")["next"]["issue"], 11)
 
+    def test_batch_claims_up_to_the_limit(self):
+        self.assertEqual([self.call("claim", "--batch", "2")["claimed"]["issue"] for _ in range(2)], [10, 11])
+        original = Path(self.graph).read_bytes()
+        full = self.call("claim", "--batch", "2")
+        self.assertIsNone(full["claimed"])
+        self.assertIsNone(self.call("read", "--batch", "2")["next"])
+        self.assertEqual(Path(self.graph).read_bytes(), original)
+        self.assertEqual(self.call("read")["next"], None)  # the default limit is one
+        self.assertEqual(self.call("read", "--batch", "3")["next"]["issue"], 21)
+        rest = [self.call("claim", "--batch", "none")["claimed"]["issue"] for _ in range(2)]
+        self.assertEqual(rest, [21, 30])
+        self.assertIsNone(self.call("claim", "--batch", "none")["claimed"])
+        for bad in ("0", "-1", "two"):
+            self.assertEqual(self.cli("read", "--batch", bad).returncode, 2, bad)
+
+    def test_reclaim_takes_one_of_several_claims(self):
+        claims = [self.call("claim", "--batch", "none") for _ in range(3)]
+        second = claims[-1]["claims"]["21"]["claim_id"]
+        taken = self.call("claim", "--reclaim", second, "--owner", "new-foreman")
+        self.assertEqual(taken["claimed"]["issue"], 21)
+        self.assertEqual((taken["claims"]["21"]["owner"], sorted(taken["active"])), ("new-foreman", [10, 11, 21]))
+        self.assertIn("no active issue holds", self.cli("claim", "--reclaim", second).stderr)
+
+    def test_overlap_releases_the_claim_and_links_in_one_command(self):
+        self.call("claim", "--batch", "2")
+        claim = self.call("claim", "--batch", "2")["claims"]["11"]["claim_id"]
+        released = self.call("record", "--issue", "11", "--state", "pending", "--depends-on", "10",
+                             "--claim-id", claim, "--evidence", "edits the relay list PR 79 changes")
+        self.assertEqual(released["active"], [10])
+        self.assertIn({"issue": 11, "depends_on": [10], "evidence": None}, released["waiting"])
+        row = next(r for r in json.loads(Path(self.graph).read_text())["issues"] if r["issue"] == 11)
+        self.assertEqual(row["link_evidence"], {"10": "edits the relay list PR 79 changes"})
+        refused = self.cli("record", "--issue", "10", "--state", "done", "--depends-on", "11", "--evidence", "x")
+        self.assertIn("only with --state pending", refused.stderr)
+
+    def test_a_task_running_outside_a_claim_is_never_claimed(self):
+        ledger = lambda *a: run("ledger.py", *a, "--project", "o/r")
+        self.assertEqual(ledger("init").returncode, 0)
+        for task, state in (("11", "working"), ("21", "done"), ("ops-sync", "working")):
+            self.assertEqual(ledger("upsert", "--task", task, "--data", json.dumps({"state": state})).returncode, 0)
+        seen = self.call("read")
+        self.assertEqual((seen["untracked"], seen["ready"], seen["next"]), ([11], [10, 21, 30], None))
+        self.assertNotIn(11, [w["issue"] for w in seen["waiting"]])
+        claimed = [self.call("claim", "--batch", "none")["claimed"]["issue"] for _ in range(3)]
+        self.assertEqual(claimed, [10, 21, 30])
+        self.assertIsNone(self.call("claim", "--batch", "none")["claimed"])
+
     def test_link_orders_work_and_keeps_its_evidence(self):
         self.assertEqual(self.call("read")["ready"], [10, 11, 21, 30])
         linked = self.call("link", "--issue", "21", "--depends-on", "11", "--evidence", "PR 60 defers labels to #21")

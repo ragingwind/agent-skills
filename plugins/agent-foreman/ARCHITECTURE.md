@@ -419,7 +419,8 @@ open pull requests for the person: safe to merge, needs a real review, hold,
 close.
 
 **Work-guide batch.** Foreman saves the issue graph in the project's state
-directory and claims one eligible issue through `issue_graph.py`. The
+directory and claims eligible issues through `issue_graph.py`, up to
+`ops.batch` at once. The
 priority order considers prerequisites that can advance the selected
 milestones. An active claim holds the queue across sessions. Foreman
 checks completion against the guide before releasing dependent issues.

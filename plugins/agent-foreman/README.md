@@ -143,8 +143,9 @@ The foreman records what will count as done, assesses the issue, and starts a le
 ### Run issues from a work guide
 
 Give the foreman the guide and the milestones to prioritize. It records
-the issue dependencies and starts one eligible issue at a time. It moves
-on when the issue meets the guide's completion criteria.
+the issue dependencies and starts eligible issues, up to the project's
+`ops.batch` at once. An issue is finished when it meets the guide's
+completion criteria.
 
 When an issue's pull request merges, the foreman records the issue as done
 and tells you which issues can now start. When work shows a new dependency,
@@ -153,7 +154,7 @@ such as scope deferred to another issue, the foreman adds it to the graph.
 ```text
 Follow our work guide. Prioritize M5 Observability and Monitoring and
 M7 External channels. Map the remaining issue dependencies, then assign
-and finish eligible issues one at a time.
+and finish eligible issues.
 ```
 
 See [how Foreman sequences issues](SKILL.md#sequence-issues-from-a-work-guide).

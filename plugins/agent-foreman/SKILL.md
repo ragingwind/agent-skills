@@ -101,7 +101,7 @@ foreman session. This session keeps the old path.
 | --- | --- |
 | `scripts/config.py` | Settings: `providers` (the models file; `--init` makes it), `check` (`--models` also asks each provider for its model list), `show`, `report`, `paths`, `save`, `check-machine`, `machines`, `projects`, `profiles`, `tier`, `skills` |
 | `scripts/score.py` | `estimate` records issue triage and difficulty; `diff` checks the actual change for escalation |
-| `scripts/issue_graph.py` | Validate a work guide's issue DAG, claim one eligible issue, record completion or blockers, and link dependencies |
+| `scripts/issue_graph.py` | Validate a work guide's issue DAG, claim eligible issues up to `ops.batch`, record completion or blockers, and link dependencies |
 | `scripts/loop.py` | Loops: `show` the stages and steps, `render` one task's loop (`--json` for `loop.json`), `prompt` a role agent's prompt and launch commands from `loop.json`, `post` a saved answer on the pull request |
 | `scripts/gate.py` | Pass conditions as code: `record` checks one step's evidence when it ends, `template` writes a task's gate file from its `loop.json`, `hash` its hash for the ledger, `run` checks it |
 | `scripts/bundle.py` | `push <machine>`: the project's bundle (skills, scripts, lead guide), put on a machine once |
@@ -353,11 +353,17 @@ before claiming work. Record existing in-scope runs in `states` as
 `active`, keyed by issue number with an `evidence` field. Keep a task
 `active` while it is running or waiting on an approval, check or handoff.
 `read` shows the projected remaining order, ready issues and blockers.
-`claim` stores one eligible issue as active
-before you start its lead and returns it as `claimed`. Prerequisites inherit
+`claim` stores the next eligible issue as active before you start its
+lead and returns it as `claimed`. Pass the project's `ops.batch` as
+`--batch` to `read` and `claim` (`none` for `null`): `claim` takes issues
+until that many run at once, and `next` is empty when the batch is full.
+Claim again for each further lead. An issue whose numbered ledger row is
+not `done` or `merged` runs outside a claim: `read` lists it as
+`untracked`, it counts against the batch, and `claim` never takes it.
+Record it in `states` so it is tracked. Prerequisites inherit
 the highest milestone priority they unblock. Priority only ranks eligible
 issues, so dependencies still go first. Use a stable identifier for your
-Foreman session as `--owner`. On resume, inspect the active claim, its
+Foreman session as `--owner`. On resume, inspect the active claims, their
 owner, the ledger and saved task files. If the owning session is gone,
 take over with `claim --owner <your-session> --reclaim <prior-claim-id>`.
 Continue existing work if a lead was already started. When a claim has no
@@ -366,8 +372,9 @@ Existing runs imported without a claim ID are observed through their task
 records. Omit `--claim-id` when recording their verified result.
 
 ```bash
-python3 <skill>/scripts/issue_graph.py read --file <issue-graph.json>
-python3 <skill>/scripts/issue_graph.py claim --file <issue-graph.json> --owner <foreman-session>
+python3 <skill>/scripts/issue_graph.py read --file <issue-graph.json> --batch <ops.batch or none>
+python3 <skill>/scripts/issue_graph.py claim --file <issue-graph.json> --owner <foreman-session> \
+  --batch <ops.batch or none>
 python3 <skill>/scripts/issue_graph.py record --file <issue-graph.json> --issue 42 \
   --claim-id <active-claim-id> --state done \
   --evidence '<merged PR URL and verified base, or guide acceptance link>'
@@ -377,7 +384,11 @@ python3 <skill>/scripts/issue_graph.py link --file <issue-graph.json> --issue 57
 
 Add a dependency with `link` instead of editing the JSON. It refuses an
 issue outside the graph and an edge that makes a cycle, and leaves the
-file unchanged. An edge that already exists is left as it is.
+file unchanged. An edge that already exists is left as it is. When
+**Place** finds that a claimed issue must wait for a running one, release
+the claim and add the edge in one command:
+`record --issue 57 --claim-id <its claim ID> --state pending --depends-on 42
+--evidence '<the overlap>'`.
 
 Send the lead the work guide reference and the applicable requirements in
 its task brief. Run the issue through Register, Triage, Launch, Watch and
@@ -395,7 +406,7 @@ Example request:
 ```text
 Follow our work guide. Prioritize issues aligned with M5 Observability and Monitoring
 and M7 External channels. Build the dependency graph for everything remaining in
-scope, then assign and finish eligible issues one at a time.
+scope, then assign and finish eligible issues.
 ```
 
 ### Register
@@ -477,7 +488,9 @@ Rebrief the lead and start a new plan round with the updated loop.
 - **Same files**: compare the files a new task is expected to touch with
   the running tasks' (their issues and pull requests). When they overlap,
   start it after the other merges, or stack it on the other's branch (its
-  base is that branch). Say which in the brief.
+  base is that branch). Say which in the brief. For a claimed graph issue
+  that waits, release the claim with the edge ("Sequence issues from a work
+  guide").
 - **Batch**: `ops.batch` is the most tasks running at once; `null` means no
   limit.
 - **Profile**: `config.py tier --difficulty <d> --role lead` gives the tier's

@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Select one issue at a time from a guide's remaining-work dependency graph."""
+"""Select issues, up to the project's batch limit, from a guide's remaining-work dependency graph.
+
+An issue whose numbered task row in the project ledger is not finished runs
+outside a claim: it is listed as `untracked`, counts against the limit, and
+is never claimed."""
 
 import argparse
 import fcntl
@@ -10,10 +14,12 @@ from pathlib import Path
 import sys
 from uuid import uuid4
 
-from config import REPO, read_json, write_json
+from config import REPO, ledger_path, read_json, write_json
+from ledger import read_ledger, task_table
 
 
 STATES = ("active", "blocked", "done")
+FINISHED_ROWS = ("done", "merged")  # ledger states of a task row that runs nothing
 
 
 def text(value):
@@ -36,7 +42,19 @@ def issue_order(dependencies, rank):
             heapq.heappush(ready, (rank[successor], successor))
 
 
-def schedule(document):
+def running(repo):
+    """Issues whose numbered ledger row says a task still runs for them."""
+    if not isinstance(repo, str) or not REPO.fullmatch(repo):
+        return set()
+    text_ = read_ledger(Path(ledger_path(repo)))
+    if text_ is None:
+        return set()
+    _, rows = task_table(text_.splitlines())
+    return {int(task) for task, (_, row) in rows.items()
+            if task.isdigit() and row["state"].strip().lower() not in FINISHED_ROWS}
+
+
+def schedule(document, batch=1, runs=frozenset()):
     if (not isinstance(document, dict) or not text(document.get("repo")) or not REPO.fullmatch(document["repo"])
             or not text(document.get("guide")) or not isinstance(document.get("issues"), list)):
         raise ValueError("provide repo (owner/name), the work guide, and a list of issues")
@@ -93,59 +111,80 @@ def schedule(document):
             rank[prerequisite] = (min(priority, rank[issue][0]), position)
     active = [known[key] for key, record in states.items() if record["state"] == "active"]
     claims = {str(issue): states[str(issue)] for issue in active if states[str(issue)].get("claim_id")}
-    ready = sorted((issue for issue, needs in remaining.items() if not needs and str(issue) not in states), key=rank.get)
+    untracked = sorted(issue for issue in runs if issue in remaining and str(issue) not in states)
+    ready = sorted((issue for issue, needs in remaining.items()
+                    if not needs and str(issue) not in states and issue not in untracked), key=rank.get)
     waiting = [{"issue": issue, "depends_on": needs, "evidence": states.get(str(issue), {}).get("evidence")}
-               for issue, needs in remaining.items() if issue not in active and issue not in ready]
+               for issue, needs in remaining.items() if issue not in active and issue not in ready + untracked]
+    room = batch is None or len(active) + len(untracked) < batch
     return {"repo": document["repo"], "guide": document["guide"], "remaining_order": list(issue_order(remaining, rank)),
-            "active": active, "claims": claims, "ready": ready, "waiting": waiting, "complete": not remaining,
-            "next": issues[ready[0]] if ready and not active else None}
+            "active": active, "claims": claims, "untracked": untracked, "ready": ready, "waiting": waiting,
+            "complete": not remaining, "next": issues[ready[0]] if ready and room else None}
+
+
+def add_edge(rows, issue, prerequisite, evidence):
+    if unknown := sorted({issue, prerequisite} - rows.keys()):
+        raise ValueError(f"{', '.join(f'#{n}' for n in unknown)} not in the issue graph")
+    row = rows[issue]
+    if prerequisite in row["depends_on"]:
+        return False
+    row["depends_on"].append(prerequisite)
+    row.setdefault("link_evidence", {})[str(prerequisite)] = evidence
+    return True
 
 
 def update(path, args):
     with path.with_suffix(path.suffix + ".lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         document = read_json(path)
-        before = schedule(document)
+        runs = running(document.get("repo"))
+        plan = lambda: schedule(document, args.batch, runs)
+        before = plan()
         states = document.setdefault("states", {})
         if args.command == "claim":
             claimed = before["next"]
             if args.reclaim:
-                active = before["active"]
-                if len(active) != 1 or states[str(active[0])].get("claim_id") != args.reclaim:
-                    raise ValueError("the active claim changed; read the graph and reconcile before retrying")
-                claimed = next(row for row in document["issues"] if row["issue"] == active[0])
+                held = [key for key, record in states.items() if record.get("claim_id") == args.reclaim]
+                if not held:
+                    raise ValueError("no active issue holds that claim; read the graph and reconcile before retrying")
+                claimed = next(row for row in document["issues"] if str(row["issue"]) == held[0])
             if claimed is not None:
                 issue = str(claimed["issue"])
                 states[issue] = {"state": "active", "evidence": "claimed for dispatch", "owner": args.owner,
                                  "claim_id": uuid4().hex}
-            result = {**schedule(document), "claimed": claimed}
+            result = {**plan(), "claimed": claimed}
             if claimed is not None:
                 write_json(path, document)
             return result
         issue = str(args.issue)
         rows = {row["issue"]: row for row in document["issues"]}
         if args.command == "link":
-            if unknown := sorted({args.issue, args.depends_on} - rows.keys()):
-                raise ValueError(f"{', '.join(f'#{n}' for n in unknown)} not in the issue graph")
-            row = rows[args.issue]
-            if args.depends_on in row["depends_on"]:
+            if not add_edge(rows, args.issue, args.depends_on, args.evidence):
                 return before
-            row["depends_on"].append(args.depends_on)
-            row.setdefault("link_evidence", {})[str(args.depends_on)] = args.evidence
-            result = schedule(document)  # refuses a cycle before anything is written
+            result = plan()  # refuses a cycle before anything is written
             write_json(path, document)
             return result
         if args.issue not in rows:
             raise ValueError(f"#{issue} is not in the issue graph")
         if states.get(issue, {}).get("claim_id") != args.claim_id:
             raise ValueError(f"#{issue}: provide the current --claim-id before changing the issue state")
+        if args.depends_on is not None:
+            add_edge(rows, args.issue, args.depends_on, args.evidence)
         if args.state == "pending":
             states.pop(issue, None)
         else:
             states[issue] = {"state": args.state, "evidence": args.evidence}
-        result = schedule(document)
+        result = plan()
         write_json(path, document)
         return result
+
+
+def batch_limit(value):
+    if value == "none":
+        return None
+    if not value.isdigit() or int(value) <= 0:
+        raise argparse.ArgumentTypeError("use a positive number or none")
+    return int(value)
 
 
 def main(argv):
@@ -153,7 +192,10 @@ def main(argv):
     parser.add_argument("command", choices=("read", "claim", "record", "link"))
     parser.add_argument("--file", type=Path, required=True)
     parser.add_argument("--issue", type=int)
-    parser.add_argument("--depends-on", type=int, help="link: the issue that --issue must wait for")
+    parser.add_argument("--depends-on", type=int,
+                        help="link, or record --state pending: the issue that --issue must wait for")
+    parser.add_argument("--batch", type=batch_limit, default=1,
+                        help="most issues running at once, or none for no limit (default 1); claim and next follow it")
     parser.add_argument("--state", choices=("pending", "blocked", "done"))
     parser.add_argument("--evidence")
     parser.add_argument("--owner", help="claim: Foreman session identifier")
@@ -163,8 +205,8 @@ def main(argv):
     if args.command == "record":
         if not (args.issue and args.state and text(args.evidence)):
             parser.error("record needs --issue, --state and --evidence")
-        if args.depends_on is not None:
-            parser.error("--depends-on is only for link")
+        if args.depends_on is not None and args.state != "pending":
+            parser.error("record takes --depends-on only with --state pending")
     elif args.command == "link":
         if not (args.issue and args.depends_on and text(args.evidence)):
             parser.error("link needs --issue, --depends-on and --evidence")
@@ -181,7 +223,11 @@ def main(argv):
         parser.error("--owner and --reclaim are only for claim")
     path = args.file.expanduser().resolve()
     try:
-        result = schedule(read_json(path)) if args.command == "read" else update(path, args)
+        if args.command == "read":
+            document = read_json(path)
+            result = schedule(document, args.batch, running(document.get("repo")))
+        else:
+            result = update(path, args)
     except (OSError, ValueError) as error:
         print(f"issue_graph.py: {path}: {error}", file=sys.stderr)
         return 2
