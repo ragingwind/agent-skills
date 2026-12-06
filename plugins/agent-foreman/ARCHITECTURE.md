@@ -141,6 +141,11 @@ agent kinds and use the same skill names with either kind.
 A level stores only what differs from the level below. The package ships the
 standard values.
 
+Two repositories whose names differ only in where `-` and `/` fall, such as
+`acme-core/api` and `acme/core-api`, map to one `<owner>-<repo>` folder. The
+folder belongs to the repository its `project.json` names, and every script
+refuses the other one.
+
 ## 4. Models
 
 - **Providers.** `providers.json` lists each provider (Anthropic, Codex's

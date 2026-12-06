@@ -171,7 +171,19 @@ def cache_dir():
 
 
 def project_dir(repo):
-    return os.path.join(state_dir(), "projects", repo.replace("/", "-"))
+    """The project's state folder. `owner/name` becomes `owner-name`, so two
+    names can share one folder (acme-core/api and acme/core-api); the folder
+    belongs to the repository its settings name, and the other is refused."""
+    path = os.path.join(state_dir(), "projects", repo.replace("/", "-"))
+    try:
+        with open(os.path.join(path, "project.json"), encoding="utf-8") as f:
+            owner = json.load(f).get("repo")
+    except (OSError, ValueError, AttributeError):
+        owner = None
+    if isinstance(owner, str) and owner != repo:
+        raise SystemExit(f"agent-foreman: {repo} maps to the state folder {path}, which belongs to {owner}; "
+                         "two repositories whose names differ only in where '-' and '/' fall cannot share one Foreman")
+    return path
 
 
 def project_path(repo):

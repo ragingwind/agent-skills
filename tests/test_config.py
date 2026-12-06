@@ -473,6 +473,24 @@ class Tiers(unittest.TestCase):
         self.assertEqual(run("config.py", "tier").returncode, 2)
 
 
+class SharedStateFolder(unittest.TestCase):
+    """acme-core/api and acme/core-api map to one state folder; it belongs to the one its settings name."""
+
+    def test_the_other_repository_is_refused(self):
+        home = TempHome()
+        self.addCleanup(home.close)
+        home.write("state/agent-foreman/projects/acme-core-api/project.json", {"repo": "acme-core/api"})
+        added = run("work.py", "add", "--project", "acme-core/api", "--id", "42", "--kind", "issue")
+        self.assertEqual(added.returncode, 0, added.stderr)
+        for command in (("work.py", "read", "--project", "acme/core-api"),
+                        ("config.py", "show", "--project", "acme/core-api")):
+            r = run(*command)
+            self.assertEqual(r.returncode, 1, command)
+            self.assertIn("which belongs to acme-core/api", r.stderr)
+            self.assertNotIn("42", r.stdout)
+        self.assertIn("42", run("work.py", "read", "--project", "acme-core/api").stdout)
+
+
 class Save(unittest.TestCase):
     def setUp(self):
         self.home = TempHome()
