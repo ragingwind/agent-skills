@@ -109,7 +109,7 @@ foreman session. This session keeps the old path.
 | `scripts/launch.py` | Starts one agent from a profile; run it from the bundle |
 | `scripts/status.py` | Find task folders, read timings and free disk, and wait for actionable status alerts |
 | `scripts/pr_wait.py` | Wait in the background until one pull request merges, closes or changes head |
-| `scripts/log.py` | The project's log: `add`, `tail`, and the interval between `status-report` events |
+| `scripts/log.py` | The project's log: `add`, `tail`, the interval between `status-report` events, `deferred` (writes `reviews/deferred.md`), and `compare` (checks plan-check, merge-gate and deferrals against the log) |
 | `scripts/retro.py` | `facts`: what the project's finished tasks show (steps gone back to, minutes, findings, gate blocks, stops, stalls), for the retro |
 | `scripts/transcript.py` | A session's last answers, whole |
 | `scripts/remote.py` | A command on a machine, inside its login shell |
@@ -157,8 +157,9 @@ foreman session. This session keeps the old path.
 - **Round**: the build session's pass. 1 at first; each time the
   verification session sends the task back, the next one.
 - **Memory**: what only this project has, such as its merge method, tag
-  format, docs steps and recurring review findings. The foreman reads and
-  writes `memory.md`; no script does.
+  format, docs steps and recurring review findings. The foreman reads
+  `memory.md` and changes it only in Setup and Retro, with the person; no
+  script does.
 
 ## Terminal operations
 
@@ -639,7 +640,7 @@ value.
 | blocked | a dialog on screen | A permission prompt goes to the person with the agent and the command; never answer it. A trust question: the adapter page. A question dialog is closed only when the person already answered it |
 | stalled | The task watcher returns a stall alert for its last recorded step update | Check the named step and role. Inspect its evidence before deciding whether it can continue |
 | exited | the backend no longer lists the agent and its task row is active | Renames the tab with the `exited` label and tells the person; with their yes, starts it again as "Resume" says |
-| merged | `gh` shows the pull request merged, or its `pr_wait.py` wait returns `merged` | First check your log: `log.py tail --project <repo> --event merge-gate --task <task>`. When it holds no passing `merge-gate` event at the merged head, and the person did not merge a high task, the merge did not pass the gate. In that case, tell the person first. Then do the cleanup, in every case |
+| merged | `gh` shows the pull request merged, or its `pr_wait.py` wait returns `merged` | First run `log.py compare merge-gate --project <repo> --task <task> --head <merged head>`. Exit 1 means no passing `merge-gate` event names that head: unless the person merged a high task, the merge did not pass the gate, so tell the person first. Then do the cleanup, in every case |
 | all-ready | every task is at a stop point and no agent works | Print the work overview once, then check less often: one-shot checks, the first after `ops.backoff.first_hours`, each next `ops.backoff.factor` times as far; back to the timer when work moves |
 
 ### Talk with the agents
@@ -778,8 +779,11 @@ blocking findings, stop and ask the person about those findings.
 
 ### Merge gate
 
-When a review cites an approved deferral, confirm that the decision in
-`reviews/deferred.md` matches your decision log before accepting the verdict.
+When a review cites an approved deferral, run `log.py compare deferral
+--project <repo> --task <task> --file -` with the task machine's
+`reviews/deferred.md` on stdin before accepting the verdict. Exit 1 means
+the file differs from your `deferral` events: write it again from `log.py
+deferred` and tell the person.
 
 Run the gate again, every check included, in the lead's clone on its
 machine:
@@ -821,12 +825,12 @@ merge gate with `--skip command` and log the person's words. Do not run the
 whole suite again yourself: each run is another full build on the machine's
 disk.
 
-When the task's loop has `plan-check`, compare two lines before the merge:
-the last `plan-check` `end` line in the task folder's `status.jsonl`, and
-your last `plan-check` event (`log.py tail --project <repo> --event
-plan-check --task <task> -n 1`). Both must say `go` for the same round.
-When they differ, or your log has no such event, the lead went on to build
-without your plan-check: tell the person, and merge nothing.
+When the task's loop has `plan-check`, run `log.py compare plan-check
+--project <repo> --task <task> --file -` with the task folder's
+`status.jsonl` on stdin before the merge. It passes when the last
+`plan-check` `end` line there and your last `plan-check` event both say
+`go` for the same round. Exit 1 means the lead went on to build without
+your plan-check: tell the person, and merge nothing.
 
 Exit 0: before you merge, log the pass: `log.py add --project <repo> --event
 merge-gate --task <task> --data '{"head": "<head SHA>", "pass": true,
@@ -859,20 +863,16 @@ staging handoff** after the gate passes and before the PR is merged.
 
 First record the item `done` with the merged PR URL and merge commit as
 evidence (`work.py record --claim-id <its claim ID>`), or `verifying` for
-after-merge QA ("Sequence issues from a work guide"). The output has the
-same fields as `read`. Tell the person which `ready` items depended on the
-merged one, and claim the next ones up to `ops.batch`.
+after-merge QA ("Sequence issues from a work guide"); `clone.py` refuses to
+archive an active item. The output has the same fields as `read`. Tell the
+person which `ready` items depended on the merged one, and claim the next
+ones up to `ops.batch`.
 
-Then run `ops.after_merge` in order. Use **Terminal operations** to exit agents
-and close their task tabs. Use `clone.py archive`, then `clone.py remove`,
-for the task folder and clones.
-The branch is deleted last:
-the lead's clone holds the branch's commits, and `clone.py remove` refuses a
-clone whose commits are on no remote. Then run the project's own steps from
-its memory (tags, docs). Then read
-the task's facts: `retro.py facts --project <repo> --task <task>`. Tell the
-person, in one line, what was out of the ordinary: a step the task went back
-to, a stall, a gate block, a stop. The retro reads these facts again.
+Then run `ops.after_merge` in order (`config.py show --project <repo>`): it
+is the whole cleanup, and its last step logs the `cleanup` event that
+`work.py check` looks for. Use **Terminal operations** for the agent and tab
+steps. Write nothing into `memory.md` here; a finding that recurs goes to
+the next **Retro**.
 
 ### Stop a task
 
@@ -980,9 +980,11 @@ of a decision, never the way to ask for it.
 3. **Before asking**: handle every waiting event and start every waiter,
    because an open question holds the checks until the person answers.
 4. **Relay**: send each answer to its lead in the person's own words and
-   scope, and log it. For an approved `should-fix` deferral, write the
-   decision in `reviews/deferred.md` on the task machine as `loop.md`
-   describes. The lead records other decisions on the issue.
+   scope, and log it. For an approved `should-fix` deferral, log it as
+   `log.py add --event deferral --task <task> --data '{"answer": "<saved
+   answer file>", "finding": "<the finding>", "reason": "<the person's
+   reason>"}'`, then write `reviews/deferred.md` on the task machine from
+   `log.py deferred --project <repo> --task <task>`. The lead records other decisions on the issue.
 
 ## Change a setting
 
@@ -1013,8 +1015,9 @@ sets the `run` fields (`machine`, `clone`, `task_folder`, `base`, `pr`,
 `gate_hash`) of an active item and the notes `waits_on` and `next_action`;
 `null` clears one. `check` exits 1 with a list when work runs off the DAG: a
 lead outside the record, an item started before its dependencies were done,
-a ready item left unclaimed with room in the batch, or, with `--gh`, an
-active item whose pull request merged. Fix each with the command it names.
+a ready item left unclaimed with room in the batch, a finished item whose
+lead ran but whose cleanup was never logged, or, with `--gh`, an active
+item whose pull request merged. Fix each with the command it names.
 Run it on Preflight, on each `pr_wait.py` result, when a task stops, and on
 the check timer where the project has one.
 

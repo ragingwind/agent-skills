@@ -6,10 +6,26 @@ Usage:
   log.py add --project OWNER/REPO --event EVENT [--task TASK] [--text TEXT] [--data JSON]
   log.py tail --project OWNER/REPO [-n N] [--event EVENT] [--task TASK]
   log.py pending-testers --project OWNER/REPO [--task TASK]
+  log.py deferred --project OWNER/REPO --task TASK
+  log.py compare plan-check --project OWNER/REPO --task TASK --file STATUS.jsonl|-
+  log.py compare merge-gate --project OWNER/REPO --task TASK --head SHA
+  log.py compare deferral --project OWNER/REPO --task TASK --file DEFERRED.md|-
+
+`deferred` prints the task's approved should-fix deferrals from its
+`deferral` events ({"answer", "finding", "reason"}) as `reviews/deferred.md`
+holds them; the log is their record and the file is written from it.
+
+`compare` checks a record the lead can write against this log, which it
+cannot. It prints {"check", "ok", "reason"} and exits 1 on a mismatch:
+  plan-check  the last plan-check `end` line in the task's status.jsonl and
+              the last plan-check event both say `go` for the same round
+  merge-gate  a passing merge-gate event names the merged head
+  deferral    reviews/deferred.md is what `deferred` prints
 
 Events are free words such as `brief`, `launch`, `prompt`, `report`,
 `decision`, `difficulty`, `gate`, `merge`, `cleanup`, `stall`. Put no secret
-value in --text or --data. Exit code 2 = bad arguments.
+value in --text or --data. Exit code 2 = bad arguments
+or an unreadable file.
 """
 import argparse
 import fcntl
@@ -115,16 +131,60 @@ def pending_testers(repo, task=None):
     return [entry for entry in handoffs.values() if entry["state"] != "complete"]
 
 
+def deferred(repo, task):
+    entries = []
+    for row in project_events(repo, "deferral", task):
+        data = row.get("data") if isinstance(row.get("data"), dict) else {}
+        entries.append(f"## {data.get('finding', '')}\n\n- Answer: {data.get('answer', '')}\n"
+                       f"- Approved: {row.get('time', '')}\n- Reason: {data.get('reason', '')}\n")
+    return "# Approved should-fix deferrals\n" + "".join("\n" + e for e in entries)
+
+
+def compare(repo, task, check, text=None, head=None):
+    """(ok, reason) for one record the lead can write, against this log."""
+    if check == "merge-gate":
+        passed = [r for r in project_events(repo, "merge-gate", task)
+                  if isinstance(r.get("data"), dict) and r["data"].get("pass") is True and r["data"].get("head") == head]
+        return (True, f"merge-gate passed at {head}") if passed else (
+            False, f"no passing merge-gate event at {head}: the merge did not pass your gate")
+    if check == "deferral":
+        expected = deferred(repo, task)
+        return (True, "reviews/deferred.md matches the deferral events") if text.strip() == expected.strip() else (
+            False, "reviews/deferred.md differs from your deferral events (log.py deferred)")
+    lines = []
+    for raw in text.splitlines():
+        try:
+            row = json.loads(raw)
+        except ValueError:
+            continue
+        if isinstance(row, dict) and row.get("step") == "plan-check" and row.get("event") == "end":
+            lines.append(row)
+    logged = [r.get("data") for r in project_events(repo, "plan-check", task) if isinstance(r.get("data"), dict)]
+    if not lines or not logged:
+        return False, ("status.jsonl has no plan-check end line" if not lines
+                       else "your log has no plan-check event: the lead went on without your plan-check")
+    status, mine = lines[-1], logged[-1]
+    if (status.get("outcome"), status.get("round")) != ("go", mine.get("round")) or mine.get("outcome") != "go":
+        return False, (f"status.jsonl says {status.get('outcome')} for round {status.get('round')}, your log says "
+                       f"{mine.get('outcome')} for round {mine.get('round')}")
+    return True, f"plan-check go for round {mine.get('round')} in both"
+
+
 def main(argv):
     ap = argparse.ArgumentParser(prog="log.py", description="agent-foreman project log")
-    ap.add_argument("command", choices=["add", "tail", "pending-testers"])
+    ap.add_argument("command", choices=["add", "tail", "pending-testers", "deferred", "compare"])
+    ap.add_argument("check", nargs="?", choices=["plan-check", "merge-gate", "deferral"], help="compare: what to check")
     ap.add_argument("--project", required=True, metavar="OWNER/REPO")
     ap.add_argument("--event")
     ap.add_argument("--task", default=None)
     ap.add_argument("--text", default="")
     ap.add_argument("--data", default="{}")
     ap.add_argument("-n", type=int, default=30)
+    ap.add_argument("--file", help="compare: the task's status.jsonl or reviews/deferred.md; - reads stdin")
+    ap.add_argument("--head", help="compare merge-gate: the merged head SHA")
     args = ap.parse_args(argv)
+    if (args.check is not None) != (args.command == "compare"):
+        ap.error("compare takes plan-check, merge-gate or deferral; no other command takes one")
     if not REPO.match(args.project):
         print(f"log.py: --project must look like owner/name, not {args.project!r}", file=sys.stderr)
         return 2
@@ -139,6 +199,30 @@ def main(argv):
             return 2
         print(json.dumps(add(args.project, args.event, args.task or "", args.text, data), ensure_ascii=False))
         return 0
+    if args.command in ("deferred", "compare") and not args.task:
+        ap.error(f"{args.command} needs --task")
+    if args.command == "deferred":
+        print(deferred(args.project, args.task), end="")
+        return 0
+    if args.command == "compare":
+        if args.check == "merge-gate" and not args.head:
+            ap.error("compare merge-gate needs --head")
+        if args.check != "merge-gate" and not args.file:
+            ap.error(f"compare {args.check} needs --file")
+        text = None
+        if args.file:
+            try:
+                if args.file == "-":
+                    text = sys.stdin.read()
+                else:
+                    with open(args.file, encoding="utf-8") as f:
+                        text = f.read()
+            except OSError as e:
+                print(f"log.py: cannot read {args.file}: {e}", file=sys.stderr)
+                return 2
+        ok, reason = compare(args.project, args.task, args.check, text, args.head)
+        print(json.dumps({"check": args.check, "ok": ok, "reason": reason}, ensure_ascii=False))
+        return 0 if ok else 1
     if args.command == "pending-testers":
         print(json.dumps(pending_testers(args.project, args.task), ensure_ascii=False))
         return 0

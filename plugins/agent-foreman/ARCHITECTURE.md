@@ -411,9 +411,10 @@ verification session.
 `brief.md`) → launch → watch
 → coordinate (same-file tasks in sequence; relay the person's words as said)
 → verify-session → merge-gate → merge (high difficulty: the person) →
-cleanup (record the item done, archive, then remove) → the project's
-steps from memory (tag, docs). A review finding that recurs goes into the
-project's memory, with a proposed rule, test or hook. Each report sorts the
+cleanup (record the item done, then `ops.after_merge`: archive, remove, the
+project's steps from memory such as tags and docs). A review finding that
+recurs goes to the next retro, which proposes a rule, test or hook for the
+project's memory. Each report sorts the
 open pull requests for the person: safe to merge, needs a real review, hold,
 close.
 
@@ -622,6 +623,19 @@ Pass conditions are code, not prose (`scripts/gate.py`).
   for a clone that can push, commits that are on no remote.
 
 ## 11. Records
+
+Each fact has one record. Other places read it there or derive it, and a
+script compares a copy the lead can write against the record it cannot.
+
+| Fact | Record | Derived or compared |
+| --- | --- | --- |
+| Which work exists, its order, state, claim and where it runs | Work record (`work.json`) | Reports (`work.py read`, `show`); `work.py check` |
+| Step and round | Task journal (`status.jsonl`) | Reports (`status.py read`) |
+| Lead profile and difficulty | `loop.json` | `terminal.py resume` takes the profile from it; `triage.json` is the estimate it started from |
+| Tab, pane and session | Terminal record (`terminals/<task>.json`) | |
+| The foreman's plan-check, merge-gate pass and the person's approved deferrals | Log | `log.py compare` checks `status.jsonl`, the merged head and `reviews/deferred.md` (written by `log.py deferred`) |
+| Cleanup steps | `ops.after_merge` | SKILL.md and the manage step name it |
+| Changes to `memory.md` | Retro, with the person | |
 
 - **Task folder**, on the task's machine:
   `~/.local/state/agent-foreman/tasks/<owner>-<repo>/<task>/` (`status.py

@@ -160,6 +160,19 @@ class WorkRecord(unittest.TestCase):
         self.assertIn(("10", "pull request #7 merged but the item is still active"),
                       {(v["id"], v["problem"]) for v in json.loads(r.stdout)["violations"]})
 
+    def test_check_finds_a_finished_item_with_no_cleanup(self):
+        self.claim()
+        claim = self.claim_id("10")
+        self.call("record", "--id", "10", "--claim-id", claim, "--state", "done", "--evidence", "PR 70 merged")
+        log = lambda event: run("log.py", "add", "--project", "o/r", "--event", event, "--task", "10")
+        no_cleanup = ("10", "done after a lead ran, but the log has no cleanup")
+        problems = lambda: {(v["id"], v["problem"]) for v in json.loads(self.cli("check").stdout)["violations"]}
+        self.assertNotIn(no_cleanup, problems())  # no lead ran: done by the guide's rule
+        log("launch")
+        self.assertIn(no_cleanup, problems())
+        log("cleanup")
+        self.assertNotIn(no_cleanup, problems())
+
     def test_invalid_records_and_arguments_leave_the_file(self):
         before = self.path.read_bytes()
         data = json.loads(before)

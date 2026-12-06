@@ -217,9 +217,10 @@ fix is required, use the ordinary build and review path.
 If you propose deferring a `should-fix`, use the decision stop below.
 Give the foreman the original saved review answer, the finding's
 description and location if available, and the costs of fixing it now
-and deferring it. The foreman asks the person and records their approval
-and reason in `reviews/deferred.md` on the task machine. Each entry
-identifies the original answer and finding.
+and deferring it. The foreman asks the person, logs their approval and
+reason, and writes `reviews/deferred.md` on the task machine from that log.
+Each entry identifies the original answer and finding. Do not edit the
+file: the foreman compares it with its log.
 
 A deferral applies while the same `should-fix` and its impact still
 match that decision. The reviewer cites the decision when the finding

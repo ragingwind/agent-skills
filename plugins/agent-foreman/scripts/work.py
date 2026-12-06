@@ -353,6 +353,15 @@ def violations(doc, batch, use_gh):
         if task not in items or items[task]["state"] != "active":
             found.append({"id": task, "problem": "a lead runs outside the work record",
                           "fix": f"work.py add/adopt --id {task}, or close its terminal"})
+    from log import project_events
+    launched, cleaned = set(), set()
+    for row in project_events(doc["repo"]):
+        (launched if row.get("event") == "launch" else cleaned if row.get("event") == "cleanup" else set()).add(
+            row.get("task"))
+    for item in doc["items"]:
+        if item["state"] in ("done", "verifying") and item["id"] in launched - cleaned:
+            found.append({"id": item["id"], "problem": f"{item['state']} after a lead ran, but the log has no cleanup",
+                          "fix": "run Cleanup (ops.after_merge), which logs the cleanup event"})
     if plan["next"] is not None:
         found.append({"id": plan["next"]["id"], "problem": "ready with room in the batch, and nobody claimed it",
                       "fix": "work.py claim, or tell the person why it waits"})

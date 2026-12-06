@@ -393,7 +393,7 @@
       {
         "id": "cleanup",
         "actor": "foreman",
-        "does": "Record the item done in the work record (work.py record), then run ops.after_merge in order: stop the agents and close the tab, archive the task folder, remove the clones and the folder, then delete the remote branch, and check the disk; then the project's own steps from its memory. When a review finding recurs, write it into the project's memory and propose a rule, a test or a hook.",
+        "does": "Record the item done in the work record (work.py record), then run ops.after_merge in order (config.py show).",
         "skills": [],
         "next": {
           "done": "stop"
@@ -462,9 +462,11 @@
       "Close the task's tab.",
       "Archive the task folder to the foreman's project folder: `clone.py archive --project <repo> --task <task> --machine <label>`.",
       "Remove the task's clones and its task folder: `clone.py remove --project <repo> --task <task> --machine <label>`; a refusal names what would be lost, which goes to the person.",
-      "Delete the pull request's branch on the remote when the merge left it: `gh api -X DELETE repos/<repo>/git/refs/heads/<branch>`.",
+      "Delete the pull request's branch on the remote when the merge left it: `gh api -X DELETE repos/<repo>/git/refs/heads/<branch>`. This comes after the remove: the lead's clone holds the branch's commits, and `clone.py remove` refuses a clone whose commits are on no remote.",
       "Remove the task's containers and build directories on its machine.",
       "Check `df -h ~` on the task's machine and tell the person when it is under `ops.disk_min_free_gb`.",
+      "Run the project's own after-merge steps from its memory (tags, docs).",
+      "Read `retro.py facts --project <repo> --task <task>` and tell the person, in one line, what was out of the ordinary: a step the task went back to, a stall, a gate block, a stop.",
       "Log the cleanup event."
     ]
   }

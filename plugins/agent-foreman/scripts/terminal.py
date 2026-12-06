@@ -134,6 +134,20 @@ async def wait_result(ref, until, timeout, after=None):
         await asyncio.gather(*jobs, return_exceptions=True)
 
 
+def task_lead(ref):
+    """The lead's profile from the task's loop.json, which a profile switch rewrites."""
+    command = ["cat", ref["task_dir"] + "/loop.json"]
+    proc = subprocess.run(remote_argv(ref["ssh_target"], command) if ref.get("ssh_target") else command,
+                          capture_output=True, text=True)
+    try:
+        lead = json.loads(proc.stdout)["lead_profile"] if proc.returncode == 0 else None
+    except (ValueError, KeyError, TypeError):
+        lead = None
+    if not isinstance(lead, str):
+        raise ValueError(f"cannot read lead_profile from {ref['task_dir']}/loop.json")
+    return lead
+
+
 def launch(path, args, cfg, old):
     if old and old["state"] != "closed":
         raise ValueError("terminal already recorded; inspect or close it before starting another")
@@ -143,6 +157,14 @@ def launch(path, args, cfg, old):
         ref = dict(old)
         for key in ("cursor", "generation", "previous_turn", "trust_attempted", "workspace", "tab", "pane", "terminal_id"):
             ref.pop(key, None)
+        lead = task_lead(ref)
+        if lead not in cfg["profiles"]:
+            raise ValueError(f"loop.json names {lead}, which is not a launch profile")
+        kind = adapters.kind_of(cfg["profiles"][lead])
+        if kind != ref["kind"]:
+            raise ValueError(f"the lead moved to {lead}, a {kind} profile; the saved {ref['kind']} session "
+                             "cannot resume there, so start a new lead")
+        ref["profile"] = lead
     else:
         machine = args.machine
         policy = config.terminal_settings(cfg, machine=machine)

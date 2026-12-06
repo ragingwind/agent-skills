@@ -33,6 +33,10 @@ class Terminal(unittest.TestCase):
                            "--task-dir", str(self.folder), "--cwd", str(root), "--profile", "sonnet"]
         self.ref = self.call("start", *self.start_args)
         self.launch = self.ref["launch_id"]
+        self.lead("sonnet")
+
+    def lead(self, profile):
+        (self.folder / "loop.json").write_text(json.dumps({"lead_profile": profile}))
 
     def call(self, op, *args, expected=0):
         out = io.StringIO()
@@ -87,6 +91,16 @@ class Terminal(unittest.TestCase):
         self.assertEqual(resumed["server"], self.ref["server"])
         self.assertEqual(resumed["session_id"], self.ref["session_id"])
         self.assertNotEqual(resumed["launch_id"], self.launch)
+
+    def test_resume_follows_the_lead_profile_in_loop_json(self):
+        self.call("close")
+        self.lead("opus")  # a profile switch rewrote loop.json
+        self.assertEqual(self.call("resume")["profile"], "opus")
+        self.call("close")
+        self.lead("ghost")
+        self.assertIn("not a launch profile", self.call("resume", expected=2))
+        (self.folder / "loop.json").unlink()
+        self.assertIn("cannot read lead_profile", self.call("resume", expected=2))
 
     def test_start_records_the_selected_machine_backend_and_ssh_target(self):
         self.call("close")
