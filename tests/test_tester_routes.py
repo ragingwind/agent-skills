@@ -102,6 +102,17 @@ class TesterRoutes(unittest.TestCase):
         self.assertTrue(check(git("rev-parse", "HEAD"))["pass"])
         self.assertEqual(counter.read_text().splitlines(), ["ran", "ran"])
 
+    def test_a_retargeted_pull_request_needs_triage_again(self):
+        after = self.render(self.estimate("--qa-timing", "after-merge"))
+        target = self.checks(after)["target"]
+        self.assertEqual(target, {"check": "target", "base": "main"})
+        g = {"repo": "o/r", "pr": 7, "checks": [target]}
+        self.assertTrue(gate.evaluate(pr(), g)["pass"])  # still on main
+        report = gate.evaluate(pr(baseRefName="release"), g)  # the staging-only route no longer holds
+        self.assertEqual(report["blocked"], ["target"])
+        self.assertIn("targets release, but the task was triaged and briefed for main", report["checks"][0]["evidence"])
+        self.assertIn("target check 1 needs base", gate.validate_gate({"repo": "o/r", "checks": [{"check": "target"}]})[0])
+
     def test_plan_check_keeps_the_after_merge_route(self):
         after = self.render(self.estimate("--plan-check", "--qa-timing", "after-merge"))
         self.assertEqual(after["triage"]["mode"], "pane")

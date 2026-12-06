@@ -38,6 +38,9 @@ a changed gate file blocks. The `loop-file` check does the same for
 
 Checks (each may say "severity": "warn" to report without blocking):
   pr-open         the pull request exists and is open
+  target          the pull request targets "base", the branch the task was
+                  triaged and briefed for; a retargeted pull request needs
+                  triage and a rebrief, which writes a new gate
   loop-file       the task folder's loop.json has the "sha256" in the check
   steps           the task folder's status.jsonl has an `end` line for each
                   step in "ids" (status.py note)
@@ -610,6 +613,14 @@ def check_qa_handoff(pr, spec, ctx):
     return True, "How to test records the current head, steps, expected result and evidence"
 
 
+def check_target(pr, spec, ctx):
+    base = pr.get("baseRefName")
+    if base == spec["base"]:
+        return True, f"targets {base}"
+    return False, (f"targets {base}, but the task was triaged and briefed for {spec['base']}; "
+                   "triage it again and rebrief, which writes a new gate")
+
+
 def check_base_fresh(pr, spec, ctx):
     behind = pr.get("behind_by")
     return behind == 0, f"{behind} commit(s) behind {pr['baseRefName']}"
@@ -1090,7 +1101,7 @@ def check_command(pr, spec, ctx):
             os.unlink(script_path)
 
 
-CHECKS = {"pr-open": check_pr_open, "loop-file": check_loop_file, "steps": check_steps, "docs": check_docs,
+CHECKS = {"pr-open": check_pr_open, "target": check_target, "loop-file": check_loop_file, "steps": check_steps, "docs": check_docs,
           "ci": check_ci, "base-fresh": check_base_fresh, "verdict": check_verdict, "qa-handoff": check_qa_handoff,
           "tests-weakened": check_tests_weakened, "size": check_size, "ready": check_ready, "command": check_command}
 
@@ -1143,6 +1154,8 @@ def validate_gate(gate):
             problems.append(f"gate: verdict check {i + 1} needs a role")
         elif name == "command" and bool(spec.get("run")) == bool(spec.get("from_base")):
             problems.append(f"gate: command check {i + 1} needs run or from_base, not both")
+        elif name == "target" and not (isinstance(spec.get("base"), str) and spec["base"].strip()):
+            problems.append(f"gate: target check {i + 1} needs base, the branch the task was briefed for")
         elif name == "loop-file" and not spec.get("sha256"):
             problems.append(f"gate: loop-file check {i + 1} needs sha256")
         if isinstance(spec, dict):
@@ -1231,7 +1244,7 @@ def template(task_loop, loop_sha=None, pr=None):
     work = task_loop["work"]
     qa = task_loop.get("qa")
     last_stage = work[-1]["stage"]
-    checks = [{"check": "pr-open"}]
+    checks = [{"check": "pr-open"}, {"check": "target", "base": task_loop["base"]}]
     if loop_sha:
         checks.append({"check": "loop-file", "sha256": loop_sha})
     steps = {"check": "steps", "ids": [s["id"] for s in work if s["stage"] != last_stage]}

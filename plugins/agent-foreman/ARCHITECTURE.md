@@ -468,6 +468,10 @@ Pass conditions are code, not prose (`scripts/gate.py`).
 
 - **Checks**, each reading the task folder, git or GitHub:
   - `pr-open`: the pull request exists and is open.
+  - `target`: the pull request still targets the branch the task was
+    triaged and briefed for. The Tester route and other choices depend on
+    it, so a retargeted pull request needs triage and a rebrief, which
+    writes a new gate.
   - `loop-file`: `loop.json` still has the hash the template wrote.
   - `steps`: `status.jsonl` has an `end` line for each work step before
     finalize.
