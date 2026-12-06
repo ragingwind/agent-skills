@@ -173,6 +173,35 @@ class WorkRecord(unittest.TestCase):
         log("cleanup")
         self.assertNotIn(no_cleanup, problems())
 
+    def test_add_from_issue_links_its_depends_on_lines(self):
+        self.add("1093-console", "--issue", "1093")
+        bodies = self.home.write("bodies.json", {
+            "40": "## Scope\n- **Depends on**: #11, #1093 (the console part), #99. Its PR #77 adds a flag, after "
+                  "lablup/lablup-console#557.\n- **Depends on**: M12 Agent tools.\n",
+            "41": "- **Depends on**: nothing.\n"})
+        gh = self.home.write("bin/gh", "#!/usr/bin/env python3\nimport json, os, sys\n"
+                                       "body = json.load(open(os.environ['BODIES'])).get(sys.argv[3])\n"
+                                       "sys.exit(1) if body is None else print(body)\n")
+        Path(gh).chmod(0o755)
+        env = {"PATH": str(Path(gh).parent) + os.pathsep + os.environ["PATH"], "BODIES": bodies}
+        r = self.cli("add", "--id", "40", "--kind", "issue", "--from-issue", env=env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        found = json.loads(r.stdout)["from_issue"]
+        self.assertEqual(found, {"edges": ["11", "1093-console"], "missing": [99],
+                                 "external": ["lablup/lablup-console#557"],
+                                 "unread": ["- **Depends on**: M12 Agent tools."]})
+        item = next(i for i in json.loads(self.path.read_text())["items"] if i["id"] == "40")
+        self.assertEqual(item["depends_on"], ["11", "1093-console"])
+        self.assertTrue(item["link_evidence"]["11"].startswith("#40: - **Depends on**: #11"))
+        none = json.loads(self.cli("add", "--id", "41", "--kind", "issue", "--from-issue", env=env).stdout)
+        self.assertEqual(none["from_issue"], {"edges": [], "missing": [], "external": [], "unread": []})
+        before = self.path.read_bytes()
+        r = self.cli("add", "--id", "42", "--kind", "issue", "--from-issue", env=env)  # gh cannot read it
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("cannot read issue #42", r.stderr)
+        self.assertEqual(self.path.read_bytes(), before)
+        self.assertEqual(self.cli("add", "--id", "c", "--kind", "chore", "--from-issue").returncode, 2)
+
     def test_invalid_records_and_arguments_leave_the_file(self):
         before = self.path.read_bytes()
         data = json.loads(before)

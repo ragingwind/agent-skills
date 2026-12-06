@@ -31,6 +31,14 @@ the success path, and from the work loop's first step and from each check
 step it must reach "stop"; a step that does not run for a task passes
 straight to its success path.
 
+A step whose `does` was extracted from part of a skill keeps where it came
+from: "source": {"skill", "file" (relative to the checkout, or absolute),
+"heading" (the heading line of the extracted section), "sha256" (of that
+section only)}. `sources` with --file and --heading prints a section and
+its hash for setup to save; without them it checks every step's source on
+the machine and exits 1 when a section changed or is gone, so setup reviews
+the extraction again. A change elsewhere in the skill is not a change.
+
 A stage is a run of consecutive steps with the same "stage"; a step without
 one is a stage of its own. Tab labels, status lines and reports follow the
 stages; the rules above stay on the steps. A stage whose steps all do not
@@ -39,6 +47,7 @@ run for a task is skipped.
 Usage:
   loop.py show [--project OWNER/REPO] [--loop work|check|manage]
   loop.py skills --project OWNER/REPO --machine MACHINE
+  loop.py sources --project OWNER/REPO --machine MACHINE [--file FILE --heading HEADING]
   loop.py render --project OWNER/REPO --task N --difficulty low|mid|high (--machine MACHINE | --from-task LOOP.json)
                  [--base BRANCH] [--lead PROFILE] [--triage FILE | --chore] [--loop work|check] [--trivial]
                  [--agent KIND] [--json]
@@ -175,6 +184,12 @@ def validate_loop(loop):
                 problems.append(f"{where} says nothing it does")
             if not isinstance(s.get("skills", []), list) or not all(isinstance(x, str) for x in s.get("skills", [])):
                 problems.append(f"{where}: skills must be a list of names")
+            source = s.get("source")
+            if source is not None and not (
+                    isinstance(source, dict) and all(isinstance(source.get(k), str) and source[k].strip()
+                                                     for k in ("skill", "file", "heading"))
+                    and re.fullmatch(r"[0-9a-f]{64}", str(source.get("sha256", "")))):
+                problems.append(f"{where}: source needs skill, file, heading and a sha256 of that section")
             records = s.get("records", [])
             if not isinstance(records, list) or any(r not in RECORDS for r in records):
                 problems.append(f"{where}: records must be a list of known checks ({', '.join(RECORDS)})")
@@ -409,6 +424,60 @@ def shell_path(path):
     if path == "~" or path.startswith("~/"):
         return '"$HOME"' + shlex.quote(path[1:])
     return shlex.quote(path)
+
+
+def section(text, heading):
+    """The lines from `heading` to the next heading of its level or higher,
+    outside code fences, or None when the heading is not there."""
+    lines, out, level, fenced = text.splitlines(), None, 0, False
+    for line in lines:
+        if line.lstrip().startswith("```"):
+            fenced = not fenced
+        mark = re.match(r"(#+)\s", line) if not fenced else None
+        if out is None:
+            if mark and line.strip() == heading.strip():
+                out, level = [line], len(mark.group(1))
+            continue
+        if mark and len(mark.group(1)) <= level:
+            break
+        out.append(line)
+    return None if out is None else "\n".join(out).strip() + "\n"
+
+
+def section_hash(text):
+    import hashlib
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def read_source(label, checkout, file, saved=None):
+    """A skill file's text on a machine, or None when it is not there."""
+    if label == "local":
+        path = os.path.join(os.path.expanduser(checkout), os.path.expanduser(file))
+        try:
+            with open(path, encoding="utf-8") as f:
+                return f.read()
+        except OSError:
+            return None
+    from config import machine_target, project_machines
+    target = machine_target(project_machines() if saved is None else saved, label)
+    where = shell_path(file) if file.startswith(("/", "~")) else shell_path(checkout) + "/" + shlex.quote(file)
+    out = subprocess.run(["ssh", "-o", "BatchMode=yes", target, "cat " + where], capture_output=True, text=True)
+    return out.stdout if out.returncode == 0 else None
+
+
+def check_sources(loop, label, checkout, saved=None):
+    found = []
+    for which in LOOPS:
+        for step in loop.get(which, []):
+            source = step.get("source") if isinstance(step, dict) else None
+            if not isinstance(source, dict):
+                continue
+            text = read_source(label, checkout, source["file"], saved)
+            part = None if text is None else section(text, source["heading"])
+            state = ("missing" if part is None else "same" if section_hash(part) == source["sha256"] else "changed")
+            found.append({"loop": which, "step": step["id"], "skill": source["skill"], "file": source["file"],
+                          "heading": source["heading"], "state": state})
+    return found
 
 
 def project_skill_names(label, path, saved=None):
@@ -902,7 +971,9 @@ def post_cli(args):
 
 def _cli(argv):
     ap = argparse.ArgumentParser(prog="loop.py", description="agent-foreman loops")
-    ap.add_argument("command", choices=["show", "skills", "render", "prompt", "post"])
+    ap.add_argument("command", choices=["show", "skills", "sources", "render", "prompt", "post"])
+    ap.add_argument("--file", help="sources: a skill file, relative to the checkout or absolute")
+    ap.add_argument("--heading", help="sources: the heading line of the section to extract")
     ap.add_argument("--project", metavar="OWNER/REPO")
     ap.add_argument("--loop", default="work", choices=LOOPS)
     ap.add_argument("--machine")
@@ -945,6 +1016,8 @@ def _cli(argv):
         ap.error("--from-task is only for render")
     if (args.triage or args.chore) and args.command != "render":
         ap.error("--triage and --chore are only for render")
+    if (args.file or args.heading) and (args.command != "sources" or not (args.file and args.heading)):
+        ap.error("--file and --heading go together, and only with sources")
     if args.triage and args.chore:
         ap.error("--chore is for work with no triage; pass one of --triage and --chore")
     saved_triage = None
@@ -995,6 +1068,25 @@ def _cli(argv):
             print(f"| {stage_of(s)} | {s['id']} | {s['actor']} | {instructions} | "
                   f"{', '.join(s.get('skills', [])) or '-'} | {nxt} | {' | '.join(cells)} |")
         return 0
+
+    if args.command == "sources":
+        machines = cfg.get("machines", {})
+        if not (args.project and args.machine in machines):
+            print("loop.py: sources needs --project and one of its --machine labels", file=sys.stderr)
+            return 2
+        saved = None if args.machine == "local" else project_machines(cfg=cfg, machine=args.machine)
+        if args.file:
+            text = read_source(args.machine, machines[args.machine], args.file, saved)
+            part = None if text is None else section(text, args.heading)
+            if part is None:
+                print(f"loop.py: {args.file} has no section {args.heading!r} on {args.machine}", file=sys.stderr)
+                return 1
+            print(json.dumps({"file": args.file, "heading": args.heading, "sha256": section_hash(part), "text": part},
+                             ensure_ascii=False, indent=2))
+            return 0
+        found = check_sources(cfg["loop"], args.machine, machines[args.machine], saved)
+        print(json.dumps({"sources": found}, ensure_ascii=False, indent=2))
+        return 1 if any(f["state"] != "same" for f in found) else 0
 
     if not args.from_task:
         if not (args.project and args.machine):

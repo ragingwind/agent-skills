@@ -5,7 +5,7 @@ order, its state and where it runs, in one file with one writer.
   work.py read     --project R [--batch N|none]
   work.py show     --project R
   work.py add      --project R --id ID --kind issue|chore [--issue N ...] [--milestone M]
-                   [--depends-on ID ... --evidence TEXT] [--guide G] [--priority M ...]
+                   [--depends-on ID ... --evidence TEXT] [--from-issue] [--guide G] [--priority M ...]
   work.py link     --project R --id ID --depends-on ID --evidence TEXT
   work.py claim    --project R --owner SESSION [--batch N|none] [--id ID] [--reclaim CLAIM_ID]
   work.py adopt    --project R --id ID --owner SESSION --evidence TEXT
@@ -21,6 +21,12 @@ work with no issue of its own (`chore`). `depends_on` names item ids.
 States: pending (not started; ready when its dependencies are done),
 active (claimed; `run` says where it runs), verifying (merged, waiting on
 after-merge QA), blocked (stood down, with what must change), done.
+
+`add --from-issue` reads each of the item's issues on GitHub and links the
+items its "Depends on" lines name (`- **Depends on**: #12, #14 (why).`),
+with the line as evidence. It skips `PR #N`, reports `owner/repo#N` as
+`external`, a number with no item as `missing`, and a line with no number
+other than "nothing" as `unread`, for the foreman to settle.
 
 Facts kept elsewhere are not stored: step, round and stops (the task's
 status.jsonl), profile, pane and session (the terminal record), difficulty
@@ -221,7 +227,36 @@ def clear(item, *fields):
 
 # ---- commands ----
 
+DEPENDS = re.compile(r"depends\s+on\b[\s*:_-]*(.*)", re.IGNORECASE)
+EXTERNAL = re.compile(r"\b([\w.-]+/[\w.-]+#\d+)")
+PULL = re.compile(r"\b(?:PR|pull request)\s*#\d+", re.IGNORECASE)
+
+
+def depends_on(body):
+    """[(line, [issue numbers], [external refs])] from an issue body's "Depends on" lines."""
+    found = []
+    for line in (body or "").splitlines():
+        m = DEPENDS.search(line)
+        if not m:
+            continue
+        rest = m.group(1)
+        external = EXTERNAL.findall(rest)
+        rest = PULL.sub("", EXTERNAL.sub("", rest))
+        found.append((line.strip(), [int(n) for n in re.findall(r"(?<![\w/])#(\d+)", rest)], external))
+    return found
+
+
+def issue_body(repo, number):
+    out = subprocess.run(["gh", "issue", "view", str(number), "--repo", repo, "--json", "body", "--jq", ".body"],
+                         capture_output=True, text=True)
+    if out.returncode != 0:
+        raise ValueError(f"cannot read issue #{number}: {out.stderr.strip() or 'gh failed'}")
+    return out.stdout
+
+
 def cmd_add(args):
+    issues = args.issue or ([int(args.id)] if args.kind == "issue" and args.id.isdigit() else [])
+    bodies = {n: issue_body(args.project, n) for n in issues} if args.from_issue else {}
     with Locked(args.project) as rec:
         doc = rec.doc
         if args.guide:
@@ -230,13 +265,27 @@ def cmd_add(args):
             doc["priority_milestones"] = args.priority
         if any(item["id"] == args.id for item in doc["items"]):
             raise ValueError(f"{args.id} is already in the work record")
-        issues = args.issue or ([int(args.id)] if args.kind == "issue" and args.id.isdigit() else [])
         item = {"id": args.id, "kind": args.kind, "issues": issues, "milestone": args.milestone,
                 "depends_on": [], "state": "pending"}
         doc["items"].append(item)
         for prerequisite in args.depends_on or ():
             add_edge(doc, args.id, prerequisite, args.evidence)
-        return rec.save()
+        found = {"edges": [], "missing": [], "external": [], "unread": []}
+        for number, body in bodies.items():
+            for line, refs, external in depends_on(body):
+                found["external"] += external
+                if not refs and not external and not re.search(r"\bnothing\b", line, re.IGNORECASE):
+                    found["unread"].append(line)
+                for ref in refs:
+                    targets = [i["id"] for i in doc["items"] if i["id"] != args.id
+                               and (i["id"] == str(ref) or ref in i.get("issues", []))]
+                    if not targets and ref not in found["missing"]:
+                        found["missing"].append(ref)
+                    for target in targets:
+                        if add_edge(doc, args.id, target, f"#{number}: {line}"):
+                            found["edges"].append(target)
+        result = rec.save()
+        return {**result, "from_issue": found} if args.from_issue else result
 
 
 def cmd_link(args):
@@ -535,14 +584,14 @@ NEEDS = {
 }
 ALLOWED = {
     "read": {"batch"}, "show": set(), "check": {"batch", "gh"}, "migrate": {"resolve", "write"},
-    "add": {"id", "kind", "issue", "milestone", "depends_on", "evidence", "guide", "priority"},
+    "add": {"id", "kind", "issue", "milestone", "depends_on", "evidence", "guide", "priority", "from_issue"},
     "link": {"id", "depends_on", "evidence"}, "claim": {"owner", "batch", "id", "reclaim"},
     "adopt": {"id", "owner", "evidence"}, "update": {"id", "claim_id", "data"},
     "record": {"id", "state", "evidence", "claim_id", "depends_on"},
 }
 OPTIONS = ("id", "kind", "issue", "milestone", "depends_on", "evidence", "guide", "priority", "owner", "batch",
-           "reclaim", "claim_id", "data", "state", "gh", "resolve", "write")
-DEFAULTS = {"batch": 1, "gh": False, "write": False}
+           "reclaim", "claim_id", "data", "state", "gh", "resolve", "write", "from_issue")
+DEFAULTS = {"batch": 1, "gh": False, "write": False, "from_issue": False}
 
 
 def main(argv):
@@ -555,6 +604,7 @@ def main(argv):
     ap.add_argument("--milestone")
     ap.add_argument("--depends-on", action="append")
     ap.add_argument("--evidence")
+    ap.add_argument("--from-issue", action="store_true", help="add: link what the issues' Depends on lines name")
     ap.add_argument("--guide")
     ap.add_argument("--priority", action="append", help="add: a priority milestone, in order")
     ap.add_argument("--owner", help="the Foreman session")
@@ -586,6 +636,8 @@ def main(argv):
         ap.error("record takes --depends-on only with --state pending")
     if args.command == "add" and args.kind == "issue" and not args.issue and not args.id.isdigit():
         ap.error("an issue item whose id is not its issue number needs --issue")
+    if args.from_issue and args.kind != "issue":
+        ap.error("--from-issue reads an issue; a chore has none")
     path = work_path(args.project)
     code = 0
     try:

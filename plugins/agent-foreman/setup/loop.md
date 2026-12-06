@@ -77,6 +77,13 @@ with `loop.py show` for work and check and read the warnings from
 the preview. If an entry has no clear target in the current loop, surface it
 and let the person choose where it belongs before saving.
 
+For an existing project, also run `loop.py sources --project <repo>
+--machine <label>`. A `changed` or `missing` source means the section a
+step was extracted from has changed: read it again and redo that step's
+extraction ("Dependency planners"). Offer to fit the project's dependency
+planners again when its settings predate them: a planner left unbound, or
+bound only to `implementation-graph`.
+
 ## 2. Fit each step
 
 Do this always, also when no one asked for it. For each step of `work` and
@@ -113,6 +120,40 @@ breakdown in `plan.md`. Bind the approved skill to `implementation-graph`
 so it runs only on tasks that triage marks as large or complex. When no
 skill fits, keep the built-in instructions for `implementation-graph.json`.
 
+### Dependency planners
+
+Every task is an item in the work record, and Register reads each issue's
+"Depends on" lines (`work.py add --from-issue`). That is the default source
+of dependencies; a skill only adds to it. Look for the project's planning
+or DAG skills at two levels: issue level (orders an epic's sub-issues,
+splits issues) and task level (breaks one task into work items). Read each
+in full and show the person, part by part, what fits and what conflicts:
+
+| Part | Fits | Conflicts |
+| --- | --- | --- |
+| Dependency analysis, ordering, splitting | yes | |
+| Its own runner, waves or batches | | The foreman starts every lead (`ops.batch`) |
+| Worktrees, a checkout on the default branch | | Each agent works in its own clone |
+| Merging | | The foreman merges after the gate |
+| Its own reviewers or testers | | An overlap ("3. Overlaps") |
+
+- **Fully compatible, issue level**: bind it to the manage `register` step.
+  Its `does` tells the foreman to turn the skill's result into `work.py add`
+  (one item per issue) and `work.py link` (one edge per dependency, with
+  the skill's reason as evidence).
+- **Task level**: bind it to `implementation-graph`, as above.
+- **Partly compatible**: with the person's approval, extract the part that
+  fits into that step's `does` at the project scope, and bind nothing.
+  Extract whole sections: `loop.py sources --project <repo> --machine
+  <label> --file <its SKILL.md> --heading "<the section's heading line>"`
+  prints the section and its hash. Save the hash with the step as
+  `"source": {"skill", "file", "heading", "sha256"}`. Only that section is
+  checked again later, so syncing a vendored skill does not ask again
+  unless the extracted section changed.
+- **Another output format**: write in `does` how its result maps to items
+  and edges (which field is the issue, which names its prerequisites), so
+  the step still ends in `work.py add` and `work.py link`.
+
 Review the project's issue label conventions and propose mappings for
 `difficulty.importance_labels` and `difficulty.approval_labels`. Show
 which labels would open a pane for approval and which tasks would run in
@@ -123,8 +164,8 @@ Check each candidate against this list, and show the person what you found:
 
 | The candidate | The rule |
 | --- | --- |
-| merges a pull request | Bound to no step. The foreman merges after the gate, and every agent is denied `gh pr merge`. The candidate's merge method goes in `memory.md` |
-| makes worktrees, or needs the primary checkout on the default branch | Bound to no step. Each agent works in its own clone |
+| merges a pull request | Bound to no step; a part that fits can be extracted ("Dependency planners"). The foreman merges after the gate, and every agent is denied `gh pr merge`. The candidate's merge method goes in `memory.md` |
+| makes worktrees, or needs the primary checkout on the default branch | Bound to no step; a part that fits can be extracted. Each agent works in its own clone |
 | starts its own reviewers or testers | An overlap ("3. Overlaps") |
 | pushes after the pair's review | Only in a step before `review`. A later push moves the head, and the verdicts must be at the head |
 | asks the person midway | Bound with its non-interactive options in `does`. A question it still asks is a decision stop |

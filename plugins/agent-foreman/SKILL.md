@@ -101,8 +101,8 @@ foreman session. This session keeps the old path.
 | --- | --- |
 | `scripts/config.py` | Settings: `providers` (the models file; `--init` makes it), `check` (`--models` also asks each provider for its model list), `show`, `report`, `paths`, `save`, `check-machine`, `machines`, `projects`, `profiles`, `tier`, `skills` |
 | `scripts/score.py` | `estimate` records issue triage and difficulty; `diff` checks the actual change for escalation |
-| `scripts/work.py` | The work record: every item of work, its dependencies, claims up to `ops.batch`, where it runs, its state, `check` for work off the DAG, and `migrate` from the old ledger and issue graph |
-| `scripts/loop.py` | Loops: `show` the stages and steps, `render` one task's loop (`--json` for `loop.json`), `prompt` a role agent's prompt and launch commands from `loop.json`, `post` a saved answer on the pull request |
+| `scripts/work.py` | The work record: every item of work, its dependencies (`add --from-issue` reads the issue's "Depends on" lines), claims up to `ops.batch`, where it runs, its state, `check` for work off the DAG, and `migrate` from the old ledger and issue graph |
+| `scripts/loop.py` | Loops: `show` the stages and steps, `render` one task's loop (`--json` for `loop.json`), `prompt` a role agent's prompt and launch commands from `loop.json`, `post` a saved answer on the pull request, `sources` the hash of a skill section a step was extracted from |
 | `scripts/gate.py` | Pass conditions as code: `record` checks one step's evidence when it ends, `template` writes a task's gate file from its `loop.json`, `hash` its hash for the work record, `run` checks it |
 | `scripts/bundle.py` | `push <machine>`: the project's bundle (skills, scripts, lead guide), put on a machine once |
 | `scripts/clone.py` | Agent clones: `make`, `check` (made by the foreman), `remove` (refuses to lose work), `archive` (the task folder to the foreman's project folder) |
@@ -328,10 +328,12 @@ All work runs through the work record, one per project. A single request
 is one item; a guide, several issues or named milestones are many. For a
 guide, read it and the matching GitHub issues first. Take the remaining
 issue set from that scope and use the guide to identify each issue's
-milestone. Capture direct dependencies from the guide and the issues'
-"Depends on" lines, including completed prerequisites needed by the
-remaining work. Keep unresolved prerequisites outside the requested scope
-as blocked items with evidence. Use the guide's completion criteria and the
+milestone. Add each issue with `--from-issue`: it links the items its
+"Depends on" lines name. Its `from_issue` output lists what it could not
+link. Add a `missing` prerequisite as an item (blocked, with evidence, when
+it is outside the requested scope) and `link` it; settle `external` and
+`unread` lines with the person or the guide. Add the guide's own order with
+`link`. Use the guide's completion criteria and the
 issue's scope in each brief. Resolve conflicting requirements before
 starting the affected issue.
 
@@ -342,11 +344,11 @@ milestone priority they unblock. Priority only ranks eligible items, so
 dependencies still go first.
 
 ```bash
-python3 <skill>/scripts/work.py add --project <repo> --id 42 --kind issue \
+python3 <skill>/scripts/work.py add --project <repo> --id 42 --kind issue --from-issue \
   --milestone 'M5 Observability and Monitoring' --guide docs/work-guide.md \
   --priority 'M5 Observability and Monitoring' --priority 'M7 External channels'
 python3 <skill>/scripts/work.py add --project <repo> --id 57 --kind issue \
-  --milestone 'M7 External channels' --depends-on 42 --evidence '#57 Depends on #42'
+  --milestone 'M7 External channels' --from-issue
 python3 <skill>/scripts/work.py read --project <repo> --batch <ops.batch or none>
 python3 <skill>/scripts/work.py claim --project <repo> --owner <foreman-session> \
   --batch <ops.batch or none> [--id <item>]
@@ -412,8 +414,9 @@ files it is expected to touch.
   each with `--issue`.
 - **Operational work with no issue** (sync, promotion, ADR drafting, a QA
   round): a `chore` item. Do not open an issue for it.
-- **Dependencies**: record each one the issue states ("Depends on" lines)
-  or the epic plan gives with `--depends-on` and its evidence.
+- **Dependencies**: `--from-issue` links what the issue's "Depends on"
+  lines name. Add others, from the epic plan or the planner setup bound to
+  `register`, with `link` and their evidence.
 
 The project may plan many issues itself: an epic's sub-issue list and its
 dependency order, from the issue or from the project's planning skill. When

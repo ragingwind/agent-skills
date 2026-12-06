@@ -451,6 +451,14 @@ Each item still runs through the management loop. See the
    every agent works in its own clone. Setup shows where a bound skill
    overlaps a step, such as its own reviewers and the pair, or its own brief
    and plan. The person picks which one does the work.
+4. Dependencies come from the issues' "Depends on" lines (`work.py add
+   --from-issue`), from deferred scope, and from file overlap. A project's
+   dependency planner adds to them: one that fits is bound to `register`
+   and ends in `work.py add` and `link`; one with its own runner, worktrees
+   or merging gives up only its dependency analysis, which setup extracts
+   into the step's `does`. The step keeps the hash of that section
+   (`source`), and `loop.py sources` asks for a review only when that
+   section changes.
 
 ## 8. Gates
 
