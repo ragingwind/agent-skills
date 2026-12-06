@@ -56,6 +56,10 @@ def schedule(document):
         if (not isinstance(needs, list) or not all(type(n) is int and n > 0 for n in needs)
                 or len(set(needs)) != len(needs)):
             raise ValueError(f"#{issue}: depends_on must contain distinct issue numbers")
+        links = row.get("link_evidence", {})
+        if (not isinstance(links, dict) or not all(text(note) for note in links.values())
+                or not set(links) <= {str(n) for n in needs}):
+            raise ValueError(f"#{issue}: link_evidence must map its dependencies to evidence")
         issues[issue], dependencies[issue] = row, needs
         rank[issue] = (by_milestone.get(milestone, len(priorities)), i)
     for issue, needs in dependencies.items():
@@ -119,7 +123,19 @@ def update(path, args):
                 write_json(path, document)
             return result
         issue = str(args.issue)
-        if args.issue not in {row["issue"] for row in document["issues"]}:
+        rows = {row["issue"]: row for row in document["issues"]}
+        if args.command == "link":
+            if unknown := sorted({args.issue, args.depends_on} - rows.keys()):
+                raise ValueError(f"{', '.join(f'#{n}' for n in unknown)} not in the issue graph")
+            row = rows[args.issue]
+            if args.depends_on in row["depends_on"]:
+                return before
+            row["depends_on"].append(args.depends_on)
+            row.setdefault("link_evidence", {})[str(args.depends_on)] = args.evidence
+            result = schedule(document)  # refuses a cycle before anything is written
+            write_json(path, document)
+            return result
+        if args.issue not in rows:
             raise ValueError(f"#{issue} is not in the issue graph")
         if states.get(issue, {}).get("claim_id") != args.claim_id:
             raise ValueError(f"#{issue}: provide the current --claim-id before changing the issue state")
@@ -134,9 +150,10 @@ def update(path, args):
 
 def main(argv):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("read", "claim", "record"))
+    parser.add_argument("command", choices=("read", "claim", "record", "link"))
     parser.add_argument("--file", type=Path, required=True)
     parser.add_argument("--issue", type=int)
+    parser.add_argument("--depends-on", type=int, help="link: the issue that --issue must wait for")
     parser.add_argument("--state", choices=("pending", "blocked", "done"))
     parser.add_argument("--evidence")
     parser.add_argument("--owner", help="claim: Foreman session identifier")
@@ -146,8 +163,15 @@ def main(argv):
     if args.command == "record":
         if not (args.issue and args.state and text(args.evidence)):
             parser.error("record needs --issue, --state and --evidence")
-    elif any(value is not None for value in (args.issue, args.state, args.evidence, args.claim_id)):
-        parser.error("--issue, --state, --evidence and --claim-id are only for record")
+        if args.depends_on is not None:
+            parser.error("--depends-on is only for link")
+    elif args.command == "link":
+        if not (args.issue and args.depends_on and text(args.evidence)):
+            parser.error("link needs --issue, --depends-on and --evidence")
+        if args.state is not None or args.claim_id is not None:
+            parser.error("--state and --claim-id are only for record")
+    elif any(value is not None for value in (args.issue, args.state, args.evidence, args.claim_id, args.depends_on)):
+        parser.error("--issue, --state, --evidence, --claim-id and --depends-on are only for record and link")
     if args.command == "claim":
         if not text(args.owner):
             parser.error("claim needs --owner")

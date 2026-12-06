@@ -94,6 +94,34 @@ class IssueGraph(unittest.TestCase):
         self.assertEqual(stale.returncode, 2)
         self.assertEqual(self.record(10, "blocked")["next"]["issue"], 11)
 
+    def test_link_orders_work_and_keeps_its_evidence(self):
+        self.assertEqual(self.call("read")["ready"], [10, 11, 21, 30])
+        linked = self.call("link", "--issue", "21", "--depends-on", "11", "--evidence", "PR 60 defers labels to #21")
+        self.assertNotIn(21, linked["ready"])
+        self.assertIn({"issue": 21, "depends_on": [11], "evidence": None}, linked["waiting"])
+        row = next(r for r in json.loads(Path(self.graph).read_text())["issues"] if r["issue"] == 21)
+        self.assertEqual((row["depends_on"], row["link_evidence"]), ([11], {"11": "PR 60 defers labels to #21"}))
+        original = Path(self.graph).read_bytes()
+        self.assertEqual(self.call("link", "--issue", "21", "--depends-on", "11", "--evidence", "again"), linked)
+        self.assertEqual(Path(self.graph).read_bytes(), original)
+        self.assertIn(21, self.record(11, "done")["ready"])  # the merge of #11 releases #21
+
+    def test_link_refuses_cycles_unknown_issues_and_bad_arguments(self):
+        original = Path(self.graph).read_bytes()
+        for args, error in ((("--issue", "11", "--depends-on", "20"), "dependency cycle"),
+                            (("--issue", "11", "--depends-on", "11"), "dependency cycle"),
+                            (("--issue", "11", "--depends-on", "44"), "#44 not in the issue graph"),
+                            (("--issue", "11", "--depends-on", "20", "--state", "done"), "only for record"),
+                            (("--issue", "11"), "link needs")):
+            result = self.cli("link", *args, "--evidence", "why")
+            self.assertEqual(result.returncode, 2, args)
+            self.assertIn(error, result.stderr)
+            self.assertEqual(Path(self.graph).read_bytes(), original)
+        self.assertIn("only for record and link", self.cli("read", "--depends-on", "5").stderr)
+        self.data["issues"][2]["link_evidence"] = {"21": "not a dependency"}
+        self.home.write("issue-graph.json", self.data)
+        self.assertIn("link_evidence", self.cli("read").stderr)
+
     def test_stood_down_work_does_not_promote_its_prerequisites(self):
         self.record(10, "done")
         result = self.record(20, "blocked")

@@ -101,7 +101,7 @@ foreman session. This session keeps the old path.
 | --- | --- |
 | `scripts/config.py` | Settings: `providers` (the models file; `--init` makes it), `check` (`--models` also asks each provider for its model list), `show`, `report`, `paths`, `save`, `check-machine`, `machines`, `projects`, `profiles`, `tier`, `skills` |
 | `scripts/score.py` | `estimate` records issue triage and difficulty; `diff` checks the actual change for escalation |
-| `scripts/issue_graph.py` | Validate a work guide's issue DAG, claim one eligible issue, and record completion or blockers |
+| `scripts/issue_graph.py` | Validate a work guide's issue DAG, claim one eligible issue, record completion or blockers, and link dependencies |
 | `scripts/loop.py` | Loops: `show` the stages and steps, `render` one task's loop (`--json` for `loop.json`), `prompt` a role agent's prompt and launch commands from `loop.json`, `post` a saved answer on the pull request |
 | `scripts/gate.py` | Pass conditions as code: `record` checks one step's evidence when it ends, `template` writes a task's gate file from its `loop.json`, `hash` its hash for the ledger, `run` checks it |
 | `scripts/bundle.py` | `push <machine>`: the project's bundle (skills, scripts, lead guide), put on a machine once |
@@ -370,7 +370,13 @@ python3 <skill>/scripts/issue_graph.py claim --file <issue-graph.json> --owner <
 python3 <skill>/scripts/issue_graph.py record --file <issue-graph.json> --issue 42 \
   --claim-id <active-claim-id> --state done \
   --evidence '<merged PR URL and verified base, or guide acceptance link>'
+python3 <skill>/scripts/issue_graph.py link --file <issue-graph.json> --issue 57 \
+  --depends-on 42 --evidence '<ruling, PR or file overlap that orders them>'
 ```
+
+Add a dependency with `link` instead of editing the JSON. It refuses an
+issue outside the graph and an edge that makes a cycle, and leaves the
+file unchanged. An edge that already exists is left as it is.
 
 Send the lead the work guide reference and the applicable requirements in
 its task brief. Run the issue through Register, Triage, Launch, Watch and
@@ -819,7 +825,13 @@ staging handoff** after the gate passes and before the PR is merged.
 
 ### Cleanup
 
-Run `ops.after_merge` in order. Use **Terminal operations** to exit agents
+When the project has an `issue-graph.json` that lists the task's issue,
+first record it `done` with the merged PR URL and merge commit as
+evidence. Pass `--claim-id` when the issue holds a claim
+("Sequence issues from a work guide"). The output has the same fields as
+`read`. Tell the person which `ready` issues depended on the merged one.
+
+Then run `ops.after_merge` in order. Use **Terminal operations** to exit agents
 and close their task tabs. Use `clone.py archive`, then `clone.py remove`,
 for the task folder and clones, and `ledger.py remove` for the task row.
 The branch is deleted last:

@@ -658,7 +658,9 @@ Pass conditions are code, not prose (`scripts/gate.py`).
   over. Decisions, findings and briefs live in the task folder.
 - **Issue graph**: `issue-graph.json` in the same folder holds the work guide
   reference, issue dependencies, milestone priorities, claims and completion
-  evidence for an active batch. `issue_graph.py` saves claims and state changes.
+  evidence for an active batch. `issue_graph.py` saves claims, state changes
+  and added dependencies with their evidence. Cleanup records a merged issue
+  `done`.
 - **Retro**: `retro.py facts` reads the archived task folders and the log. It
   reports the steps that tasks went back to, minutes per step, findings by
   role and severity, gate blocks, stops and stalls. The foreman reads these
