@@ -139,7 +139,7 @@ class Terminal(unittest.TestCase):
             trust.assert_not_called()
 
     def test_trust_wait_returns_hook_reply_before_the_screen_repaints(self):
-        def accept(*args):
+        def accept(*args, **kwargs):
             args[-1]()
             self.event("session-start", None)
             self.event("turn-start", "first")
@@ -162,7 +162,7 @@ class Terminal(unittest.TestCase):
         events.append(self.journal, {"launch_id": self.launch, "event": "turn-end", "turn_id": turn, "reply": text})
 
     def test_startup_wait_keeps_its_turn_when_a_later_turn_is_in_the_same_read(self):
-        def accept(*args):
+        def accept(*args, **kwargs):
             args[-1]()
             self.event("turn-start", "startup")
             self.reply("startup", "startup reply")
@@ -196,7 +196,7 @@ class Terminal(unittest.TestCase):
         self.assertEqual((result["state"], result["screen"]), ("needs-inspection", "choose a profile"))
 
     def test_startup_timeout_can_be_resumed_without_repeating_trust_input(self):
-        def accept(*args):
+        def accept(*args, **kwargs):
             args[-1]()
             return {"ready": False, "answered": True, "waiting": True}
 
@@ -222,6 +222,29 @@ class Terminal(unittest.TestCase):
             result = self.call("trust", "--wait", "--timeout", "2")
             self.assertEqual((result["state"], result["ready"], result["answered"]), ("ready", True, False))
             trust.assert_not_called()
+
+    def test_empty_startup_without_session_start_takes_its_first_instruction(self):
+        self.call("close")
+        self.launch = self.call("start", *self.start_args, "--initial-prompt", "")["launch_id"]
+        def answer(*args, answer):  # the harness accepted the trust key but shows no input line yet
+            if answer:
+                args[-1]()
+            return {"ready": False, "answered": answer, "waiting": True}
+
+        with patch("clone.trust", side_effect=answer):
+            self.assertEqual(self.call("trust", "--wait", "--timeout", "0.2", expected=124)["state"], "timeout")
+            self.assertIn("lead is starting", self.call("send", "--text", "go", expected=2))
+        self.adapter.send.assert_not_called()
+        with patch("clone.trust", return_value={"ready": True, "answered": False}) as trust:
+            result = self.call("trust", "--wait", "--timeout", "2")
+            self.assertEqual((result["state"], result["ready"]), ("ready", True))
+            self.assertEqual(self.call("send", "--text", "go"), {"state": "submitted"})
+            # Trust was answered above, so both the reattached wait and send only look.
+            self.assertEqual([c.kwargs["answer"] for c in trust.call_args_list], [False, False])
+        self.adapter.send.assert_called_once()
+        self.event("turn-start", "first")
+        self.reply("first", "done")
+        self.assertEqual(self.call("wait", "--timeout", "2")["reply"], "done")
 
     def test_native_process_exit_is_separate_from_turn_completion(self):
         self.adapter.exit_command.return_value = [sys.executable, "-c", "print('exit')"]

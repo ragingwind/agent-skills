@@ -15,6 +15,7 @@ NEVER = [f"Bash({NEVER_MERGE}:*)"]
 EDIT_TOOLS = ["Edit", "Write", "NotebookEdit"]
 TRUST_SCREEN = "Accessing workspace"
 TRUST_KEYS = ["Down", "Enter"]
+INPUT_SCREEN = None
 
 # Variables a gateway may set. They are cleared first, so a value inherited
 # from the parent shell never leaks into another gateway's agent.

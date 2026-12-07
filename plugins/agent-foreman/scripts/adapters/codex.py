@@ -15,6 +15,7 @@ EXECUTABLE = "codex"
 GATEWAY_KINDS = ["openai"]
 TRUST_SCREEN = "Trust this folder?"
 TRUST_KEYS = ["Enter"]
+INPUT_SCREEN = "? for shortcuts"  # SessionStart comes only with the first prompt
 EDIT_TOOLS = ["apply_patch"]
 LINKED = os.path.join(".agents", "skills")
 SCRIPTS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

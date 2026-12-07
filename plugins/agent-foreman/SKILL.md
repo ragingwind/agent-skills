@@ -191,7 +191,9 @@ python3 <skill>/scripts/terminal.py trust --project <repo> --task <task> --wait 
 ```
 
 With an initial prompt it waits for that turn’s reply. With an empty initial
-prompt it waits for readiness. On `needs-inspection`, show the dialog to the
+prompt it waits for readiness: the harness's SessionStart, or Codex's input
+line on screen, since Codex sends SessionStart only with its first prompt.
+`send` accepts the first instruction on the same evidence. On `needs-inspection`, show the dialog to the
 person. On `blocked`, relay the approval request and continue after the person
 responds with `wait --after <offset>`. Run long waits in the background.
 

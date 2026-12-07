@@ -275,7 +275,7 @@ def _last_rows(screen, n=12):
     return "\n".join([line for line in screen.splitlines() if line.strip()][-n:])
 
 
-def trust(label, pane, path, kind, timeout, saved=None, ref=None, reserve_trust=None):
+def trust(label, pane, path, kind, timeout, saved=None, ref=None, reserve_trust=None, answer=True):
     import adapters
     adapter = adapters.get(kind)
     found = on_machine(label, {"op": "check", "path": path}, saved)
@@ -308,9 +308,12 @@ def trust(label, pane, path, kind, timeout, saved=None, ref=None, reserve_trust=
                     "error": f"pane {pane} reports working directory {where or 'unknown'}, expected {found['path']}; "
                              "its trust question goes to the person"}
         if not asks:
-            if where and info.get("state") in ("idle", "ready"):
+            prompt = adapter.INPUT_SCREEN and adapter.INPUT_SCREEN in _last_rows(screen, 2)
+            if where and (info.get("state") in ("idle", "ready") or prompt):
                 return {"ready": True, "answered": False}
             return {"ready": False, "answered": False, "waiting": True, "screen": _last_rows(screen)}
+        if not answer:
+            return {"ready": False, "answered": False, "waiting": True}
         if reserve_trust:
             reserve_trust()
         for trust_key in adapter.TRUST_KEYS:

@@ -360,6 +360,26 @@ class Trust(Repo):
                 self.assertIn("goes to the person", got["error"])
             backend.key.assert_not_called()
 
+    def test_an_input_line_on_rex_is_ready_and_a_check_never_types(self):
+        ref = {"backend": "rex", "machine": "local", "pane": "block:1"}
+        backend = Mock()
+        backend.inspect_terminal.return_value = {"state": "running", "cwd": self.path}
+        idle = ("› Ask Codex to do anything\n  GPT high · ~/clone\n  ← for agents · ? for shortcuts")
+        dialog = ("Trust this folder?\n› 1. Trust and continue\n"
+                  "2. Back to Agent Command Center\nenter continue · esc back")
+        with patch.dict(os.environ, self.env), patch("terminal.backend", return_value=backend):
+            check = lambda kind="codex": clone.trust("local", ref["pane"], self.path, kind, 90, ref=ref, answer=False)
+            backend.read_visible.return_value = idle
+            self.assertEqual(check(), {"ready": True, "answered": False})
+            self.assertFalse(check("claude")["ready"])  # Claude Code reports readiness with SessionStart
+            for screen in (dialog, idle + "\nWould you like to run the following command?\n› 1. Yes"):
+                backend.read_visible.return_value = screen
+                self.assertEqual((check()["ready"], check()["answered"]), (False, False))
+            backend.read_visible.return_value = idle
+            backend.inspect_terminal.return_value = {"state": "running", "cwd": "/not-the-task"}
+            self.assertFalse(check()["ready"])
+        backend.key.assert_not_called()
+
     def test_never_answers_for_a_folder_it_did_not_make(self):
         self.screens([ASKING], then=[READY])
         code, out, _ = self.trust(self.checkout)

@@ -107,6 +107,9 @@ prompt in the idle startup trial. A prompt passed at launch produced the
 startup and turn records. `launch.py --initial-prompt` passes a short initial
 instruction as one argument. Resolve startup readiness separately in the
 adapter, especially when terminal trust blocks an agent before its hooks run.
+Codex 0.174.0, idle in a trusted folder, showed `› Ask Codex to do anything`
+and ended its screen with `← for agents · ? for shortcuts` (checked
+2026-12-07 in tmux). The Codex adapter's `INPUT_SCREEN` is that footer text.
 Rex's CLI event stream has no documented subscription acknowledgment line.
 The journal stream acknowledges subscription before a prompt can be sent and
 can replay completed records after reconnect.

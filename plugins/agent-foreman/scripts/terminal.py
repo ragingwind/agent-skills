@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import time
 import uuid
 
 import adapters
@@ -218,9 +219,33 @@ def save_task_ref(path, ref):
     persist(path, ref)
 
 
-def startup_trust(path, ref, wait):
+def pane_trust(ref, reserve_trust=None, answer=True):
+    """clone.trust on the saved pane. With answer=False it only reports whether
+    the owned clone's harness shows its input line, and never types."""
     from clone import trust
 
+    saved = {ref["machine"]: {"target": ref["ssh_target"], "enabled": True}} if ref.get("ssh_target") else {}
+    return trust(ref["machine"], ref["pane"], ref["cwd"], ref["kind"], 1, saved, ref, reserve_trust, answer=answer)
+
+
+def startup_ready(ref, timeout, trust_result):
+    """Readiness for an empty initial prompt: SessionStart in the journal, or
+    the input line on screen for a harness that sends SessionStart only with
+    its first prompt. Answering trust alone is not readiness."""
+    from clone import TRUST_POLL
+
+    deadline = time.monotonic() + timeout
+    if trust_result and trust_result["ready"]:
+        return {"state": "ready"}
+    while True:
+        result = asyncio.run(wait_result(ref, "ready", min(TRUST_POLL, max(0, deadline - time.monotonic())), after=0))
+        if result["state"] != "timeout" or time.monotonic() >= deadline:
+            return result
+        if pane_trust(ref, answer=False)["ready"]:
+            return {"state": "ready"}
+
+
+def startup_trust(path, ref, wait):
     if ref.get("generation") and wait:
         raise ValueError("the startup turn has finished; use wait for the current turn")
     if ref.get("trust_attempted") or sync_worker(ref, "snapshot")["state"] != "starting":
@@ -233,8 +258,7 @@ def startup_trust(path, ref, wait):
         ref["trust_attempted"] = True
         persist(path, ref)
 
-    saved = {ref["machine"]: {"target": ref["ssh_target"], "enabled": True}} if ref.get("ssh_target") else {}
-    result = trust(ref["machine"], ref["pane"], ref["cwd"], ref["kind"], 1, saved, ref, reserve_trust)
+    result = pane_trust(ref, reserve_trust)
     if result.get("error"):
         raise ValueError(result["error"])
     return result
@@ -294,7 +318,8 @@ def execute(args):
             if op == "inspect":
                 return {**ref, "terminal": native, "journal": snap}
         if op == "send":
-            if snap["state"] not in ("ready", "reply"):
+            first = snap["state"] == "starting" and not ref.get("initial_prompt")
+            if snap["state"] not in ("ready", "reply") and not (first and pane_trust(ref, answer=False)["ready"]):
                 raise ValueError(f"lead is {snap['state']}; inspect the existing turn before sending")
             if not args.text.strip():
                 raise ValueError("prompt must contain text")
@@ -306,10 +331,12 @@ def execute(args):
             if not args.wait:
                 return {"state": "submitted"}
     if op == "trust":
-        until = "reply" if ref.get("initial_prompt") else "ready"
         # The native backend may still display the trust prompt we just answered.
         # Subsequent approval requests and replies are delivered by launch hooks.
-        result = asyncio.run(wait_result(ref, until, args.timeout, after=0))
+        if ref.get("initial_prompt"):
+            result = asyncio.run(wait_result(ref, "reply", args.timeout, after=0))
+        else:
+            result = startup_ready(ref, args.timeout, trust_result)
         result.update(answered=bool(trust_result and trust_result["answered"]), ready=result["state"] in ("ready", "reply"),
                       waiting=result["state"] in ("timeout", "blocked"))
     else:

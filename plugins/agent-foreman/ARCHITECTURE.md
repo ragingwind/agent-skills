@@ -642,7 +642,9 @@ Pass conditions are code, not prose (`scripts/gate.py`).
   - For a managed pane, `terminal.py trust --wait` checks the clone marker,
     foreground directory, visible question and selection before sending
     trust input. It waits for the launch hooks after answering. Other
-    dialogs go to the person.
+    dialogs go to the person. With an empty initial prompt, Codex's input
+    line on screen also counts as ready, because Codex sends SessionStart
+    only with its first prompt; that check sends no keys.
 - Cleanup (`clone.py remove`) removes the task's clones and task folder.
   It refuses a folder without the marker, one holding the caller's working
   directory, and, unless forced, a clone with changes to tracked files or,
