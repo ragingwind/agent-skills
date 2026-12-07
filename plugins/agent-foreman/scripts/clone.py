@@ -300,8 +300,10 @@ def trust(label, pane, path, kind, timeout, saved=None, ref=None, reserve_trust=
             selected, alternative = "No, exit", "Yes, I trust this folder"
             footer = "enter to confirm · esc to cancel"
         cursor = r"^\s*[›❯]\s*(?:\d+\.\s*)?" + re.escape(selected) + r"\s*$"
+        # The footer ends the screen; newer versions append key hints such as "· ^c quit".
+        last = re.escape(footer) + r"(?:\s*·[^·\n]+)*\s*\Z"
         asks = (adapter.TRUST_SCREEN in tail and alternative in tail and re.search(cursor, tail, re.M)
-                and tail.rstrip().lower().endswith(footer))
+                and re.search(last, tail.rstrip().lower()))
         where = info.get("foreground_cwd") or info.get("cwd") or ""
         if (asks or where) and os.path.normpath(where) != found["path"]:
             return {"ready": False, "answered": False,

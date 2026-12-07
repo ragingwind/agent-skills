@@ -352,6 +352,11 @@ class Trust(Repo):
             self.assertFalse(clone.trust("local", ref["pane"], self.path, "codex", 90, ref=ref)["answered"])
             backend.read_visible.return_value = dialog.replace("› 1.", "1.").replace("2. Back", "› 2. Back")
             self.assertFalse(clone.trust("local", ref["pane"], self.path, "codex", 90, ref=ref)["answered"])
+            backend.read_visible.return_value = dialog + " · ^c quit"  # newer Codex adds key hints
+            self.assertTrue(clone.trust("local", ref["pane"], self.path, "codex", 90, ref=ref)["answered"])
+            backend.read_visible.return_value = dialog + " · ^c quit\nWould you like to run the following command?"
+            self.assertFalse(clone.trust("local", ref["pane"], self.path, "codex", 90, ref=ref)["answered"])
+            backend.key.reset_mock()
             backend.read_visible.return_value = dialog
             for wrong in ("/not-the-task", ""):
                 backend.inspect_terminal.return_value = {"state": "running", "cwd": wrong}
