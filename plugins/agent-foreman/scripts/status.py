@@ -171,9 +171,10 @@ def active_round(rows, step):
             return row["round"]
     return None
 
-def rename_tab(label, status_path):
-    if not label:
-        return
+def show_stage(label, stage, round_number, status_path):
+    """Name the task tab `label` (unless empty) and publish the current stage
+    where a viewer reads it: the Herdr pane's `stage` and `round` tokens, or
+    the Rex block label."""
     path = os.path.join(os.path.dirname(status_path), "terminal.json")
     try:
         with open(path, encoding="utf-8") as f:
@@ -191,19 +192,22 @@ def rename_tab(label, status_path):
             if not ref.get("launch_id") or ref["launch_id"] != os.environ.get("AF_LAUNCH_ID"):
                 raise ValueError("this status update is outside the saved launch")
             if ref["backend"] == "rex":
-                backend(ref).rename_on_host(ref, label)
+                backend(ref).show_on_host(ref, label, stage, round_number)
             elif ref["backend"] == "herdr" and os.environ.get("HERDR_TAB_ID") == ref["tab"]:
                 # Use the lead's native connection on the task machine.
                 local = {**ref, "machine": "local", "session": os.environ.get("HERDR_SESSION"),
                          "socket": os.environ.get("HERDR_SOCKET_PATH")}
-                backend(local).rename(local, label)
+                herdr = backend(local)
+                if label:
+                    herdr.rename(local, label)
+                herdr.report_stage(local, stage, round_number)
             else:
                 raise ValueError("this process is outside the saved terminal")
         except (OSError, ValueError, RuntimeError, KeyError) as e:
-            print(f"status.py: cannot rename the task tab: {e}", file=sys.stderr)
+            print(f"status.py: cannot update the task tab: {e}", file=sys.stderr)
         return
     tab = os.environ.get("HERDR_TAB_ID")
-    if tab:
+    if tab and label:
         subprocess.run(["herdr", "tab", "rename", tab, label], capture_output=True)
 
 
@@ -417,7 +421,8 @@ def main(argv):
         if entry is not None:
             if args.event == "start":
                 if not args.file:
-                    rename_tab(entry.get("label", "").replace("<N>", str(args.round or 1)), path)
+                    show_stage(entry.get("label", "").replace("<N>", str(round_number or 1)), args.stage,
+                               round_number or 1, path)
                 print("now: " + describe(task_loop, entry["id"]))
             elif args.event == "end":
                 target_step = step_of(task_loop, target)

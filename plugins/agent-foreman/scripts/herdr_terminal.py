@@ -198,6 +198,13 @@ def rename(ref, label):
     _run(ref, "tab", "rename", ref["tab"], _value(label, "a tab label"))
 
 
+def report_stage(ref, stage, round_number):
+    """The current stage as the pane's `stage` and `round` tokens, for a viewer
+    to read with `herdr pane get`."""
+    _run(ref, "pane", "report-metadata", ref["pane"], "--source", "agent-foreman",
+         "--token", f"stage={_value(stage, 'a stage')}", "--token", f"round={round_number or 1}")
+
+
 def close(ref):
     try:
         _pane(ref)

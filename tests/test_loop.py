@@ -247,6 +247,11 @@ def kit_name(src, v):
     return v if src == "project" else "foreman-kit:" + v.split(":")[-1]
 
 
+def triaged(title):
+    return {"repo": "o/r", "issue": 634, "title": title, "labels": [], "importance": "normal", "mode": "prompt",
+            "approval_reasons": [], "dag_required": False, "dag_reasons": []}
+
+
 class Render(unittest.TestCase):
     def setUp(self):
         self.home = TempHome()
@@ -263,10 +268,11 @@ class Render(unittest.TestCase):
                            which)
 
     def test_mid_task(self):
+        self.cfg["triage"] = triaged("Fix the login redirect")
         out = self.render("mid")
-        self.assertIn("| 1 | plan | `634 plan` | plan | lead |", out)
+        self.assertIn("| 1 | plan | `#634 Fix the login redirect` | plan | lead |", out)
         self.assertIn("| - | done → build (build) |", out)
-        self.assertIn("| 4 | review | `634 review <N>` | review | pair |", out)
+        self.assertIn("| 4 | review | `#634 Fix the login redirect` | review | pair |", out)
         self.assertIn("| foreman-kit:tidy | done → fix |", out)
         self.assertIn("changes → fix; approved → finalize (finalize)", out)
         self.assertIn("| pair | prompt | sonnet | opus |", out)
@@ -283,7 +289,7 @@ class Render(unittest.TestCase):
     def test_check_loop_for_the_foreman(self):
         out = self.render("high", which="check")
         self.assertIn("# Verification session for 634", out)
-        self.assertIn("| 1 | test | `634 test` | redteam-review | redteam |", out)
+        self.assertIn("| 1 | test | - | redteam-review | redteam |", out)  # no issue: the tab keeps its name
         self.assertIn("| 2 |  |  | test | qa |", out)
         self.assertIn("changes → build (build session); approved → stop", out)
         self.assertIn("script → verify (build session)", out)
@@ -312,6 +318,19 @@ class Render(unittest.TestCase):
         self.assertEqual(loop.as_data(self.cfg, "634", "mid", False, self.resolved, kit_name, "o/r", "main", "sonnet",
                                       self.profiles)["gate"], [])
 
+    def test_an_issue_names_the_tab_with_its_title_cut_at_40_characters(self):
+        self.assertEqual(loop.issue_label({"issue": 634, "title": "Fix  the\nlogin redirect"}), "#634 Fix the login redirect")
+        long = loop.issue_label({"issue": 7, "title": "a" * 39 + " bcdef"})
+        self.assertEqual(long, "#7 " + "a" * 39 + "…")
+        self.assertEqual(loop.issue_label({"issue": 7, "title": ""}), "")
+        self.assertEqual(loop.issue_label(None), "")
+        self.cfg["triage"] = triaged("Fix the login redirect")
+        self.cfg["labels"] = {"default": "{issue} {stage}", "events": {}}
+        data = loop.as_data(self.cfg, "634", "mid", False, self.resolved, kit_name, "o/r", "main", "sonnet",
+                            self.profiles)
+        self.assertEqual(next(s for s in data["work"] if s["id"] == "recheck")["label"],
+                         "#634 Fix the login redirect review <N>")
+
     def test_as_data(self):
         data = loop.as_data(self.cfg, "634", "mid", False, self.resolved, kit_name, "o/r", "main", "sonnet",
                             self.profiles)
@@ -320,7 +339,7 @@ class Render(unittest.TestCase):
         self.assertEqual((data["repo"], data["base"], data["lead_profile"], data["max_lines"]), ("o/r", "main", "sonnet", 400))
         recheck = next(s for s in data["work"] if s["id"] == "recheck")
         self.assertEqual((recheck["stage"], recheck["label"], recheck["actor"], recheck["skills"], recheck["next"]),
-                         ("review", "634 review <N>", "pair", [],
+                         ("review", "", "pair", [],
                           {"changes": "fix", "approved": "finalize"}))
         self.assertTrue(all(s["does"] for s in data["work"] + data["check"]))
         self.assertEqual(set(data["roles"]), {"pair", "redteam", "qa"})

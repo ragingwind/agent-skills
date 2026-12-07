@@ -89,7 +89,7 @@ PLACEMENTS = ["least-busy", "ask"]
 EVENTS = ["started", "stage", "done", "blocked", "stalled", "exited",
           "owner-decision", "approved", "merged", "all-approved"]
 LABEL_EVENTS = ["blocked", "exited", "owner-decision"]
-PLACEHOLDERS = ["task", "stage", "round", "machine", "profile", "project"]
+PLACEHOLDERS = ["task", "issue", "stage", "round", "machine", "profile", "project"]
 SECTIONS = ["plugin_dirs", "gateways", "profiles", "tiers", "difficulty", "launch", "bundle", "skills", "loop", "labels",
             "report", "ops"]
 PROJECT_KEYS = ["repo", "workspace", "machines", "tests", "gate", "post_answers", "terminal", "ssh_targets"]

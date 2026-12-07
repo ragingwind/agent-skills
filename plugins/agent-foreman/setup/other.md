@@ -7,7 +7,7 @@ at the person's level (every project) or a project's.
 | Section | Keys | Standard |
 | --- | --- | --- |
 | `launch` | `permission` (`bypass` or `default`) | `bypass` |
-| `labels` | `default` (the tab label), `events` (a label per stage, or for `blocked`, `exited`, `owner-decision`). Placeholders: `{task}`, `{stage}`, `{round}`, `{machine}`, `{profile}`, `{project}` | `{task} {stage}` |
+| `labels` | `default` (the tab label), `events` (a label per stage, or for `blocked`, `exited`, `owner-decision`). Placeholders: `{task}`, `{issue}` (`#<number> <title>`, the title cut at 40 characters; empty for work with no issue), `{stage}`, `{round}`, `{machine}`, `{profile}`, `{project}`. An empty label leaves the tab's name as it is. The current stage goes to the terminal apart from the label (ARCHITECTURE.md, Terminal command layer) | `{issue}` |
 | `report` | `language`, `address` (how to address the person, or empty), optional custom `template` | automatic language selection, empty address, and the [English](../i18n/en.json) or [Korean](../i18n/ko.json) template |
 | `ops` | `check_minutes`, `report_minutes` (a lead's stage line at least this often), `stall_minutes` (more than `report_minutes`), `backoff` (`first_hours`, `factor`), `batch` (tasks at once, or null), `placement` (`least-busy` or `ask`), `disk_check`, `disk_min_free_gb`, `after_merge` (steps) | 10, 15, 30, 1 h ×2, none, `least-busy`, on, 20, 8 steps |
 | `difficulty` | `lines`, `files`, `top_dirs`, `fix_days`, `fix_words`, path patterns and the issue-label mappings `importance_labels`, `approval_labels` | 400, 10, 3, 90; see `config.py show` |

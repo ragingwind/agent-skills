@@ -572,15 +572,24 @@ def has_rounds(steps, stage):
                for s in steps if s["stage"] == stage for t in s["next"].values())
 
 
+def issue_label(route):
+    """`#<issue> <title>` for a triaged issue, the title cut at 40 characters; empty without one."""
+    if not route or not route.get("issue") or not route.get("title"):
+        return ""
+    title = " ".join(str(route["title"]).split())
+    return f"#{route['issue']} " + (title if len(title) <= 40 else title[:40].rstrip() + "…")
+
+
 def stage_labels(cfg, task, steps):
     """The tab label of each stage, with `<N>` for the round where it repeats."""
     from config import label
+    issue = issue_label(cfg.get("triage"))
     out = {}
     for s in steps:
         st = s["stage"]
         if st not in out:
             rounds = has_rounds(steps, st)
-            out[st] = label(cfg, st, task=task, stage=st + (" <N>" if rounds else ""), round="<N>" if rounds else "",
+            out[st] = label(cfg, st, task=task, issue=issue, stage=st + (" <N>" if rounds else ""), round="<N>" if rounds else "",
                             project=cfg.get("workspace", ""))
     return out
 
@@ -873,7 +882,7 @@ def render(cfg, task, difficulty, trivial, resolved, profiles, call_name, which=
     for i, s in enumerate(steps, 1):
         st = s["stage"]
         first = i == 1 or steps[i - 2]["stage"] != st
-        tab = f"`{labels[st]}`" if first else ""
+        tab = (f"`{labels[st]}`" if labels[st] else "-") if first else ""
         skills = ", ".join(shown_skills(s, resolved, call_name)) or "-"
         nxt = "; ".join(f"{k} → {v}" + (f" ({stage[v]})" if v in stage and stage[v] != st else "")
                         + (" (build session)" if v != STOP and v not in stage else "")

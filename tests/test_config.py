@@ -745,7 +745,8 @@ class Labels(unittest.TestCase):
         self.home.close()
 
     def test_default_and_event_labels(self):
-        self.assertEqual(config.label(self.cfg, "review", task="634", stage="review 2"), "634 review 2")
+        self.assertEqual(config.label(self.cfg, "review", task="634", issue="#634 Fix it", stage="review 2"), "#634 Fix it")
+        self.assertEqual(config.label(self.cfg, "review", task="634", stage="review 2"), "")  # no issue: no new name
         self.assertEqual(config.label(self.cfg, "blocked", task="634"), "634 blocked")
 
 

@@ -177,13 +177,18 @@ def rename(ref, label):
     _run(server, "window", "rename", "-s", session, "--", tab, label)
 
 
-def rename_on_host(ref, label):
-    """Rename from inside the saved Rex pane using its task machine's connection."""
+def show_on_host(ref, label, stage, round_number):
+    """From inside the saved Rex pane, using its task machine's connection:
+    name the tab `label` (unless empty) and set the block label to the
+    current stage, `build` or from round 2 `build 2`, for a viewer to read."""
     _, session, tab, pane = _target(ref)
     if os.environ.get("REX_BLOCK") != pane:
         raise ValueError("this process is not in the saved Rex pane")
     _verify_block(None, session, tab, pane, on_host=True)
-    _run(None, "window", "rename", "-s", session, "--", tab, label, on_host=True)
+    if label:
+        _run(None, "window", "rename", "-s", session, "--", tab, label, on_host=True)
+    text = stage if (round_number or 1) <= 1 else f"{stage} {round_number}"
+    _run(None, "block", "rename", "-s", session, "--", pane, text, on_host=True)
 
 
 def close(ref):

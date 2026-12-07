@@ -197,8 +197,22 @@ class Note(unittest.TestCase):
                 patch.object(status.subprocess, "run", side_effect=AssertionError("legacy Herdr call")):
             self.assertEqual(status.main(["note", "--stage", "verify", "--event", "start", "--round", "2"]), 0)
             get_backend.assert_called_once_with(ref)
-            get_backend.return_value.rename_on_host.assert_called_once_with(ref, "7 verify 2")
+            get_backend.return_value.show_on_host.assert_called_once_with(ref, "7 verify 2", "verify", 2)
             get_backend.return_value.rename.assert_not_called()
+
+    def test_stage_goes_to_the_herdr_pane_tokens_even_without_a_new_tab_name(self):
+        self.home.write("loop.json", {"work": [{"id": "build", "stage": "build", "label": "",
+                                                "actor": "lead", "does": "x", "skills": [], "next": {"done": "stop"}}]})
+        ref = {"launch_id": "test-launch", "backend": "herdr", "machine": "r1", "tab": "w1:t2", "pane": "w1:p3"}
+        self.home.write("terminal.json", ref)
+        with patch.dict(os.environ, {"AF_STATUS_FILE": self.file, "HERDR_TAB_ID": ref["tab"], "AF_LAUNCH_ID": ref["launch_id"]}), \
+                patch("terminal.backend") as get_backend:
+            self.assertEqual(status.main(["note", "--stage", "build", "--event", "start"]), 0)
+        herdr = get_backend.return_value
+        herdr.rename.assert_not_called()
+        local = herdr.report_stage.call_args.args[0]
+        self.assertEqual((local["machine"], local["pane"]), ("local", "w1:p3"))
+        self.assertEqual(herdr.report_stage.call_args.args[1:], ("build", 1))
 
 
 def row(minutes_ago, now, **fields):

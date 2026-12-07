@@ -112,7 +112,13 @@ to use the one-shot prompt and result pipeline.
 | Start or resume | Open a tab in the project workspace and run the bundled launcher | Open a terminal block in the project session on the selected server |
 | Inspect, read, rename | Query the saved pane and tab | Inspect and capture the saved block, rename its window |
 | Send and wait | Submit to the ready agent and observe native state and launch hooks | Send text and Return to the live block and observe launch hooks and child exit |
+| Current stage | Pane tokens `stage` and `round` from source `agent-foreman` (`herdr pane get <pane>`) | Block label `<stage>`, or `<stage> <round>` from round 2 (`rex block inspect`) |
 | Close | Release the task pane | Release the task block |
+
+When a lead starts a step, `status.py` names the tab from the project's
+`labels` (by default `#<issue> <title>`; work with no issue keeps its
+name) and records the step's stage where a viewer can read it, in the
+current-stage row above. Both run inside the lead's saved pane.
 
 The task journal retains turn, approval and process events. A waiter reads
 from the saved submission cursor, then blocks on notifications. It stops at
@@ -676,7 +682,7 @@ script compares a copy the lead can write against the record it cannot.
   | File | Written by | Holds |
   | --- | --- | --- |
   | `task.md` | foreman | The goal, the done-when, what is out of scope |
-  | `triage.json` | foreman | Issue labels, importance, difficulty, execution mode, approval reasons and whether planning needs a graph |
+  | `triage.json` | foreman | Issue title and labels, importance, difficulty, execution mode, approval reasons and whether planning needs a graph |
   | `brief.md` | foreman | What the lead reads first |
   | `loop.json` | foreman | The task's loop (section 6) |
   | `gate.json` | foreman | The task's gate (section 8) |

@@ -159,7 +159,7 @@ def issue_facts(project, number, cfg):
     data = json.loads(out.stdout)
     words = fix_words(cfg)
     labels = [label["name"] for label in data.get("labels", [])]
-    return any(words.search(t) for t in [data.get("title", ""), *labels]), labels
+    return any(words.search(t) for t in [data.get("title", ""), *labels]), labels, data.get("title", "")
 
 
 def label_name(label):
@@ -185,7 +185,7 @@ def staging_deployment(project, environment):
     raise ValueError(f"{environment} needs a successful deployment with its SHA and URL")
 
 
-def triage(scored, labels, cfg, repo, issue=None, approval_reasons=(), complex_task=False):
+def triage(scored, labels, cfg, repo, issue=None, approval_reasons=(), complex_task=False, title=""):
     names = {label_name(label): label for label in labels}
     importance = "normal"
     matched_priority = []
@@ -210,7 +210,7 @@ def triage(scored, labels, cfg, repo, issue=None, approval_reasons=(), complex_t
         if value is not None and (value >= limit if key == "dirs" else value > limit):
             graph_reasons.append(f"estimated {key}: {value} (threshold {limit})")
 
-    return {"repo": repo, "issue": issue, "labels": labels, "importance": importance, "importance_labels": matched_priority,
+    return {"repo": repo, "issue": issue, "title": title, "labels": labels, "importance": importance, "importance_labels": matched_priority,
             "mode": "pane" if reasons else "prompt", "approval_reasons": reasons,
             "dag_required": bool(graph_reasons), "dag_reasons": graph_reasons}
 
@@ -247,7 +247,7 @@ def main(argv):
 
     if args.mode == "estimate":
         paths = [p.strip() for p in args.paths.split(",") if p.strip()]
-        issue_bug, labels = issue_facts(args.project, args.issue, cfg) if args.issue else (False, [])
+        issue_bug, labels, title = issue_facts(args.project, args.issue, cfg) if args.issue else (False, [], "")
         bug = args.bug or issue_bug
         files = args.files if args.files is not None else (len(paths) or None)
         dirs = len({p.split("/", 1)[0] if "/" in p else "." for p in paths}) if paths else None
@@ -266,7 +266,7 @@ def main(argv):
                    "recent_fixes": recent}
     scored = result(L, l_reasons, I, i_reasons, docs_only, args.previous, metrics, judge)
     if args.mode == "estimate":
-        route = triage(scored, labels, cfg, args.project, args.issue, args.approval_reason, args.complex)
+        route = triage(scored, labels, cfg, args.project, args.issue, args.approval_reason, args.complex, title)
         scored["triage"] = route
         if route["mode"] == "pane":
             scored.update(difficulty="high", person_approves_merge=True, trivial_candidate=False)

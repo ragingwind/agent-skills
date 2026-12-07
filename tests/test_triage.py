@@ -46,6 +46,8 @@ class Triage(unittest.TestCase):
         self.assertEqual([s["id"] for s in task_loop["work"]][:3], ["plan", "plan-check", "build"])
         self.assertEqual(self.estimate("p1", extra=("--bug",), fail=True).returncode, 1)
         safe = self.rendered(self.estimate("enhancement"))
+        self.assertEqual(safe["triage"]["title"], "A task")
+        self.assertEqual({s["label"] for s in safe["work"]}, {"#1228 A task"})  # the tab name; the stage goes apart
         self.assertEqual((safe["triage"]["importance"], safe["triage"]["mode"]), ("normal", "prompt"))
         self.assertEqual(safe["work"][0]["next"], {"done": "build"})
 

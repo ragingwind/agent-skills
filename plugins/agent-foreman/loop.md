@@ -57,8 +57,8 @@ brief, `plan.md` if it exists, and the last lines of `status.jsonl`. When
    python3 <bundle>/scripts/status.py note --stage <stage> --step <step> --event start [--round <N>]
    ```
 
-   It refuses a stage or step that is not in your loop, renames your tab,
-   and prints what the step does.
+   It refuses a stage or step that is not in your loop, names your tab,
+   records the stage on your terminal, and prints what the step does.
 2. Follow the step instructions and use the skills named in the table, if
    any. Write the required records in the format under "Records". When a
    skill starts its own agents, write a progress line while they work.

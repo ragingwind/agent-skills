@@ -430,7 +430,7 @@
     "version": 2
   },
   "labels": {
-    "default": "{task} {stage}",
+    "default": "{issue}",
     "events": {
       "blocked": "{task} blocked",
       "exited": "{task} exited",

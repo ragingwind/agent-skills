@@ -141,18 +141,22 @@ class RexTerminal(unittest.TestCase):
         with self.assertRaisesRegex(ConnectionError, "server lost"):
             rex_terminal.close(REF)
 
-    def test_on_host_rename_requires_the_saved_pane_and_uses_the_native_connection(self):
-        self.run.side_effect = [result(BLOCK), result()]
+    def test_on_host_stage_requires_the_saved_pane_and_uses_the_native_connection(self):
+        self.run.side_effect = [result(BLOCK), result(), result(), result(BLOCK), result()]
         with patch.dict("rex_terminal.os.environ", {"REX_BLOCK": PANE.removeprefix("block:")}):
             with self.assertRaisesRegex(ValueError, "not in the saved Rex pane"):
-                rex_terminal.rename_on_host(REF, "Wrong pane")
+                rex_terminal.show_on_host(REF, "#7 Wrong pane", "build", 1)
             self.run.assert_not_called()
         with patch.dict("rex_terminal.os.environ", {"REX_BLOCK": PANE}):
-            rex_terminal.rename_on_host(REF, "Stage 2")
+            rex_terminal.show_on_host(REF, "#7 Fix it", "verify", 2)
+            rex_terminal.show_on_host(REF, "", "build", 1)  # no new tab name; the stage still goes to the block
         prefix = ["/bin/rex", "--autostart=false"]
         self.assertEqual([call.args[0] for call in self.run.call_args_list], [
             [*prefix, "block", "inspect", "-s", WORKSPACE, PANE, "--json"],
-            [*prefix, "window", "rename", "-s", WORKSPACE, "--", TAB, "Stage 2"],
+            [*prefix, "window", "rename", "-s", WORKSPACE, "--", TAB, "#7 Fix it"],
+            [*prefix, "block", "rename", "-s", WORKSPACE, "--", PANE, "verify 2"],
+            [*prefix, "block", "inspect", "-s", WORKSPACE, PANE, "--json"],
+            [*prefix, "block", "rename", "-s", WORKSPACE, "--", PANE, "build"],
         ])
 
     def test_wait_uses_native_event_to_disambiguate_a_child_status_of_four(self):
