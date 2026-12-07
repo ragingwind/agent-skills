@@ -46,19 +46,27 @@ def update(state, row, previous_turn=None):
 def observe(path, launch, cursor, generation, until, timeout, initial, after=0, previous_turn=None):
     state = {"state": initial}
     last_change = cursor
+    done = False
     with closing(events.watch(path, cursor, timeout, sys.stdout.fileno(),
                               generation, wake_after=lambda: None)) as stream:
         for item in stream:
             event = item["event"]
             if event == "subscribed":
                 state["generation"] = item["generation"]
-            if event == "record" and item["entry"].get("launch_id") == launch:
+            # A wait ends at the first record that finishes it: a later turn in
+            # the same read belongs to another sender. A snapshot reads to the end.
+            if event == "record" and not done and item["entry"].get("launch_id") == launch:
                 if update(state, item["entry"], previous_turn):
                     last_change = item["offset"]
+                    finished = state["state"] in (until, "blocked", "exited") or (until == "ready" and state["state"] == "reply")
+                    if until != "snapshot" and finished and last_change > after:
+                        done = True
+                        state["offset"] = last_change
             if event == "checkpoint":
+                if done:
+                    return state
                 state["offset"] = item["offset"]
-                finished = state["state"] in (until, "blocked", "exited") or (until == "ready" and state["state"] == "reply")
-                if until == "snapshot" or (finished and last_change > after):
+                if until == "snapshot":
                     return state
             if event == "timeout":
                 return {**state, "state": "timeout"}

@@ -158,6 +158,37 @@ class Terminal(unittest.TestCase):
             trust.assert_called_once()
         self.adapter.read.assert_not_called()
 
+    def reply(self, turn, text):
+        events.append(self.journal, {"launch_id": self.launch, "event": "turn-end", "turn_id": turn, "reply": text})
+
+    def test_startup_wait_keeps_its_turn_when_a_later_turn_is_in_the_same_read(self):
+        def accept(*args):
+            args[-1]()
+            self.event("turn-start", "startup")
+            self.reply("startup", "startup reply")
+            self.event("turn-start", "second")  # another controller sent before this waiter read
+            self.reply("second", "second reply")
+            return {"ready": False, "answered": True, "waiting": True}
+
+        with patch("clone.trust", side_effect=accept):
+            result = self.call("trust", "--wait", "--timeout", "2")
+        self.assertEqual((result["state"], result["turn_id"], result["reply"]), ("reply", "startup", "startup reply"))
+        self.assertEqual(self.call("inspect")["journal"]["turn_id"], "second")
+
+    def test_wait_keeps_the_sent_turn_when_a_later_turn_is_in_the_same_read(self):
+        self.event("turn-start", "first")
+        self.reply("first", "one")
+        self.call("send", "--text", "next")
+        self.event("turn-start", "second")
+        self.event("permission-requested", "second")
+        self.reply("second", "two")
+        self.event("turn-start", "third")
+        self.reply("third", "three")
+        blocked = self.call("wait", "--timeout", "2")
+        self.assertEqual((blocked["state"], blocked["turn_id"]), ("blocked", "second"))
+        reply = self.call("wait", "--after", str(blocked["offset"]), "--timeout", "2")
+        self.assertEqual((reply["state"], reply["turn_id"], reply["reply"]), ("reply", "second", "two"))
+
     def test_trust_wait_reports_unrecognized_dialog_without_waiting_or_typing(self):
         with patch("clone.trust", return_value={"ready": False, "answered": False,
                                                 "waiting": True, "screen": "choose a profile"}):

@@ -115,7 +115,9 @@ to use the one-shot prompt and result pipeline.
 | Close | Release the task pane | Release the task block |
 
 The task journal retains turn, approval and process events. A waiter reads
-from the saved submission cursor, then blocks on notifications. It opens a
+from the saved submission cursor, then blocks on notifications. It stops at
+the first record that finishes its turn, so a turn another controller sent
+later is not returned in its place. It opens a
 streaming SSH command when the journal is on a remote machine. Rex's
 native process wait detects exit or disconnection. Turn completion comes
 from the managed harness hook. See the [task commands](SKILL.md#terminal-operations),
