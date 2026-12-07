@@ -344,7 +344,10 @@ class PromptMode(unittest.TestCase):
         with open(out[:-5] + ".meta.json") as f:
             self.assertEqual(json.load(f)["round"], 4)
         with open(journal) as f:
-            self.assertEqual({json.loads(line).get("round") for line in f if "role-run" in line}, {4})
+            runs = [json.loads(line) for line in f if "role-run" in line]
+        self.assertEqual({r.get("round") for r in runs}, {4})
+        head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=clone, capture_output=True, text=True).stdout.strip()
+        self.assertEqual({r.get("head") for r in runs}, {head})
 
     def test_verdict_in_the_summary(self):
         r = self.launch("opus", FAKE_RESULT="must-fix: none\n**Verdict: approved**")

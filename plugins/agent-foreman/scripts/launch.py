@@ -317,7 +317,7 @@ def role_event(env, meta, event, at, out, **fields):
     path = env.get("AF_STATUS_FILE")
     if not (path and meta and meta.get("role")):
         return
-    entry = {key: meta[key] for key in ("role", "step", "round", "agent", "profile", "harness") if key in meta}
+    entry = {key: meta[key] for key in ("role", "step", "round", "agent", "profile", "harness", "head") if key in meta}
     entry.update(time=at, event=event, launch_id=env.get("AF_LAUNCH_ID"),
                  evidence=f"reviews/{os.path.basename(out)}", **fields)
     try:

@@ -603,11 +603,15 @@ Pass conditions are code, not prose (`scripts/gate.py`).
 - **Immediate alerts**: `status.py watch` follows the task journal on the
   machine that writes it. It waits for a recorded block or input request,
   a failed role launch, or an active step's `ops.stall_minutes` deadline.
-  It returns every alert due at that moment, one JSON line each. A step
-  handed on but not yet started closes when a work step starts or ends, a
-  `stop` after a handoff holds the step handed to as waiting, and a start
-  replaces the round a handoff guessed. A check step counts the round of
-  the work loop it verifies (`status.py note` and `launch.py` record it so). Each role's updates belong to its launch ID, so a
+  It returns every alert due at that moment, one JSON line each. A work
+  step handed on but not yet started closes when a work step starts or
+  ends or a check starts, a `stop` after a handoff holds the step handed
+  to as waiting, and a start replaces the round a handoff guessed. A check
+  step counts the round of the work loop it verifies (`status.py note` and
+  `launch.py` record it so). The lead's `end` lines record the commit of
+  its checkout as `head`, and role-run lines record the commit the role
+  judged. When the work loop ends at a commit a check already passed, that
+  check stays closed. Each role's updates belong to its launch ID, so a
   fallback can supersede a failed reviewer and active QA stays visible
   when Redteam ends.
 - **Pull request changes**: a merge or a new head happens on GitHub and

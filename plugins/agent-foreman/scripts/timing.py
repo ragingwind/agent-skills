@@ -60,6 +60,7 @@ class Step:
     agent: str = ""
     profile: str = ""
     harness: str = ""
+    head: str | None = None
     problem: dict | None = None
 
     def context(self):
@@ -93,6 +94,7 @@ class Timing:
         self.steps = steps or {}
         self.task = task
         self.live = {}
+        self.passed = {}  # check step -> the commit its last run passed, if any
         self.history = []
         self.revision = 0
         self.updated = None
@@ -180,19 +182,26 @@ class Timing:
         if isinstance(row.get("actor"), str):
             step.actor = row["actor"] or step.actor
         self.touch(step, at)
-        if event in ("start", "end") and self.steps.get(name, {}).get("phase") == "work":
-            # The lead works one step at a time: a handoff it did not take is over.
+        phase = self.steps.get(name, {}).get("phase")
+        if (event in ("start", "end") and phase == "work") or (event == "start" and phase == "check"):
+            # The lead works one step at a time, and a check runs only after its loop ends:
+            # a work handoff nobody started is over. A check start leaves the other checks.
             for other in [s for s in self.live.values() if s is not step
-                          and s.state in ("pending", "waiting") and s.started is None]:
+                          and s.state in ("pending", "waiting") and s.started is None
+                          and not (phase == "check" and self.steps.get(s.step, {}).get("phase") == "check")]:
                 self.close(other, at, "superseded")
         if event == "end":
             self.close(step, at, "finished")
             target = row.get("to")
+            if phase == "check":
+                self.passed[name] = step.head if target == "stop" else None
             if isinstance(target, str) and target and target != "stop":
                 self.open_step(target, round_number, at)
-            elif target == "stop" and self.steps.get(name, {}).get("phase") == "work":
+            elif target == "stop" and phase == "work":
+                head = row.get("head")
                 for successor, settings in self.steps.items():
-                    if settings["phase"] == "check":
+                    # A check that passed at the commit handed on keeps its verdict.
+                    if settings["phase"] == "check" and not (head and self.passed.get(successor) == head):
                         self.open_step(successor, round_number, at)
         elif blocked:
             self.block(step, at, {"reason": "blocked", "evidence": "status.jsonl"}, preserve=True)
@@ -234,6 +243,7 @@ class Timing:
             step.state, step.problem = "running", None
             step.launch_id, step.agent = launch_id, row.get("agent", "")
             step.profile, step.harness = row.get("profile", ""), row.get("harness", "")
+            step.head = row.get("head")
             self.touch(step, at)
             return
         if row["event"] != "role-run-end":

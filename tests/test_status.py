@@ -1,5 +1,6 @@
 import json
 import os
+import subprocess
 import time
 import unittest
 from unittest.mock import patch
@@ -185,6 +186,23 @@ class Note(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual([(x["event"], x.get("outcome")) for x in lines(self.file)], [("stop", None), ("end", "go")])
 
+    def test_the_leads_end_line_records_the_commit_it_hands_on(self):
+        self.home.write("loop.json", {"work": [{"id": "publish", "stage": "finalize", "actor": "lead", "does": "x",
+                                                "skills": [], "next": {"done": "stop"}}]})
+        checkout = os.path.join(self.home.root, "checkout")
+        os.makedirs(checkout)
+        for args in (["init", "-q"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty",
+                                      "-m", "x"]):
+            subprocess.run(["git", *args], cwd=checkout, check=True)
+        head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=checkout, capture_output=True, text=True).stdout.strip()
+        r = run("status.py", "note", "--stage", "finalize", "--step", "publish", "--event", "end", "--outcome", "done",
+                "--done", "posted", env={"AF_STATUS_FILE": self.file, "HERDR_TAB_ID": ""}, workdir=checkout)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        r = run("status.py", "note", "--file", self.file, "--stage", "finalize", "--step", "publish", "--event", "end",
+                "--outcome", "done", "--done", "foreman", env={"AF_STATUS_FILE": ""}, workdir=checkout)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual([x.get("head") for x in lines(self.file)], [head, None])
+
     def test_only_the_agents_own_note_renames_its_tab(self):
         self.home.write("loop.json", {"work": [{"id": "verify", "stage": "verify", "label": "7 verify <N>",
                                                 "actor": "lead", "does": "x", "skills": [], "next": {"done": "stop"}}]})
@@ -261,6 +279,45 @@ class Summarize(unittest.TestCase):
         report = status.summarize(rows, 30, self.NOW, self.LOOP)
         states = {s["step"]: s["state"] for s in report["step_timings"]}
         self.assertEqual((states["build"], states["finalize"]), ("superseded", "finished"))
+
+    def test_a_check_start_closes_work_handoffs_the_lead_never_recorded(self):
+        rows = [row(300, self.NOW, event="end", stage="finalize", step="finalize", actor="lead", round=1, to="publish"),
+                row(290, self.NOW, event="end", stage="test", step="redteam-review", actor="redteam", round=1,
+                    outcome="changes", to="build"),
+                row(280, self.NOW, event="end", stage="finalize", step="finalize", actor="lead", round=2, to="stop"),
+                row(279, self.NOW, event="end", stage="test", step="test", actor="qa", round=2, to="build"),
+                row(200, self.NOW, event="start", stage="test", step="redteam-review", actor="redteam", round=1)]
+        report = status.summarize(rows, 30, self.NOW, self.LOOP)
+        states = {s["step"]: s["state"] for s in report["step_timings"] if s["ended_at"] is None or s["state"] != "finished"}
+        self.assertEqual(states, {"publish": "superseded", "build": "superseded", "redteam-review": "running"})
+
+    def test_a_check_passed_at_the_head_the_work_loop_hands_on_stays_closed(self):
+        def run_rows(minutes, step, actor, head):
+            return [row(minutes, self.NOW, event="role-run-start", step=step, role=actor, round=3, launch_id=step,
+                        head=head),
+                    row(minutes - 1, self.NOW, event="role-run-end", step=step, role=actor, round=3, launch_id=step,
+                        head=head, ok=True)]
+        rows = [row(400, self.NOW, event="end", stage="finalize", step="finalize", actor="lead", round=3, to="stop",
+                    head="aaa"),
+                *run_rows(390, "redteam-review", "redteam", "aaa"),
+                row(380, self.NOW, event="end", stage="test", step="redteam-review", actor="redteam", round=3,
+                    outcome="approved", to="stop"),
+                *run_rows(370, "test", "qa", "aaa"),
+                row(300, self.NOW, event="end", stage="test", step="test", actor="qa", round=3, outcome="fail",
+                    to="recheck"),
+                row(299, self.NOW, event="start", stage="review", step="recheck", actor="pair", round=3),
+                row(290, self.NOW, event="end", stage="review", step="recheck", actor="pair", round=3, to="finalize"),
+                row(280, self.NOW, event="end", stage="finalize", step="finalize", actor="lead", round=3, to="stop",
+                    head="aaa")]
+        report = status.summarize(rows, 30, self.NOW, self.LOOP)
+        self.assertEqual([(a["step"], a["reason"]) for a in report["attention"]], [("test", "stalled")])
+        rows[-1] = json.dumps({**json.loads(rows[-1]), "head": "bbb"})  # a new head needs every check again
+        report = status.summarize(rows, 30, self.NOW, self.LOOP)
+        self.assertEqual(sorted(a["step"] for a in report["attention"]), ["redteam-review", "test"])
+        # Rows written before heads were recorded open every check, as before.
+        rows = [json.dumps({k: v for k, v in json.loads(r).items() if k != "head"}) for r in rows]
+        report = status.summarize(rows, 30, self.NOW, self.LOOP)
+        self.assertEqual(sorted(a["step"] for a in report["attention"]), ["redteam-review", "test"])
 
     def test_a_pending_plan_check_closes_when_the_lead_starts_build_and_running_checks_stay(self):
         rows = [row(300, self.NOW, event="end", stage="plan", step="plan", actor="lead", round=1, to="plan-check"),

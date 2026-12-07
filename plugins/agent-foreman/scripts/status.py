@@ -397,6 +397,9 @@ def main(argv):
                 for key, env in (("agent", "AF_AGENT"), ("launch_id", "AF_LAUNCH_ID")):
                     if os.environ.get(env):
                         row[key] = os.environ[env]
+                if args.event == "end":  # the lead runs in its task checkout; the checks judge this commit
+                    from launch import head_commit
+                    row["head"] = head_commit()
         if args.outcome:
             row.update(outcome=args.outcome, to=target)
             if entry and entry["actor"] == "qa" and args.outcome == "script" and target == "verify":
