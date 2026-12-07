@@ -77,6 +77,20 @@ class Note(unittest.TestCase):
                          ("review", "recheck", "end", 2, "리뷰 통과", "approved"))
         self.assertNotIn("runs", row)
 
+    def test_a_check_step_takes_the_round_of_the_build_session_that_ended(self):
+        self.home.write("loop.json", {
+            "work": [{"id": "publish", "stage": "finalize", "actor": "lead", "does": "x", "next": {"done": "stop"}}],
+            "check": [{"id": "test", "stage": "test", "actor": "qa", "does": "x", "next": {"pass": "stop"}}]})
+        with open(self.file, "w") as f:
+            f.write(json.dumps({"time": "2026-12-07T09:00:00Z", "event": "end", "stage": "finalize",
+                                "step": "publish", "round": 7, "to": "stop", "outcome": "done"}) + "\n")
+        r = run("status.py", "note", "--file", self.file, "--stage", "test", "--step", "test", "--event", "start")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(lines(self.file)[-1]["round"], 7)  # the pass the check verifies, as watch counts it
+        rows = lines(self.file)
+        self.assertEqual(status.active_round(rows, "test", {"test"}), 7)
+        self.assertIsNone(status.active_round(rows[:1], "publish", {"test"}))  # a work step: no handoff to it
+
     def test_plan_handoff_keeps_the_latest_round(self):
         self.home.write("loop.json", {"work": [
             {"id": "plan", "stage": "plan", "actor": "lead", "does": "Plan",
@@ -221,6 +235,77 @@ def row(minutes_ago, now, **fields):
 
 class Summarize(unittest.TestCase):
     NOW = 1_800_000_000
+    LOOP = {"work": [{"id": step, "stage": stage, "actor": actor, "does": "x", "next": {}}
+                     for step, stage, actor in (("plan", "plan", "lead"), ("plan-check", "plan", "foreman"),
+                                                ("build", "build", "lead"), ("fix", "review", "lead"),
+                                                ("recheck", "review", "pair"), ("finalize", "finalize", "lead"))],
+            "check": [{"id": step, "stage": "test", "actor": actor, "does": "x", "next": {}}
+                      for step, actor in (("redteam-review", "redteam"), ("test", "qa"))]}
+
+    def test_a_step_the_lead_left_behind_does_not_stall(self):
+        rows = [row(300, self.NOW, event="start", stage="review", step="fix", actor="lead", round=4),
+                row(290, self.NOW, event="end", stage="review", step="fix", actor="lead", round=4,
+                    outcome="done", to="recheck"),
+                row(280, self.NOW, event="start", stage="finalize", step="finalize", actor="lead", round=1),
+                row(270, self.NOW, event="stop", stage="finalize", step="finalize", round=1,
+                    done="waiting: Redteam, then QA")]
+        report = status.summarize(rows, 30, self.NOW, self.LOOP)
+        self.assertEqual([(s["step"], s["state"]) for s in report["step_timings"]],
+                         [("fix", "finished"), ("recheck", "superseded"), ("finalize", "waiting")])
+        self.assertEqual(report["attention"], [])
+
+    def test_a_work_end_without_a_start_also_closes_a_handoff_not_taken(self):
+        rows = [row(300, self.NOW, event="end", stage="test", step="redteam-review", actor="redteam", round=1,
+                    outcome="changes", to="build"),
+                row(290, self.NOW, event="end", stage="finalize", step="finalize", actor="lead", round=7, to="stop")]
+        report = status.summarize(rows, 30, self.NOW, self.LOOP)
+        states = {s["step"]: s["state"] for s in report["step_timings"]}
+        self.assertEqual((states["build"], states["finalize"]), ("superseded", "finished"))
+
+    def test_a_pending_plan_check_closes_when_the_lead_starts_build_and_running_checks_stay(self):
+        rows = [row(300, self.NOW, event="end", stage="plan", step="plan", actor="lead", round=1, to="plan-check"),
+                row(290, self.NOW, event="start", stage="test", step="redteam-review", actor="redteam", round=1),
+                row(280, self.NOW, event="start", stage="build", step="build", actor="lead", round=1)]
+        report = status.summarize(rows, 30, self.NOW, self.LOOP)
+        states = {s["step"]: s["state"] for s in report["step_timings"]}
+        self.assertEqual(states["plan-check"], "superseded")
+        self.assertEqual(states["redteam-review"], "running")  # started: still watched
+        self.assertEqual({a["step"] for a in report["attention"]}, {"redteam-review", "build"})
+
+    def test_a_check_run_recorded_under_the_old_round_rule_still_counts(self):
+        rows = [row(300, self.NOW, event="end", stage="finalize", step="finalize", actor="lead", round=4, to="stop"),
+                row(290, self.NOW, event="start", stage="test", step="redteam-review", actor="redteam", round=1),
+                row(280, self.NOW, event="end", stage="test", step="redteam-review", actor="redteam", round=1,
+                    outcome="approved", to="stop"),
+                row(270, self.NOW, event="start", stage="test", step="test", actor="qa", round=1)]
+        report = status.summarize(rows, 30, self.NOW, self.LOOP)
+        self.assertEqual({s["step"]: (s["state"], s["round"]) for s in report["step_timings"]},
+                         {"finalize": ("finished", 4), "redteam-review": ("finished", 1), "test": ("running", 1)})
+
+    def test_a_stop_after_a_handoff_holds_the_next_step(self):
+        rows = [row(300, self.NOW, event="end", stage="plan", step="plan-check", actor="foreman", round=1, to="build"),
+                row(299, self.NOW, event="stop", stage="plan", step="plan-check", actor="foreman", round=1,
+                    done="waiting: person accepts ADR 0058")]
+        report = status.summarize(rows, 30, self.NOW, self.LOOP)
+        self.assertEqual([(s["step"], s["state"]) for s in report["step_timings"]],
+                         [("plan-check", "finished"), ("build", "waiting")])
+        self.assertEqual(report["attention"], [])
+        rows.append(row(10, self.NOW, event="start", stage="build", step="build", actor="lead", round=1))
+        report = status.summarize(rows, 5, self.NOW, self.LOOP)
+        self.assertEqual([(a["step"], a["reason"]) for a in report["attention"]], [("build", "stalled")])
+
+    def test_check_steps_follow_the_round_their_rows_record(self):
+        rows = [row(300, self.NOW, event="end", stage="finalize", step="finalize", actor="lead", round=7, to="stop"),
+                row(290, self.NOW, event="start", stage="test", step="test", actor="qa", round=7),
+                row(280, self.NOW, event="end", stage="test", step="test", actor="qa", round=7, outcome="pass",
+                    to="stop"),
+                row(270, self.NOW, event="start", stage="test", step="redteam-review", actor="redteam", round=7),
+                row(260, self.NOW, event="end", stage="test", step="redteam-review", actor="redteam", round=7,
+                    outcome="approved", to="stop")]
+        report = status.summarize(rows, 30, self.NOW, self.LOOP)
+        self.assertEqual({s["step"]: s["state"] for s in report["step_timings"]},
+                         {"finalize": "finished", "test": "finished", "redteam-review": "finished"})
+        self.assertEqual(report["attention"], [])
 
     def test_stage_beat_and_stall(self):
         rows = [row(50, self.NOW, stage="build", step="implement", event="start", round=None),

@@ -46,8 +46,9 @@ update and stop state. The default threshold is the settings'
 ops.stall_minutes. Per machine it also prints the free disk space of the home
 directory's disk, `low` under the settings' ops.disk_min_free_gb. It also
 reports measured step and stage times and each actionable wait. `watch`
-waits on the task journal and prints one alert as soon as it is actionable.
-Pass a previous alert ID again when rearming a watcher for the same task.
+waits on the task journal until an alert is actionable, then prints every
+actionable alert, one JSON line each. Pass each handled alert ID again when
+rearming a watcher for the same task.
 
 Exit codes: 2 = bad arguments, 1 = a machine could not be read, 6 = missing step evidence.
 """
@@ -161,13 +162,23 @@ def stage_rows(path):
         pass
 
 
-def active_round(rows, step):
-    """Find the most recent start or handoff that established this step's round."""
+def check_steps(task_loop):
+    """The ids of the verification session's steps."""
+    return {s["id"] for s in (task_loop or {}).get("check", []) if isinstance(s, dict) and "id" in s}
+
+
+def active_round(rows, step, checks=()):
+    """Find the most recent start or handoff that established this step's round.
+    A check step (in `checks`) verifies the build session's pass, so a work
+    step's `end` to stop hands it that round, as status.py watch counts it."""
+    check = step in checks
     for row in reversed(rows):
         if type(row.get("round")) is not int:
             continue
         if ((row.get("event") == "end" and row.get("to") == step)
-                or (row.get("event") == "start" and row.get("step") == step)):
+                or (row.get("event") == "start" and row.get("step") == step)
+                or (check and row.get("event") == "end" and row.get("to") == "stop"
+                    and row.get("step") not in checks)):
             return row["round"]
     return None
 
@@ -255,17 +266,19 @@ def watch_task(path, stall_seconds, ignored):
     timing = Timing(workflow_steps(load_loop(path)), os.path.basename(os.path.dirname(path)))
     generation = ""
 
-    def next_alert(now):
+    def alerts(now):
+        """(due, alert) for each alert not yet handled, earliest first."""
+        out = []
         for due, alert in timing.attention(stall_seconds, now):
             alert["alert_id"] = f"{generation}:{alert['alert_id']}"
             if alert["alert_id"] not in ignored:
-                return due, alert
-        return None, None
+                out.append((due, alert))
+        return out
 
     def wake_after():
         now = time.time()
-        deadline, _ = next_alert(now)
-        return None if deadline is None else max(0, deadline - now)
+        pending = alerts(now)
+        return None if not pending else max(0, pending[0][0] - now)
 
     cleanup_on_signal()
     with closing(watch(path, after=0, disconnect_fd=sys.stdout.fileno(), wake_after=wake_after)) as stream:
@@ -276,9 +289,10 @@ def watch_task(path, stall_seconds, ignored):
                 timing.add(event["entry"])
             elif event["event"] == "checkpoint":
                 now = time.time()
-                deadline, alert = next_alert(now)
-                if deadline is not None and deadline <= now:
+                due = [alert for deadline, alert in alerts(now) if deadline <= now]
+                for alert in due:  # one JSON line each
                     print(json.dumps(alert, ensure_ascii=False), flush=True)
+                if due:
                     return 0
     return 0
 
@@ -366,7 +380,7 @@ def main(argv):
         step = args.step or (entry or {}).get("id", "")
         round_number = args.round
         if round_number is None and entry is not None:
-            round_number = active_round(list(stage_rows(path)), step) or 1
+            round_number = active_round(list(stage_rows(path)), step, check_steps(task_loop)) or 1
         if (entry and args.event == "start" and entry["actor"] == "lead"
                 and (args.stage != "plan" or step in ("build", "finalize"))
                 and task_loop.get("triage")):

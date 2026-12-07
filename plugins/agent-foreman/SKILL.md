@@ -619,13 +619,14 @@ value.
   python3 <bundle>/scripts/status.py watch --file <task folder>/status.jsonl --stall <minutes>
   ```
 
-  The watcher returns one alert as soon as a step requests input, reports a
-  block, loses a reviewer, or reaches its deadline without an update.
-  When it returns, tell the person which step and actor need attention,
+  The watcher returns as soon as a step requests input, reports a block,
+  loses a reviewer, or reaches its deadline without an update. It prints
+  every alert due at that moment, one JSON line each. For each alert, tell
+  the person which step and actor need attention,
   how long it has been since the last update, and what the evidence shows.
   Include any recovery already in progress. Record this update as a
   `status-report` as described in **Reporting**. Rearm with
-  `--ignore-alert <alert_id>` for alerts already handled on that task.
+  `--ignore-alert <alert_id>` for every alert already handled on that task.
   Repeat the option for several IDs. Cancel the watcher at task cleanup.
   A watcher error calls for reconciling the journal and the machine.
 - Attribute a role failure to the stage, step, role, profile and harness

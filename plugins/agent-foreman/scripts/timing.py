@@ -161,11 +161,18 @@ class Timing:
             return
         event, round_number = row["event"], row.get("round")
         current = self.live.get(name)
-        if current is not None and current.newer_than(round_number):
+        # A handoff's round is a guess until the step starts; a start replaces it.
+        if current is not None and current.newer_than(round_number) and not (
+                event == "start" and current.started is None):
             return
         stop = STOP_KIND.match(str(row.get("done") or "").strip()) if event == "stop" else None
         blocked = bool(row.get("blocked")) or (stop is not None and stop[1].lower() == "blocked")
         if current is None and event == "stop" and not blocked:
+            # Waiting after its handoff: the step handed to has not started on purpose.
+            for step in self.live.values():
+                if step.started is None and step.state == "pending":
+                    self.touch(step, at)
+                    step.state = "waiting"
             return
         step = self.open_step(name, round_number, at, row.get("stage"), row.get("actor"))
         if isinstance(row.get("stage"), str):
@@ -173,6 +180,11 @@ class Timing:
         if isinstance(row.get("actor"), str):
             step.actor = row["actor"] or step.actor
         self.touch(step, at)
+        if event in ("start", "end") and self.steps.get(name, {}).get("phase") == "work":
+            # The lead works one step at a time: a handoff it did not take is over.
+            for other in [s for s in self.live.values() if s is not step
+                          and s.state in ("pending", "waiting") and s.started is None]:
+                self.close(other, at, "superseded")
         if event == "end":
             self.close(step, at, "finished")
             target = row.get("to")

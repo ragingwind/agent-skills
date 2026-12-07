@@ -326,6 +326,26 @@ class PromptMode(unittest.TestCase):
                           "evidence": "reviews/pair-1-1.json"})
         self.assertNotIn("private gateway details", content)
 
+    def test_a_check_role_records_the_round_of_the_build_session_that_ended(self):
+        task = os.path.join(self.home.root, "task")
+        out = os.path.join(task, "reviews", "redteam-1-1.json")
+        self.home.write("task/loop.json", {
+            "work": [{"id": "publish", "stage": "finalize", "actor": "lead", "does": "x", "next": {"done": "stop"}}],
+            "check": [{"id": "redteam-review", "stage": "test", "actor": "redteam", "does": "x",
+                       "next": {"approved": "stop"}}]})
+        journal = self.home.write("task/status.jsonl", json.dumps(
+            {"event": "end", "step": "publish", "stage": "finalize", "round": 4, "to": "stop",
+             "time": "2026-12-01T00:00:00Z"}) + "\n")
+        clone, _ = self.git_checkout()
+        result = run("launch.py", "sonnet", "--print", "--prompt-file", self.prompt, "--out", out,
+                     "--role", "redteam", "--step", "redteam-review", "--name", "redteam-1", "--task-dir", task,
+                     env={**self.env, "FAKE_RESULT": "**Verdict: approved**"}, workdir=clone)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        with open(out[:-5] + ".meta.json") as f:
+            self.assertEqual(json.load(f)["round"], 4)
+        with open(journal) as f:
+            self.assertEqual({json.loads(line).get("round") for line in f if "role-run" in line}, {4})
+
     def test_verdict_in_the_summary(self):
         r = self.launch("opus", FAKE_RESULT="must-fix: none\n**Verdict: approved**")
         self.assertEqual(r.returncode, 0, r.stderr)

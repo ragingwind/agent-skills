@@ -274,8 +274,10 @@ def main():
             prepare_adapter(adapter, bundle, kind)
             return run_once(adapter, argv, child, args.prompt_file, args.out, meta, lock.fileno())
     if args.step:
-        from status import active_round, stage_rows
-        meta.update(step=args.step, round=active_round(list(stage_rows(child["AF_STATUS_FILE"])), args.step))
+        from status import active_round, check_steps, load_loop, stage_rows
+        journal = child["AF_STATUS_FILE"]
+        meta.update(step=args.step, round=active_round(list(stage_rows(journal)), args.step,
+                                                       check_steps(load_loop(journal))))
     return run_once(adapter, argv, child, args.prompt_file, args.out, meta, args.lock_fd)
 
 

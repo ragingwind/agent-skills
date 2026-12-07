@@ -76,6 +76,18 @@ class JournalEvents(unittest.TestCase):
         self.assertNotEqual(second["alert_id"], first["alert_id"])
         self.assertGreaterEqual(second["seconds_since_update"], 0.6)
 
+    def test_status_watcher_returns_every_due_alert_at_once(self):
+        now = stamp(time.time())
+        events.append(self.path, {"time": now, "event": "start", "stage": "test", "step": "redteam-review",
+                                  "actor": "redteam"})
+        events.append(self.path, {"time": now, "event": "start", "stage": "test", "step": "test", "actor": "qa"})
+        watch = self.watcher(0.01)
+        self.assertEqual(watch.wait(timeout=5), 0)
+        alerts = [json.loads(line) for line in watch.stdout.read().splitlines()]
+        self.assertEqual(sorted(a["step"] for a in alerts), ["redteam-review", "test"])
+        rearmed = self.watcher(0.01, *[arg for a in alerts for arg in ("--ignore-alert", a["alert_id"])])
+        self.assertFalse(select.select([rearmed.stdout], [], [], 1)[0], "repeated a handled alert")
+
     def test_status_watcher_skips_obsolete_failure_on_attach_and_cleans_up_on_exit(self):
         review = {"time": stamp(time.time()), "step": "review"}
         events.append(self.path, {**review, "event": "start", "stage": "review", "actor": "pair"})
