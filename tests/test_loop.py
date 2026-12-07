@@ -161,6 +161,12 @@ class Skills(unittest.TestCase):
         self.assertIn("pstack:how", loop.resolve_skill("how", [], self.LOCAL)[1])
         self.assertEqual(loop.resolve_skill("ghost", [], self.LOCAL)[0], "missing")
 
+    def test_a_qualified_name_takes_only_its_plugin(self):
+        self.assertEqual(loop.resolve_skill("pstack:how", [], self.LOCAL), ("bundle", "pstack:how"))
+        self.assertEqual(loop.resolve_skill("flowkit:tidy", [], self.LOCAL),
+                         ("missing", "flowkit:tidy is neither a project skill there nor a skill on this machine"))
+        self.assertEqual(loop.resolve_skill("flowkit:scenario", ["scenario"], self.LOCAL)[0], "missing")
+
     def test_a_plugin_dir_skill_goes_with_its_plugin(self):
         local = {**self.LOCAL, "flow:impl": "/p/skills/impl", "flow:pr": "/p/skills/pr"}
         self.assertEqual(loop.resolve_skill("impl", [], local, whole={"flow"}), ("plugin", "flow:impl"))

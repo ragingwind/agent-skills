@@ -520,11 +520,15 @@ def project_skill_names(label, path, saved=None):
 def resolve_skill(name, project_names, local, whole=()):
     """Where one stage skill comes from: ("project", name), ("plugin", ref) for
     a skill of a plugin in `whole` (loaded into the agent whole), ("bundle",
-    local ref) or ("missing", reason). A project skill wins over a user skill."""
+    local ref) or ("missing", reason). A project skill wins over a user skill.
+    A plugin:skill name takes only that plugin's skill."""
     short = name.split(":")[-1]
     if ":" not in name and short in project_names:
         return "project", short
-    matches = [name] if name in local else [ref for ref in local if ref.split(":")[-1] == short]
+    if ":" in name:
+        matches = [name] if name in local else []
+    else:
+        matches = [ref for ref in local if ref.split(":")[-1] == short]
     if len(matches) > 1:
         return "missing", f"{name} matches {', '.join(matches)}; name one of them"
     if not matches:
