@@ -1,9 +1,9 @@
-import io
 import json
 import os
 import re
+import shutil
+import subprocess
 import unittest
-import zipfile
 from unittest import mock
 
 from helpers import TempHome, run
@@ -101,10 +101,47 @@ class Bundle(unittest.TestCase):
         self.assertTrue(os.path.isfile(os.path.join(path, "skills", "tidy", "SKILL.md")))
         self.assertEqual(bundle.write_local(h, files), (path, "cached"))
 
-    def test_zip_holds_every_file(self):
-        _, files, _, _ = bundle.build("o/r", [])
-        with zipfile.ZipFile(io.BytesIO(bundle.zipped(files))) as z:
-            self.assertEqual({n: z.read(n) for n in z.namelist()}, files)
+    def executable_script(self):
+        script = self.home.write("skills/tidy/scripts/note.sh", "#!/bin/sh\necho noted\n")
+        os.chmod(script, 0o755)
+        return script
+
+    def assert_runs_where_unpacked(self, path):
+        note = os.path.join(path, "skills", "tidy", "scripts", "note.sh")
+        self.assertEqual(subprocess.run([note], capture_output=True, text=True).stdout, "noted\n")
+        for data in ("SKILL.md", "scripts/run.py"):
+            self.assertFalse(os.access(os.path.join(path, "skills", "tidy", data), os.X_OK), data)
+
+    def test_an_executable_script_runs_from_the_local_bundle(self):
+        h1, _, _, _ = bundle.build("o/r", [])
+        script = self.executable_script()
+        h2, files, _, _ = bundle.build("o/r", [])
+        self.assert_runs_where_unpacked(bundle.write_local(h2, files)[0])
+        os.chmod(script, 0o644)
+        self.assertNotIn(bundle.build("o/r", [])[0], (h2,))  # only the mode changed: a new bundle
+        os.chmod(script, 0o755)
+        self.assertEqual(bundle.build("o/r", [])[0], h2)
+        self.assertNotEqual(h1, h2)
+
+    def test_an_executable_script_runs_from_a_remote_bundle(self):
+        self.executable_script()
+        h, files, _, _ = bundle.build("o/r", [])
+        remote = os.path.join(self.home.root, "remote")
+        real_run = subprocess.run
+
+        def fake_run(argv, **kwargs):
+            if argv[0] == "scp":
+                shutil.copy(argv[-2], argv[-1].split(":", 1)[1])
+                return subprocess.CompletedProcess(argv, 0, "", "")
+            return real_run(argv, **kwargs)
+
+        shell = lambda target, command: real_run(["sh", "-c", command], capture_output=True, text=True,
+                                                 check=True).stdout
+        with mock.patch.object(bundle, "REMOTE_CACHE", remote), mock.patch.object(bundle, "ssh", side_effect=shell), \
+                mock.patch.object(bundle.subprocess, "run", side_effect=fake_run):
+            path, status = bundle.push_remote("worker", h, files)
+        self.assertEqual(status, "uploaded")
+        self.assert_runs_where_unpacked(path)
 
     def test_unknown_skill_stops(self):
         with self.assertRaises(SystemExit) as e:

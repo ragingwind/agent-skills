@@ -34,8 +34,8 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
-import zipfile
 
 import adapters
 import loop as loops
@@ -60,9 +60,14 @@ def fail(code, message):
     sys.exit(code)
 
 
+class Executable(bytes):
+    """A file's bytes when the file is executable, so the bundle keeps that bit."""
+
+
 def _read(path):
     with open(path, "rb") as f:
-        return f.read()
+        data = f.read()
+    return Executable(data) if os.stat(path).st_mode & 0o100 else data
 
 
 def _tree(src):
@@ -106,7 +111,7 @@ def contents(cfg, skill_dirs, plugins=None):
 def digest(files):
     h = hashlib.sha256()
     for rel in sorted(files):
-        h.update(rel.encode() + b"\0" + files[rel] + b"\0")
+        h.update(rel.encode() + b"\0" + files[rel] + (b"\1" if isinstance(files[rel], Executable) else b"\0"))
     return h.hexdigest()[:16]
 
 
@@ -123,6 +128,8 @@ def write_local(bundle_hash, files):
         os.makedirs(os.path.dirname(dest), exist_ok=True)
         with open(dest, "wb") as f:
             f.write(data)
+        if isinstance(data, Executable):
+            os.chmod(dest, os.stat(dest).st_mode | 0o111)
     try:
         os.rename(tmp, path)
     except OSError:
@@ -130,13 +137,15 @@ def write_local(bundle_hash, files):
     return path, "built"
 
 
-def zipped(files):
+def tarred(files):
+    """The bundle as a gzipped tar, which keeps each file's executable bit."""
     buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+    with tarfile.open(fileobj=buf, mode="w:gz") as t:
         for rel in sorted(files):
-            info = zipfile.ZipInfo(rel, date_time=(1980, 1, 1, 0, 0, 0))
-            info.compress_type = zipfile.ZIP_DEFLATED
-            z.writestr(info, files[rel])
+            info = tarfile.TarInfo(rel)
+            info.size = len(files[rel])
+            info.mode = 0o755 if isinstance(files[rel], Executable) else 0o644
+            t.addfile(info, io.BytesIO(files[rel]))
     return buf.getvalue()
 
 
@@ -159,15 +168,15 @@ def push_remote(target, bundle_hash, files):
     path = f"{remote_root}/{bundle_hash}"
     if state == "cached":
         return path, "cached"
-    with tempfile.NamedTemporaryFile(suffix=".zip") as tmp:
-        tmp.write(zipped(files))
+    with tempfile.NamedTemporaryFile(suffix=".tgz") as tmp:
+        tmp.write(tarred(files))
         tmp.flush()
         r = subprocess.run(["scp", "-q", "-o", "BatchMode=yes", tmp.name,
-                            f"{target}:{remote_root}/{bundle_hash}.zip"], capture_output=True, text=True)
+                            f"{target}:{remote_root}/{bundle_hash}.tgz"], capture_output=True, text=True)
         if r.returncode != 0:
             fail(1, f"scp to {target} failed: {r.stderr.strip()[:300]}")
-    ssh(target, f"cd {shlex.quote(remote_root)} && rm -rf {h}.tmp && python3 -m zipfile -e {h}.zip {h}.tmp && "
-                f"{{ test -d {h} || mv {h}.tmp {h}; }} && rm -rf {h}.tmp {h}.zip && "
+    ssh(target, f"cd {shlex.quote(remote_root)} && rm -rf {h}.tmp && mkdir {h}.tmp && tar -xzf {h}.tgz -C {h}.tmp && "
+                f"{{ test -d {h} || mv {h}.tmp {h}; }} && rm -rf {h}.tmp {h}.tgz && "
                 f"test -f {h}/bundle.json")
     return path, "uploaded"
 
