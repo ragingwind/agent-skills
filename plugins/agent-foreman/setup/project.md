@@ -77,29 +77,12 @@ ready. Exit 3 lists the problems:
 Save a machine that has problems only when the person says so; the
 foreman's preflight checks it again.
 
-## 4. Run the full test command once
+## 4. Save
 
-A new or changed full test command runs once before it is saved. Ask with
-AskUserQuestion: `Run it once` (recommended), or `Save without running`.
-Say that a run takes the time and disk of a whole test run, and that a
-command saved without a run may fail at the first gate.
-
-To run it, take one chosen machine, with no task running there when
-possible. Make a clone at the default branch, run the command in it in the
-background, and remove the clone:
-
-```bash
-python3 <skill>/scripts/clone.py make --project <repo> --task setup --agent tests --ref origin/<default branch> --no-push --machine <label>
-python3 <skill>/scripts/remote.py <label> --project <repo> --cwd <clone> -- sh -c '<full test command>'
-python3 <skill>/scripts/clone.py remove --project <repo> --task setup --agent tests --machine <label>
-```
-
-Exit 0: save it. Otherwise show the last lines of the output, and ask for
-the command to save: a fixed one (it runs again), or none.
-
-## 5. Save
-
-At the project's level (`setup.md` "4. Save"). A new project's settings:
+At the project's level (`setup.md` "4. Save"). When the full test command
+is new or changed, save without `tests` first: the clone and the remote
+run in step 5 read the machines from the saved settings. A new project's
+settings, with `tests` as step 5 adds it:
 
 ```json
 {
@@ -123,6 +106,28 @@ the machine, terminal and test settings the person approved.
 Preview the complete settings with
 `config.py save project --project <repo> --dry-run` before saving.
 An omitted `full_mode` means `inline`. Each task uses its saved loop.
+
+## 5. Run the full test command once
+
+A new or changed full test command runs once before it is saved. The run
+uses the machines saved in step 4. Ask with
+AskUserQuestion: `Run it once` (recommended), or `Save without running`.
+Say that a run takes the time and disk of a whole test run, and that a
+command saved without a run may fail at the first gate.
+
+To run it, take one chosen machine, with no task running there when
+possible. Make a clone at the default branch, run the command in it in the
+background, and remove the clone:
+
+```bash
+python3 <skill>/scripts/clone.py make --project <repo> --task setup --agent tests --ref origin/<default branch> --no-push --machine <label>
+python3 <skill>/scripts/remote.py <label> --project <repo> --cwd <clone> -- sh -c '<full test command>'
+python3 <skill>/scripts/clone.py remove --project <repo> --task setup --agent tests --machine <label>
+```
+
+Exit 0: save it: start from `config.py show --project <repo>`, add
+`tests`, and save again. Otherwise show the last lines of the output, and ask for
+the command to save: a fixed one (it runs again), or none.
 
 ## Interactive terminal
 

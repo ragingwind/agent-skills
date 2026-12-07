@@ -54,6 +54,26 @@ class Repo(unittest.TestCase):
         return self.clone("make", "--project", "o/r", "--task", "t1", "--agent", agent, "--ref", "origin/main", *extra)
 
 
+class SetupTrial(Repo):
+    """setup/project.md: a new project saves its machines first, then runs its full test command once."""
+
+    def test_the_trial_runs_after_the_machines_are_saved(self):
+        os.remove(os.path.join(self.home.root, "state", "agent-foreman", "projects", "o-r", "project.json"))
+        trial = ("make", "--project", "o/r", "--task", "setup", "--agent", "tests", "--ref", "origin/main",
+                 "--no-push", "--machine", "local")
+        self.assertEqual(self.clone(*trial)[0], 3)  # nothing saved yet: the step order matters
+        settings = json.dumps({"repo": "o/r", "workspace": "r", "machines": {"local": self.checkout}})
+        r = subprocess.run([sys.executable, os.path.join(SCRIPTS, "config.py"), "save", "project", "--project", "o/r"],
+                           input=settings, capture_output=True, text=True, env={**os.environ, **self.env})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        code, out, err = self.clone(*trial)
+        self.assertEqual(code, 0, err)
+        test = subprocess.run([sys.executable, os.path.join(SCRIPTS, "remote.py"), "local", "--project", "o/r",
+                               "--cwd", out["path"], "--", "sh", "-c", "test -f a.txt && echo full tests pass"],
+                              capture_output=True, text=True, env={**os.environ, **self.env})
+        self.assertEqual((test.returncode, test.stdout.strip()), (0, "full tests pass"), test.stderr)
+
+
 class Clone(Repo):
     def test_make_points_origin_at_github_and_starts_clean(self):
         code, out, err = self.make()
