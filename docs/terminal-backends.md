@@ -110,6 +110,10 @@ adapter, especially when terminal trust blocks an agent before its hooks run.
 Codex 0.174.0, idle in a trusted folder, showed `› Ask Codex to do anything`
 and ended its screen with `← for agents · ? for shortcuts` (checked
 2026-12-07 in tmux). The Codex adapter's `INPUT_SCREEN` is that footer text.
+On local Rex 0.1.0-preview.25 the same idle Codex, read through
+`rex_terminal.read_visible`, ended with that footer, showed no trust screen,
+and `inspect_terminal` reported `running` in its working directory
+(checked 2026-12-07).
 Rex's CLI event stream has no documented subscription acknowledgment line.
 The journal stream acknowledges subscription before a prompt can be sent and
 can replay completed records after reconnect.
