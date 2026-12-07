@@ -54,13 +54,12 @@ class HerdrTerminalTests(unittest.TestCase):
         self.assertEqual(shlex.split(launch[-1]), ["exec", "/bin/sh", "-c", 'cd "$1" || exit; shift; exec "$@"',
                                                    "foreman-cwd", "/code two", *supplied])
 
-    def test_stage_goes_to_pane_tokens_with_the_pane_id_first(self):
+    def test_label_pane_sets_the_panes_own_label(self):
         self.run.return_value = output()
-        terminal.report_stage(REF, "verify", 2)
-        self.assertEqual(self.commands(), [[*PREFIX, "pane", "report-metadata", "w1:p2", "--source", "agent-foreman",
-                                            "--token", "stage=verify", "--token", "round=2"]])
-        with self.assertRaisesRegex(ValueError, "a stage"):
-            terminal.report_stage(REF, "", 1)
+        terminal.label_pane(REF, "verify 2")
+        self.assertEqual(self.commands(), [[*PREFIX, "pane", "rename", "w1:p2", "verify 2"]])
+        with self.assertRaisesRegex(ValueError, "a pane label"):
+            terminal.label_pane(REF, "")
 
     def test_new_workspace_saves_the_local_server_and_names_its_initial_tab(self):
         self.run.side_effect = [response(workspaces=[]),

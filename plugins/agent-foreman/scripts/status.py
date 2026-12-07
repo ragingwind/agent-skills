@@ -172,9 +172,10 @@ def active_round(rows, step):
     return None
 
 def show_stage(label, stage, round_number, status_path):
-    """Name the task tab `label` (unless empty) and publish the current stage
-    where a viewer reads it: the Herdr pane's `stage` and `round` tokens, or
-    the Rex block label."""
+    """Name the task tab `label` (unless empty) and set the lead's pane label
+    to the current stage, `build` or from round 2 `build 2`: a viewer reads it
+    as the Herdr pane's or the Rex block's own label."""
+    pane_label = stage if round_number <= 1 else f"{stage} {round_number}"
     path = os.path.join(os.path.dirname(status_path), "terminal.json")
     try:
         with open(path, encoding="utf-8") as f:
@@ -192,7 +193,7 @@ def show_stage(label, stage, round_number, status_path):
             if not ref.get("launch_id") or ref["launch_id"] != os.environ.get("AF_LAUNCH_ID"):
                 raise ValueError("this status update is outside the saved launch")
             if ref["backend"] == "rex":
-                backend(ref).show_on_host(ref, label, stage, round_number)
+                backend(ref).show_on_host(ref, label, pane_label)
             elif ref["backend"] == "herdr" and os.environ.get("HERDR_TAB_ID") == ref["tab"]:
                 # Use the lead's native connection on the task machine.
                 local = {**ref, "machine": "local", "session": os.environ.get("HERDR_SESSION"),
@@ -200,7 +201,7 @@ def show_stage(label, stage, round_number, status_path):
                 herdr = backend(local)
                 if label:
                     herdr.rename(local, label)
-                herdr.report_stage(local, stage, round_number)
+                herdr.label_pane(local, pane_label)
             else:
                 raise ValueError("this process is outside the saved terminal")
         except (OSError, ValueError, RuntimeError, KeyError) as e:

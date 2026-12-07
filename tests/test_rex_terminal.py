@@ -145,11 +145,11 @@ class RexTerminal(unittest.TestCase):
         self.run.side_effect = [result(BLOCK), result(), result(), result(BLOCK), result()]
         with patch.dict("rex_terminal.os.environ", {"REX_BLOCK": PANE.removeprefix("block:")}):
             with self.assertRaisesRegex(ValueError, "not in the saved Rex pane"):
-                rex_terminal.show_on_host(REF, "#7 Wrong pane", "build", 1)
+                rex_terminal.show_on_host(REF, "#7 Wrong pane", "build")
             self.run.assert_not_called()
         with patch.dict("rex_terminal.os.environ", {"REX_BLOCK": PANE}):
-            rex_terminal.show_on_host(REF, "#7 Fix it", "verify", 2)
-            rex_terminal.show_on_host(REF, "", "build", 1)  # no new tab name; the stage still goes to the block
+            rex_terminal.show_on_host(REF, "#7 Fix it", "verify 2")
+            rex_terminal.show_on_host(REF, "", "build")  # no new tab name; the stage still goes to the block
         prefix = ["/bin/rex", "--autostart=false"]
         self.assertEqual([call.args[0] for call in self.run.call_args_list], [
             [*prefix, "block", "inspect", "-s", WORKSPACE, PANE, "--json"],
