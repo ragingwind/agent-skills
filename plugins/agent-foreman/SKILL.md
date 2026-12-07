@@ -619,8 +619,10 @@ value.
   python3 <bundle>/scripts/status.py watch --file <task folder>/status.jsonl --stall <minutes>
   ```
 
-  The watcher returns as soon as a step requests input, reports a block,
-  loses a reviewer, or reaches its deadline without an update. It prints
+  The watcher returns as soon as a step requests input, writes a stop
+  report (reason `reported`, with the report in `done`), reports a block,
+  loses a reviewer, or reaches its deadline without an update. Handle a
+  `reported` alert like the `report` event in the table below. It prints
   every alert due at that moment, one JSON line each. For each alert, tell
   the person which step and actor need attention,
   how long it has been since the last update, and what the evidence shows.
@@ -648,7 +650,7 @@ value.
 | --- | --- | --- |
 | started | the first wait after launch returns idle | Records readiness. Sends the brief when it is still pending |
 | stage | a new stage line in the status file | Updates the row's stage and step. For an `end` line, first check its evidence ("Evidence at every step") |
-| report | `status.py read` shows the task `stopped`, or a wait returns idle and the last lines hold `REPORT:` | The stop line's `done` holds the report. `ready`: check finalize's evidence, then the verification session. `waiting`: `plan-check` ("Evidence at every step"), or what you told the lead to wait for ("Coordinate"). `decision`: gather it with the other pending decisions and ask the person ("Ask the person"). `blocked`: fix what it needs or ask the person. A cut report is read from the transcript |
+| report | `status.py watch` returns a `reported` alert, `status.py read` shows the task `stopped`, or a wait returns idle and the last lines hold `REPORT:` | The stop line's `done` holds the report. `ready`: check finalize's evidence, then the verification session. `waiting`: `plan-check` ("Evidence at every step"), or what you told the lead to wait for ("Coordinate"). `decision`: gather it with the other pending decisions and ask the person ("Ask the person"). `blocked`: fix what it needs or ask the person. A cut report is read from the transcript |
 | question | the agent asks inside the task's scope | Answer with the recommended option; only a choice that changes behavior, an interface, a schema or a core module goes to the person |
 | blocked | a dialog on screen | A permission prompt goes to the person with the agent and the command; never answer it. A trust question: the adapter page. A question dialog is closed only when the person already answered it |
 | stalled | The task watcher returns a stall alert for its last recorded step update | Check the named step and role. Inspect its evidence before deciding whether it can continue |

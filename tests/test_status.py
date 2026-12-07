@@ -270,7 +270,8 @@ class Summarize(unittest.TestCase):
         report = status.summarize(rows, 30, self.NOW, self.LOOP)
         self.assertEqual([(s["step"], s["state"]) for s in report["step_timings"]],
                          [("fix", "finished"), ("recheck", "superseded"), ("finalize", "waiting")])
-        self.assertEqual(report["attention"], [])
+        self.assertEqual([(a["step"], a["reason"], a["done"]) for a in report["attention"]],
+                         [("finalize", "reported", "waiting: Redteam, then QA")])
 
     def test_a_work_end_without_a_start_also_closes_a_handoff_not_taken(self):
         rows = [row(300, self.NOW, event="end", stage="test", step="redteam-review", actor="redteam", round=1,
@@ -345,8 +346,14 @@ class Summarize(unittest.TestCase):
                     done="waiting: person accepts ADR 0058")]
         report = status.summarize(rows, 30, self.NOW, self.LOOP)
         self.assertEqual([(s["step"], s["state"]) for s in report["step_timings"]],
-                         [("plan-check", "finished"), ("build", "waiting")])
-        self.assertEqual(report["attention"], [])
+                         [("plan-check", "finished"), ("build", "waiting"), ("plan-check", "waiting")])
+        reported, = report["attention"]  # the report, on the step it names
+        self.assertEqual((reported["step"], reported["reason"], reported["seconds_since_update"]),
+                         ("plan-check", "reported", 299 * 60))
+        idle = rows + [row(200, self.NOW, event="turn-start", agent="issue-7"),
+                       row(199, self.NOW, event="turn-end", agent="issue-7")]
+        later = status.summarize(idle, 30, self.NOW, self.LOOP, task="issue-7")
+        self.assertEqual([a["alert_id"] for a in later["attention"]], [reported["alert_id"]])  # a turn is no answer
         rows.append(row(10, self.NOW, event="start", stage="build", step="build", actor="lead", round=1))
         report = status.summarize(rows, 5, self.NOW, self.LOOP)
         self.assertEqual([(a["step"], a["reason"]) for a in report["attention"]], [("build", "stalled")])
@@ -456,7 +463,7 @@ class Summarize(unittest.TestCase):
         later = status.summarize(rows, 10, self.NOW + 400)
         self.assertEqual(later["attention"][0]["reason"], "stalled")
 
-    def test_handoff_watches_for_enabled_checks_and_respects_a_planned_wait(self):
+    def test_handoff_watches_for_enabled_checks_and_reports_a_planned_wait_once(self):
         def event(minutes, **fields):
             return row(minutes, self.NOW, **fields)
 
@@ -469,7 +476,13 @@ class Summarize(unittest.TestCase):
         self.assertEqual((pending["step"], pending["reason"], pending["elapsed_seconds"]), ("test", "stalled", None))
         self.assertEqual(status.summarize(ready, 10, self.NOW, {"work": work})["attention"], [])
         waiting = [event(30, event="stop", stage="plan", step="plan-check", done="REPORT: waiting — approval")]
-        self.assertEqual(status.summarize(waiting, 10, self.NOW)["attention"], [])
+        reported, = status.summarize(waiting, 10, self.NOW)["attention"]  # the report itself, at once
+        self.assertEqual((reported["reason"], reported["done"]), ("reported", "REPORT: waiting — approval"))
+        later = status.summarize(waiting, 10, self.NOW + 3600)["attention"]
+        self.assertEqual([a["alert_id"] for a in later], [reported["alert_id"]])  # never a second alert, no stall
+        waiting.append(event(20, event="turn-start", agent="issue-7"))
+        waiting.append(event(19, event="progress", stage="plan", step="plan-check", done="going on"))
+        self.assertEqual([a["reason"] for a in status.summarize(waiting, 30, self.NOW)["attention"]], [])
         stuck = [event(30, event="end", stage="plan", step="plan", to="build")]
         self.assertEqual(status.summarize(stuck, 10, self.NOW)["attention"][0]["step"], "build")
 

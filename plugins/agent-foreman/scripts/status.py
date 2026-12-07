@@ -46,7 +46,8 @@ update and stop state. The default threshold is the settings'
 ops.stall_minutes. Per machine it also prints the free disk space of the home
 directory's disk, `low` under the settings' ops.disk_min_free_gb. It also
 reports measured step and stage times and each actionable wait. `watch`
-waits on the task journal until an alert is actionable, then prints every
+waits on the task journal until an alert (a block, an input request, a stop
+report or a stall) is actionable, then prints every
 actionable alert, one JSON line each. Pass each handled alert ID again when
 rearming a watcher for the same task.
 

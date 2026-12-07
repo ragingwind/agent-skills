@@ -175,7 +175,6 @@ class Timing:
                 if step.started is None and step.state == "pending":
                     self.touch(step, at)
                     step.state = "waiting"
-            return
         step = self.open_step(name, round_number, at, row.get("stage"), row.get("actor"))
         if isinstance(row.get("stage"), str):
             step.stage = row["stage"] or step.stage
@@ -206,7 +205,7 @@ class Timing:
         elif blocked:
             self.block(step, at, {"reason": "blocked", "evidence": "status.jsonl"}, preserve=True)
         elif event == "stop":
-            step.state, step.problem = "waiting", None
+            self.reported(step, at, row)
         else:
             if event == "start" and step.started is None:
                 step.started = at
@@ -215,9 +214,15 @@ class Timing:
             if row.get("launch_id"):
                 step.launch_id = row["launch_id"]
             if event == "start" or not step.problem or step.problem["reason"] in (
-                "blocked", "permission-requested", "input-needed",
+                "blocked", "reported", "permission-requested", "input-needed",
             ):
                 step.state, step.problem = "running", None
+
+    def reported(self, step, at, row):
+        """A stop report: the foreman acts on it, so it alerts once, at once."""
+        step.state = "waiting"
+        step.problem = {"revision": self.revision, "at": at, "reason": "reported",
+                        "done": str(row.get("done") or ""), "evidence": "status.jsonl"}
 
     def block(self, step, at, problem, preserve=False):
         step.state = "blocked"
@@ -279,7 +284,7 @@ class Timing:
             step.state = "waiting"
             step.problem = {"revision": self.revision, "at": at, "reason": event,
                             "agent": row.get("agent", ""), "evidence": "status.jsonl"}
-        elif event == "turn-start" and step.problem:
+        elif event == "turn-start" and step.problem and step.problem["reason"] != "reported":
             step.state, step.problem = "running", None
         elif event in ("heartbeat", "turn-end") and step.problem and step.problem["reason"] == "permission-requested":
             step.state, step.problem = "running", None

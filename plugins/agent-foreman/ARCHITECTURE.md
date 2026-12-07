@@ -602,7 +602,10 @@ Pass conditions are code, not prose (`scripts/gate.py`).
   unknown elapsed time.
 - **Immediate alerts**: `status.py watch` follows the task journal on the
   machine that writes it. It waits for a recorded block or input request,
-  a failed role launch, or an active step's `ops.stall_minutes` deadline.
+  a stop report, a failed role launch, or an active step's
+  `ops.stall_minutes` deadline. A stop report alerts once, at once, on
+  the step it names, and holds that step until its next start, progress
+  or end line.
   It returns every alert due at that moment, one JSON line each. A work
   step handed on but not yet started closes when a work step starts or
   ends or a check starts, a `stop` after a handoff holds the step handed
