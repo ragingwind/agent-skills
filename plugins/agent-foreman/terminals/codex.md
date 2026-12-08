@@ -81,15 +81,17 @@ command in **Watch**. Read its result from that session handle and rearm
 with its alert ID. The journal waiter owns the inactivity deadline, so an
 alert can arrive between normal project status checks.
 
-**Check timer.** `codex_foreman.py` keeps the check timer while the Foreman
-runs. Every `ops.check_minutes` it queues a "Check timer:" message into this
-conversation (`codex queue`), which starts a turn when the current one ends
-or right away when the Foreman is idle. Run the periodic check in **Watch**
-on each one. It queues the next check only after you take the last, and it
-stops when the Foreman exits. A Foreman started another way has no timer:
-reconcile on startup, on terminal results and when the person asks. Its
-state is the record's `.timer.json` (`pending`, `taken`, `error`); at
-**Resume**, tell the person an `error`.
+**Check timer.** Where the main skill starts the check timer, run
+`codex_timer.py start --project <repo>` from this conversation's shell. It
+starts a background process that queues a "Check timer:" message into this
+conversation every `ops.check_minutes` (`codex queue`). The message starts a
+turn when the current one ends; run the periodic check in **Watch** on it.
+The next check is queued only after you take the last. One timer runs per
+conversation: running `start` again prints the running timer's state. The
+timer stops by itself when a check stays untaken and the conversation is
+unchanged for two intervals. Its state file, named in `start`'s output,
+holds `pending`, `taken`, `error` and `stopped`; at **Resume**, tell the
+person an `error` and start the timer again.
 
 Follow **Watch** and **Resume** in the main skill for pane tasks. Use the
 saved machine, pane, and bundle for each task. Reattach to working panes.

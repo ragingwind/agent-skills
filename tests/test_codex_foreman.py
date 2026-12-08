@@ -1,6 +1,7 @@
 """Exercise the native controller and local lead CLI from isolated checkouts."""
 
 from contextlib import closing
+import datetime
 import fcntl
 import json
 import os
@@ -221,13 +222,17 @@ class Controller(Workspace):
 class CheckTimer(Workspace):
     def setUp(self):
         super().setUp()
-        import codex_foreman
+        import codex_timer
+        self.codex_timer = codex_timer
         self.queue_log = self.root / "queue.jsonl"
-        self.record = Path(session.codex_record_path(self.checkout))
-        self.transcript = self.root / "native.jsonl"
+        self.codex_home = self.root / "codex-home"
+        day = self.codex_home / "sessions" / datetime.datetime.fromtimestamp(
+            int(THREAD.replace("-", "")[:12], 16) / 1000).strftime("%Y/%m/%d")
+        day.mkdir(parents=True)
+        self.transcript = day / f"rollout-2026-01-01T00-00-00-{THREAD}.jsonl"
         self.transcript.write_text('{"type":"session_meta"}\n')
         self.env = {**os.environ, "PATH": self.fake_path, "TEST_QUEUE_LOG": str(self.queue_log)}
-        self.timer = codex_foreman.CheckTimer(self.checkout, 600, stale=OTHER, env=self.env)
+        self.timer = codex_timer.Timer(THREAD, self.transcript, 600, env=self.env)
 
     def queued(self):
         return [json.loads(line) for line in self.queue_log.read_text().splitlines()] if self.queue_log.exists() else []
@@ -235,36 +240,27 @@ class CheckTimer(Workspace):
     def state(self):
         return json.loads(self.timer.state_path.read_text())
 
-    def recorded(self, thread):
-        self.record.parent.mkdir(parents=True, exist_ok=True)
-        self.record.write_text(json.dumps({"session": thread, "transcript": str(self.transcript),
-                                           "cwd": str(self.checkout)}))
+    def take(self, tag):
+        with self.transcript.open("a") as f:
+            f.write(json.dumps({"type": "response_item", "payload": {"role": "user", "content": tag}}) + "\n")
 
-    def test_each_interval_queues_one_check_into_this_session_and_waits_for_it(self):
-        self.timer.tick()
-        self.assertEqual(self.queued(), [])
-        self.assertIn("no session", self.state()["error"])
-        self.recorded(OTHER)  # the session before this launch
-        self.timer.tick()
-        self.assertEqual(self.queued(), [])
-        self.recorded(THREAD)
-        self.timer.tick()
+    def test_each_interval_queues_one_check_and_waits_until_the_foreman_takes_it(self):
+        self.assertTrue(self.timer.tick())
         [first] = self.queued()
         self.assertEqual(first[:3], ["queue", "--thread", THREAD])
         tag = self.state()["pending"]
         self.assertIn(tag, first[first.index("--message") + 1])
-        self.assertIsNone(self.state()["error"])
-        self.timer.tick()  # the Foreman has not taken it yet
-        self.assertEqual(len(self.queued()), 1)
         with self.transcript.open("a") as f:
-            f.write(json.dumps({"type": "response_item", "payload": {"role": "user", "content": tag}}) + "\n")
-        self.timer.tick()
+            f.write("{}\n")  # the Foreman is busy with a turn
+        self.assertTrue(self.timer.tick())
+        self.assertEqual(len(self.queued()), 1)
+        self.take(tag)
+        self.assertTrue(self.timer.tick())
         self.assertEqual(len(self.queued()), 2)
         self.assertNotEqual(self.state()["pending"], tag)
         self.assertIsNotNone(self.state()["taken"])
 
     def test_a_refused_queue_is_recorded_and_tried_again(self):
-        self.recorded(THREAD)
         self.timer.env = {**self.env, "TEST_QUEUE_FAIL": "1"}
         self.timer.tick()
         self.assertIn("queue refused", self.state()["error"])
@@ -272,19 +268,50 @@ class CheckTimer(Workspace):
         self.timer.env = self.env
         self.timer.tick()
         self.assertEqual(len(self.queued()), 2)
-        self.assertIsNotNone(self.state()["pending"])
+        self.assertIsNone(self.state()["error"])
 
-    def test_the_timer_stops_with_the_foreman(self):
-        self.recorded(THREAD)
-        self.timer.seconds = 0.05
-        self.timer.start()
-        deadline = time.time() + 5
-        while not self.queued() and time.time() < deadline:
-            time.sleep(0.02)
-        self.timer.stop.set()
-        self.timer.join(2)
-        self.assertFalse(self.timer.is_alive())
+    def test_it_stops_when_a_check_stays_untaken_in_an_unchanged_conversation(self):
+        self.timer.tick()
+        self.assertTrue(self.timer.tick())
+        self.assertFalse(self.timer.tick())
+        self.assertIn("untaken", self.state()["error"])
+        self.assertIsNotNone(self.state()["stopped"])
         self.assertEqual(len(self.queued()), 1)
+
+    def timer_cli(self, *args, env=None, status=0):
+        return self.cli("codex_timer.py", *args, env={"CODEX_HOME": str(self.codex_home),
+                                                      "TEST_QUEUE_LOG": str(self.queue_log), **(env or {})},
+                        status=status)
+
+    def test_start_runs_one_timer_per_conversation_in_the_background(self):
+        self.assertIn("no conversation", self.timer_cli("start", "--project", PROJECT, env={"CODEX_THREAD_ID": ""},
+                                                        status=3).stderr)
+        self.assertIn("no transcript", self.timer_cli("start", "--project", PROJECT,
+                                                      env={"CODEX_THREAD_ID": OTHER}, status=3).stderr)
+        started = json.loads(self.timer_cli("start", "--project", PROJECT, "--seconds", "0.2",
+                                            env={"CODEX_THREAD_ID": THREAD}).stdout)
+        self.addCleanup(lambda: os.kill(started["pid"], signal.SIGTERM) if self.alive(started["pid"]) else None)
+        self.assertTrue(started["started"])
+        deadline = time.time() + 10
+        while not self.queued() and time.time() < deadline:
+            time.sleep(0.05)
+        self.assertEqual(len(self.queued()), 1)
+        again = json.loads(self.timer_cli("start", "--project", PROJECT, env={"CODEX_THREAD_ID": THREAD}).stdout)
+        self.assertNotIn("started", again)
+        self.assertEqual(again["pid"], started["pid"])
+        deadline = time.time() + 10
+        while self.alive(started["pid"]) and time.time() < deadline:  # nobody takes the check
+            time.sleep(0.05)
+        self.assertFalse(self.alive(started["pid"]))
+        self.assertIn("untaken", json.loads(Path(started["state"]).read_text())["error"])
+
+    @staticmethod
+    def alive(pid):
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        return True
 
 
 class Worker(Workspace):

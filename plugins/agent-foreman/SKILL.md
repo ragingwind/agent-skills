@@ -111,6 +111,7 @@ foreman session. This session keeps the old path.
 | `scripts/pr_wait.py` | Wait in the background until one pull request merges, closes or changes head |
 | `scripts/log.py` | The project's log: `add`, `tail`, the interval between `status-report` events, `deferred` (writes `reviews/deferred.md`), and `compare` (checks plan-check, merge-gate and deferrals against the log) |
 | `scripts/retro.py` | `facts`: what the project's finished tasks show (steps gone back to, minutes, findings, gate blocks, stops, stalls), for the retro |
+| `scripts/codex_timer.py` | The Codex Foreman's check timer: queues the periodic check into its conversation |
 | `scripts/usage.py` | `collect` the token use of every foreman session in the project's registry, `report` its largest sources, for the retro |
 | `scripts/transcript.py` | A session's last answers, whole |
 | `scripts/remote.py` | A command on a machine, inside its login shell |
@@ -270,8 +271,8 @@ list --project <repo>` shows them.
    Reconcile a prompt lead from its saved launch event, result and journal.
 7. **Check timer**: a recurring `CronCreate` every `ops.check_minutes`. It
    lives only in this session and expires after 7 days; start it again then.
-   A Codex Foreman has no `CronCreate`: its launcher keeps the timer
-   (`terminals/codex.md`).
+   A Codex Foreman has no `CronCreate`: run `codex_timer.py start --project
+   <repo>` from its shell instead (`terminals/codex.md`).
 
 ## Resume
 
