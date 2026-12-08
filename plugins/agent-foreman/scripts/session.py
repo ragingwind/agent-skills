@@ -5,7 +5,8 @@ of the project stopped.
 
   stop   (Stop hook, at the end of each turn) records where the foreman's
          conversation is: its session id, transcript, folder and time, in
-         <state>/foreman/<owner>-<repo>.json. A session that never finishes a
+         <state>/foreman/<owner>-<repo>.json. The project is the folder the
+         session started in (CLAUDE_PROJECT_DIR), not where the turn ended. A session that never finishes a
          turn records nothing, so it does not hide the one before it. The
          first turn's end of each session also adds it to the project's
          registry, <owner>-<repo>.sessions.jsonl beside it, which usage.py
@@ -210,7 +211,8 @@ def main():
             print(reason, file=sys.stderr)
             return 2
         return 0
-    cwd = data.get("cwd") or os.getcwd()
+    # The folder the session started in: the foreman may end a turn after a `cd` elsewhere.
+    cwd = os.environ.get("CLAUDE_PROJECT_DIR") or data.get("cwd") or os.getcwd()
     name = project(cwd)
     path = record_path(name)
     if sys.argv[1] == "stop":

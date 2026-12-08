@@ -55,11 +55,12 @@ class Session(unittest.TestCase):
     def write_transcript(self, name, entries, tail=""):
         return self.home.write(name, "\n".join(json.dumps(e) for e in entries) + "\n" + tail)
 
-    def hook(self, event, session="A", cwd=None, transcript=None, **fields):
+    def hook(self, event, session="A", cwd=None, transcript=None, project_dir="", **fields):
         data = {"session_id": session, "transcript_path": transcript or self.transcript, "cwd": cwd or self.repo,
                 "hook_event_name": event, "agent_type": "agent-foreman:agent-foreman", **fields}
         data = {k: v for k, v in data.items() if v is not None}
-        r = run("session.py", "stop" if event == "Stop" else "start", stdin=json.dumps(data), workdir=self.repo)
+        r = run("session.py", "stop" if event == "Stop" else "start", stdin=json.dumps(data), workdir=self.repo,
+                env={"CLAUDE_PROJECT_DIR": project_dir})
         self.assertEqual(r.returncode, 0, r.stderr)
         return json.loads(r.stdout)["hookSpecificOutput"] if r.stdout.strip() else None
 
@@ -98,6 +99,15 @@ class Session(unittest.TestCase):
         self.assertRegex(entries[0]["at"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
         with open(self.record) as f:
             self.assertEqual(json.load(f)["session"], "A")  # the latest session, as before
+
+    def test_a_turn_that_ends_in_another_folder_counts_for_the_folder_the_session_started_in(self):
+        elsewhere = os.path.join(self.home.root, "scratch")
+        os.makedirs(elsewhere)
+        self.hook("Stop", cwd=elsewhere, project_dir=self.repo)
+        with open(self.record) as f:
+            self.assertEqual(json.load(f)["cwd"], self.repo)
+        self.assertEqual([(e["session"], e["cwd"]) for e in self.registered()], [("A", self.repo)])
+        self.assertEqual(sorted(os.listdir(os.path.dirname(self.record))), ["acme-api.json", "acme-api.sessions.jsonl"])
 
     def test_a_codex_foreman_session_joins_the_registry_once(self):
         root = os.path.realpath(self.repo)
