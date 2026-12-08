@@ -500,6 +500,39 @@ class RoleChecks(unittest.TestCase):
         self.assertTrue(check("verdict", pr(), task_dir=good, **spec)[0])
         self.assertFalse(check("verdict", pr(), **spec)[0])  # needs --task-dir
 
+    def test_qa_verdict_needs_a_passing_line_and_a_screenshot_for_every_scenario_step(self):
+        scenario = SCENARIO.replace("## Closing", "### 2 · see it\nWhy.\n\n## Closing")
+        root = task_folder(self.home, [("qa-1", "qa", "sonnet", "pass", HEAD, "2026-11-14T01:00:00Z")],
+                           scenario=scenario)
+        answer = os.path.join(root, "reviews", "qa-1-2026-11-14T01:00:00Z")
+
+        def answered(text):
+            with open(answer + ".json", "w") as f:
+                json.dump({"result": text + "\n\nVerdict: pass"}, f)
+        spec = {"role": "qa", "accept": ["pass"]}
+        self.assertTrue(check("verdict", pr(), task_dir=root, **spec)[0])  # no scenario rule: as before
+        answered("- step 1: pass")
+        ok, evidence = check("verdict", pr(), task_dir=root, scenario=["step-results"], **spec)
+        self.assertFalse(ok)
+        self.assertIn("no passing line for scenario step 2", evidence)
+        answered("- step 1: pass\n- step 2: fail — the button is missing")
+        self.assertIn("no passing line for scenario step 2",
+                      check("verdict", pr(), task_dir=root, scenario=["step-results"], **spec)[1])
+        answered("- step 1: pass — ok\n- Step 2: PASS")
+        self.assertTrue(check("verdict", pr(), task_dir=root, scenario=["step-results"], **spec)[0])
+        shots = ["step-results", "screenshots"]
+        ok, evidence = check("verdict", pr(), task_dir=root, scenario=shots, **spec)
+        self.assertFalse(ok)
+        self.assertIn("no screenshot for scenario step 1", evidence)
+        os.makedirs(answer)
+        self.home.write(os.path.relpath(answer, self.home.root) + "/step-1.png", "png")
+        open(answer + "/step-2.png", "w").close()  # an empty file is no screenshot
+        self.assertIn("no screenshot for scenario step 2", check("verdict", pr(), task_dir=root, scenario=shots, **spec)[1])
+        self.home.write(os.path.relpath(answer, self.home.root) + "/step-2.jpg", "jpg")
+        self.assertTrue(check("verdict", pr(), task_dir=root, scenario=shots, **spec)[0])
+        os.remove(os.path.join(root, "scenario.md"))
+        self.assertIn("no scenario.md", check("verdict", pr(), task_dir=root, scenario=shots, **spec)[1])
+
     def test_role_verdict_refuses_the_lead_profile(self):
         spec = {"role": "pair", "accept": ["approved"], "not_profiles": ["opus"]}
         lead = task_folder(self.home, [("pair-1", "pair", "opus", "approved", HEAD, "2026-11-14T01:00:00Z")])

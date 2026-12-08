@@ -500,7 +500,13 @@ Pass conditions are code, not prose (`scripts/gate.py`).
     is the same, by `git patch-id`), on a profile the task's policy allows.
     For a project with `post_answers`, the verification session's verdict
     checks also need a pull request comment that holds that answer whole,
-    as `loop.py post` writes it.
+    as `loop.py post` writes it. For a nontrivial task whose triage records
+    `qa_required` (`score.py estimate`, with `--kind` for a kind in the
+    settings' `difficulty.kinds`), QA's answer also needs a `- step N: pass`
+    line for every numbered step of `scenario.md` and, when `screenshots` is
+    required, a nonempty image `step-N.png` (or `.jpg`, `.jpeg`, `.webp`) for
+    each step in `reviews/<agent>-<n>/`, the folder its prompt names. A task
+    triaged before this rule has no `qa_required` and keeps the old check.
   - `tests-weakened`: no removed test file, added skip or focus marker,
     edited CI file, changed coverage threshold, or edited agent instructions
     (`.claude/`, `CLAUDE.md`, `AGENTS.md`), except what `allow` names.

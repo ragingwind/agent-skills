@@ -340,7 +340,9 @@ def triage_route(data, previous, difficulty):
     if (not isinstance(route, dict) or route.get("importance") not in IMPORTANCE
             or route.get("mode") not in MODES or type(route.get("dag_required")) is not bool
             or any(not isinstance(route.get(key), list) or not all(isinstance(item, str) for item in route[key])
-                   for key in ("labels", "approval_reasons", "dag_reasons"))):
+                   for key in ("labels", "approval_reasons", "dag_reasons"))
+            or not isinstance(route.get("kind"), (str, type(None)))
+            or not isinstance(route.get("qa_required", []), list)):
         raise ValueError("expected triage from score.py estimate")
     if previous and previous["dag_required"]:
         route["dag_required"] = True
@@ -828,6 +830,14 @@ def role_run(task_loop, task_dir, step_id, agent, head, launch, preview=None):
              for m in [re.search(r"-(\d+)\.prompt\.md$", p)] if m]
     n = max(taken, default=0) + 1
     prompt_file, out = os.path.join(reviews, f"{agent}-{n}.prompt.md"), os.path.join(reviews, f"{agent}-{n}.json")
+    required = (task_loop.get("triage") or {}).get("qa_required") or []
+    if r == "qa" and required and not task_loop.get("trivial"):
+        # gate.py scenario_problem checks these lines and files for each step of scenario.md.
+        text += ("\n\nFor every scenario step, write one list item: `- step N: pass` when its output matched "
+                 "its Agent block, or `- step N: fail — what differed`.")
+        if "screenshots" in required:
+            text += (f" After each step, save a screenshot of the screen it shows as "
+                     f"`{os.path.join(reviews, f'{agent}-{n}')}/step-N.png`, N the step number.")
     m = re.search(r"-(\d+)$", agent)
     from gate import excluded_profiles
     lead = task_loop.get("lead_profile")

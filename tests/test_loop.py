@@ -818,6 +818,23 @@ class Prompt(unittest.TestCase):
         out = json.loads(self.prompt("--step", "redteam-review", "--task-dir", self.task, "--agent", "redteam-2").stdout)
         self.assertEqual([c.split()[2] for c in out["commands"]], ["opus", "sonnet"])  # agent 2 starts on the next
 
+    def test_the_qa_prompt_asks_for_the_scenario_evidence_the_triage_requires(self):
+        data = task_loop(difficulty="mid", lead="sonnet")
+        data["triage"] = {"qa_required": ["step-results", "screenshots"]}
+        self.home.write("task/loop.json", data)
+        text = self.filled_prompt("test")
+        self.assertIn("`- step N: pass`", text)
+        shots = os.path.join(self.task, "reviews", "qa-1-1")
+        self.assertIn(f"`{shots}/step-N.png`", text)
+        data["triage"]["qa_required"] = ["step-results"]
+        self.home.write("task/loop.json", data)
+        text = self.filled_prompt("test")
+        self.assertIn("`- step N: pass`", text)
+        self.assertNotIn("screenshot", text)
+        for triage in ({}, {"qa_required": ["step-results"]}):
+            self.home.write("task/loop.json", dict(data, triage=triage, trivial=bool(triage)))
+            self.assertNotIn("`- step N: pass`", self.filled_prompt("test"))
+
     def test_saved_loop_without_trivial_renders_qa_prompt(self):
         data = task_loop(difficulty="mid", lead="sonnet")
         del data["trivial"]

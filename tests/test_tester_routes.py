@@ -147,6 +147,21 @@ class TesterRoutes(unittest.TestCase):
         self.assertEqual(attempt["qa"]["timing"], "before-merge")
         self.assertEqual(self.render(triage, base="epic/7")["qa"]["timing"], "before-merge")
 
+    def test_a_task_kind_sets_the_scenario_evidence_qa_must_give(self):
+        ui = self.render(self.estimate("--kind", "ui"))
+        self.assertEqual((ui["triage"]["kind"], ui["triage"]["qa_required"]), ("ui", ["step-results", "screenshots"]))
+        self.assertEqual(self.checks(ui)["verdict:qa"]["scenario"], ["step-results", "screenshots"])
+        plain = self.render(self.estimate())
+        self.assertEqual((plain["triage"]["kind"], plain["triage"]["qa_required"]), (None, ["step-results"]))
+        self.assertEqual(self.checks(plain)["verdict:qa"]["scenario"], ["step-results"])
+        old = dict(plain, triage={k: v for k, v in plain["triage"].items() if k not in ("kind", "qa_required")})
+        self.assertNotIn("scenario", self.checks(old)["verdict:qa"])  # a task triaged before stays as it was
+        self.assertNotIn("scenario", self.checks(dict(ui, trivial=True))["verdict:qa"])  # no scenario to run
+        bad = run("score.py", "estimate", "--project", "o/r", "--kind", "video", env=self.env)
+        self.assertEqual(bad.returncode, 2)
+        self.assertIn("--kind must be one of: ui", bad.stderr)
+        self.assertEqual(run("score.py", "diff", "--kind", "ui", env=self.env).returncode, 2)
+
     def test_unconfigured_staging_does_not_remove_premerge_checks(self):
         self.project["ops"]["qa"] = {"default": "after-merge", "staging_environment": "dev-staging"}
         self.write_project()

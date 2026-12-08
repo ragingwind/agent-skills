@@ -93,6 +93,15 @@ class Levels(unittest.TestCase):
         self.assertNotIn("profile", cfg["launch"])  # the foreman names the profile at every start
         self.assertEqual(config.validate(cfg), [])
 
+    def test_task_kinds_must_name_evidence_the_gate_checks(self):
+        cfg = config.load()
+        for kinds in ({"ui": {"about": "screens", "requires": ["video"]}}, {"UI": {"about": "x", "requires": []}},
+                      {"ui": {"requires": []}}, {"ui": {"about": "x", "requires": [], "extra": 1}}, []):
+            cfg["difficulty"]["kinds"] = kinds
+            self.assertTrue(any(p.startswith("difficulty: kinds") for p in config.validate(cfg)), kinds)
+        cfg["difficulty"]["kinds"] = {"cli": {"about": "a command's output", "requires": []}}
+        self.assertEqual(config.validate(cfg), [])
+
     def test_user_over_standard_and_project_over_user(self):
         self.home.write("config/agent-foreman/config.json",
                         {"launch": {"permission": "default"}, "ops": {"check_minutes": 5}})

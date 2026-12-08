@@ -449,7 +449,8 @@ issue and skips triage (Brief passes `--chore`).
 ```bash
 python3 <skill>/scripts/score.py estimate --project <repo> --issue <N> \
   [--paths <comma-separated paths>] [--lines <estimate>] [--files <estimate>] \
-  [--bug] [--plan-check] [--approval-reason <reason>] [--complex] [--qa-timing <route>] [--qa-reason <reason>]
+  [--bug] [--plan-check] [--approval-reason <reason>] [--complex] [--qa-timing <route>] [--qa-reason <reason>] \
+  [--kind <kind>]
 ```
 
 The output names the repository and issue. `loop.py render --triage`
@@ -462,6 +463,13 @@ reason. When no priority label matches, record `normal`. Large estimates and `--
 explicit dependency order even if the estimated diff is small.
 Mark the task **trivial** only for docs or text only, a typo, or a rename
 that changes no behavior: a trivial task skips the scenario steps.
+Pass `--kind` when the task is one of the settings' `difficulty.kinds`,
+whose `about` says what it covers; for example `ui` for a change a person
+sees on a screen. The triage records the kind and its `qa_required`
+evidence. QA then reports every scenario step as passing, and for `ui`
+saves a screenshot of each step; the merge gate's `verdict:qa` check
+refuses an answer without them. Never tell QA to skip or reuse scenario
+steps: the gate counts only steps QA ran and reported in that answer.
 
 Before briefing the Lead, choose the Builder roles and Tester route.
 For a project with `ops.qa` settings, load `agent-foreman:assign-tester`

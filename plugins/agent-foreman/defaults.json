@@ -42,6 +42,12 @@
       "high": ["important", "high priority", "priority:high", "p1"],
       "critical": ["critical", "priority:critical", "p0"]
     },
+    "kinds": {
+      "ui": {
+        "about": "a change a person sees on a screen: a page, a dialog, a layout or its text",
+        "requires": ["screenshots"]
+      }
+    },
     "approval_labels": ["requires-approval", "needs-approval", "human-review", "critical-infrastructure", "critical infrastructure", "infra:critical", "database", "area:database", "db", "migration", "schema-change"],
     "fix_words": [
       "fix",

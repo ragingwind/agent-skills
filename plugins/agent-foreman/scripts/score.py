@@ -32,6 +32,8 @@ import sys
 
 LEVELS = ["low", "mid", "high"]
 QA_TIMINGS = ("before-merge", "after-merge")
+# What QA must show for each scenario step, beyond its passing line, when a task kind asks for it.
+KIND_REQUIREMENTS = ("screenshots",)
 IMPORTANCE = ("low", "normal", "high", "critical")
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -185,7 +187,7 @@ def staging_deployment(project, environment):
     raise ValueError(f"{environment} needs a successful deployment with its SHA and URL")
 
 
-def triage(scored, labels, cfg, repo, issue=None, approval_reasons=(), complex_task=False, title=""):
+def triage(scored, labels, cfg, repo, issue=None, approval_reasons=(), complex_task=False, title="", kind=None):
     names = {label_name(label): label for label in labels}
     importance = "normal"
     matched_priority = []
@@ -212,7 +214,8 @@ def triage(scored, labels, cfg, repo, issue=None, approval_reasons=(), complex_t
 
     return {"repo": repo, "issue": issue, "title": title, "labels": labels, "importance": importance, "importance_labels": matched_priority,
             "mode": "pane" if reasons else "prompt", "approval_reasons": reasons,
-            "dag_required": bool(graph_reasons), "dag_reasons": graph_reasons}
+            "dag_required": bool(graph_reasons), "dag_reasons": graph_reasons, "kind": kind,
+            "qa_required": ["step-results"] + (cfg.get("kinds", {})[kind]["requires"] if kind else [])}
 
 
 def main(argv):
@@ -234,17 +237,22 @@ def main(argv):
     ap.add_argument("--complex", action="store_true", help="estimate: plan an implementation graph")
     ap.add_argument("--qa-timing", choices=QA_TIMINGS, help="estimate: when the Tester verifies the change")
     ap.add_argument("--qa-reason", help="estimate: why this Tester route was selected")
+    ap.add_argument("--kind", help="estimate: the task's kind from the settings' difficulty.kinds, such as ui; "
+                                   "it sets the scenario evidence QA must give")
     args = ap.parse_args(argv)
     if args.mode == "estimate" and not args.project:
         print("score.py: estimate needs --project", file=sys.stderr)
         return 2
-    if args.mode == "diff" and (args.complex or args.plan_check or args.approval_reason or args.qa_timing or args.qa_reason):
-        ap.error("--complex, --plan-check, --approval-reason, --qa-timing and --qa-reason are only for estimate")
+    if args.mode == "diff" and (args.complex or args.plan_check or args.approval_reason or args.qa_timing or args.qa_reason
+                                or args.kind):
+        ap.error("--complex, --plan-check, --approval-reason, --qa-timing, --qa-reason and --kind are only for estimate")
     if any(not reason.strip() for reason in args.approval_reason):
         ap.error("--approval-reason needs a nonempty reason")
     active = settings(args.project)
     cfg = active["difficulty"]
 
+    if args.kind is not None and args.kind not in cfg.get("kinds", {}):
+        ap.error(f"--kind must be one of: {', '.join(cfg.get('kinds', {})) or 'none is set'}")
     if args.mode == "estimate":
         paths = [p.strip() for p in args.paths.split(",") if p.strip()]
         issue_bug, labels, title = issue_facts(args.project, args.issue, cfg) if args.issue else (False, [], "")
@@ -266,7 +274,8 @@ def main(argv):
                    "recent_fixes": recent}
     scored = result(L, l_reasons, I, i_reasons, docs_only, args.previous, metrics, judge)
     if args.mode == "estimate":
-        route = triage(scored, labels, cfg, args.project, args.issue, args.approval_reason, args.complex, title)
+        route = triage(scored, labels, cfg, args.project, args.issue, args.approval_reason, args.complex, title,
+                       args.kind)
         scored["triage"] = route
         if route["mode"] == "pane":
             scored.update(difficulty="high", person_approves_merge=True, trivial_candidate=False)

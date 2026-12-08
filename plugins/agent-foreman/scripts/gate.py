@@ -776,16 +776,51 @@ def check_verdict(pr, spec, ctx):
                 ctx.get("cwd") and same_change(ctx["cwd"], pr["baseRefName"], head, pr["headRefOid"])))
         posted = not spec.get("posted") or any(
             same_body(c, answer_comment(spec["role"], agent, pr.get("number"), meta, text)) for c in comments)
+        scenario = scenario_problem(ctx["task_dir"], meta, text, spec["scenario"]) if spec.get("scenario") else None
         ok = (verdict in accept and at_head and meta.get("profile") not in banned and meta.get("ok") is True
-              and posted)
+              and posted and not scenario)
         good += ok
         seen.append(f"{agent} {meta.get('profile')} {head[:7] or '?'} {verdict or 'no verdict'}"
                     + ("" if meta.get("ok") is True else " (the run failed)")
                     + ("" if meta.get("profile") not in banned else " (the lead's profile)")
                     + (" (no matching QA full-test evidence at this head)" if qa_scope and not at_head else "")
                     + (f" ({note})" if note else "")
-                    + ("" if posted else " (not on the pull request as saved)"))
+                    + ("" if posted else " (not on the pull request as saved)")
+                    + (f" ({scenario})" if scenario else ""))
     return good > 0, f"{good} accepted {spec['role']} answer(s) at the head; seen: {', '.join(seen) or 'none'}"
+
+
+SCENARIO_STEP = re.compile(r"^###\s+(\d+)\s*·", re.M)
+STEP_RESULT = re.compile(r"^\s*[-*]\s*step\s+(\d+)\s*:\s*(pass|fail)\b", re.I | re.M)
+SCREENSHOT = (".png", ".jpg", ".jpeg", ".webp")
+
+
+def scenario_problem(task_dir, meta, text, required):
+    """Why a QA answer does not show every step of scenario.md passing with the evidence the
+    task's triage requires (loop.py prompt asks for it), or None."""
+    try:
+        with open(os.path.join(task_dir, "scenario.md"), encoding="utf-8") as f:
+            steps = list(dict.fromkeys(int(n) for n in SCENARIO_STEP.findall(f.read())))
+    except OSError:
+        return "no scenario.md to check the steps against"
+    if not steps:
+        return "scenario.md has no numbered steps"
+    results = {}
+    for number, result in STEP_RESULT.findall(text):
+        results.setdefault(int(number), result.lower())
+    for step in steps:
+        if results.get(step) != "pass":
+            return f"no passing line for scenario step {step}"
+    if "screenshots" in required:
+        # One prompt run, whichever profile answered it: `<agent>-<n>.json` or `<agent>-<n>-<k>.json`.
+        stem = meta["answer_file"][:-len(".json")]
+        if not os.path.exists(stem + ".prompt.md"):
+            stem = re.sub(r"-\d+$", "", stem)
+        for step in steps:
+            if not any(os.path.isfile(p) and os.path.getsize(p) > 0
+                       for p in (os.path.join(stem, f"step-{step}{ext}") for ext in SCREENSHOT)):
+                return f"no screenshot for scenario step {step} in {stem}"
+    return None
 
 
 def check_tests_weakened(pr, spec, ctx):
@@ -1268,6 +1303,9 @@ def template(task_loop, loop_sha=None, pr=None):
                 spec["at"] = at
                 if task_loop.get("post_answers"):
                     spec["posted"] = True
+            required = (task_loop.get("triage") or {}).get("qa_required")
+            if role == "qa" and required and not task_loop["trivial"]:
+                spec["scenario"] = list(required)
             checks.append(spec)
     if qa:
         checks.append({"check": "qa-handoff", "trivial": task_loop["trivial"], "at": "merge"})
