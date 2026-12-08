@@ -270,6 +270,8 @@ list --project <repo>` shows them.
    Reconcile a prompt lead from its saved launch event, result and journal.
 7. **Check timer**: a recurring `CronCreate` every `ops.check_minutes`. It
    lives only in this session and expires after 7 days; start it again then.
+   A Codex Foreman has no `CronCreate`: its launcher keeps the timer
+   (`terminals/codex.md`).
 
 ## Resume
 

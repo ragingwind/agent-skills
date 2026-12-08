@@ -9,6 +9,7 @@ import shutil
 import signal
 import stat
 import sys
+import time
 import unittest
 import uuid
 
@@ -26,6 +27,12 @@ OTHER = "019a0000-1234-7000-8000-000000000002"
 FAKE = r"""
 import json, os, sys
 args = sys.argv[1:]
+if args[0] == "queue":
+    with open(os.environ["TEST_QUEUE_LOG"], "a") as log:
+        log.write(json.dumps(args) + "\n")
+    if os.environ.get("TEST_QUEUE_FAIL"):
+        sys.exit("queue refused")
+    sys.exit()
 if args[0] != "exec":
     print(json.dumps({"argv": args, "marker": os.environ["AF_FOREMAN_CHECKOUT"]}))
     sys.exit()
@@ -209,6 +216,75 @@ class Controller(Workspace):
         self.assertNotIn("--last", resumed["argv"])
         transcript.unlink()
         self.cli("codex_foreman.py", "--resume", status=3)
+
+
+class CheckTimer(Workspace):
+    def setUp(self):
+        super().setUp()
+        import codex_foreman
+        self.queue_log = self.root / "queue.jsonl"
+        self.record = Path(session.codex_record_path(self.checkout))
+        self.transcript = self.root / "native.jsonl"
+        self.transcript.write_text('{"type":"session_meta"}\n')
+        self.env = {**os.environ, "PATH": self.fake_path, "TEST_QUEUE_LOG": str(self.queue_log)}
+        self.timer = codex_foreman.CheckTimer(self.checkout, 600, stale=OTHER, env=self.env)
+
+    def queued(self):
+        return [json.loads(line) for line in self.queue_log.read_text().splitlines()] if self.queue_log.exists() else []
+
+    def state(self):
+        return json.loads(self.timer.state_path.read_text())
+
+    def recorded(self, thread):
+        self.record.parent.mkdir(parents=True, exist_ok=True)
+        self.record.write_text(json.dumps({"session": thread, "transcript": str(self.transcript),
+                                           "cwd": str(self.checkout)}))
+
+    def test_each_interval_queues_one_check_into_this_session_and_waits_for_it(self):
+        self.timer.tick()
+        self.assertEqual(self.queued(), [])
+        self.assertIn("no session", self.state()["error"])
+        self.recorded(OTHER)  # the session before this launch
+        self.timer.tick()
+        self.assertEqual(self.queued(), [])
+        self.recorded(THREAD)
+        self.timer.tick()
+        [first] = self.queued()
+        self.assertEqual(first[:3], ["queue", "--thread", THREAD])
+        tag = self.state()["pending"]
+        self.assertIn(tag, first[first.index("--message") + 1])
+        self.assertIsNone(self.state()["error"])
+        self.timer.tick()  # the Foreman has not taken it yet
+        self.assertEqual(len(self.queued()), 1)
+        with self.transcript.open("a") as f:
+            f.write(json.dumps({"type": "response_item", "payload": {"role": "user", "content": tag}}) + "\n")
+        self.timer.tick()
+        self.assertEqual(len(self.queued()), 2)
+        self.assertNotEqual(self.state()["pending"], tag)
+        self.assertIsNotNone(self.state()["taken"])
+
+    def test_a_refused_queue_is_recorded_and_tried_again(self):
+        self.recorded(THREAD)
+        self.timer.env = {**self.env, "TEST_QUEUE_FAIL": "1"}
+        self.timer.tick()
+        self.assertIn("queue refused", self.state()["error"])
+        self.assertIsNone(self.state()["pending"])
+        self.timer.env = self.env
+        self.timer.tick()
+        self.assertEqual(len(self.queued()), 2)
+        self.assertIsNotNone(self.state()["pending"])
+
+    def test_the_timer_stops_with_the_foreman(self):
+        self.recorded(THREAD)
+        self.timer.seconds = 0.05
+        self.timer.start()
+        deadline = time.time() + 5
+        while not self.queued() and time.time() < deadline:
+            time.sleep(0.02)
+        self.timer.stop.set()
+        self.timer.join(2)
+        self.assertFalse(self.timer.is_alive())
+        self.assertEqual(len(self.queued()), 1)
 
 
 class Worker(Workspace):

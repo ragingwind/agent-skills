@@ -1,7 +1,15 @@
 #!/usr/bin/env python3
-"""Start or resume an interactive Agent Foreman in Codex."""
+"""Start or resume an interactive Agent Foreman in Codex.
+
+While the Foreman runs, its check timer queues the periodic check into the
+same conversation every `ops.check_minutes` (`codex queue`), the way a
+Claude Foreman's CronCreate does. A queued check waits until the Foreman
+takes it: the next one is queued only after its tag shows in the
+transcript. The timer's last state is in <record>.timer.json.
+"""
 
 import argparse
+import datetime
 import fcntl
 import json
 import os
@@ -10,10 +18,12 @@ import shlex
 import shutil
 import subprocess
 import sys
+import threading
 
 from adapters import codex
-from config import cache_dir, read_json, state_dir, user_path
-from session import codex_record_path
+import config
+from config import cache_dir, read_json, state_dir, user_path, write_json
+from session import codex_record_path, project
 
 SKILL = Path(__file__).resolve().parents[1]
 BOOT = (
@@ -57,6 +67,80 @@ def command(root, session=None, model=None):
     return [*argv, BOOT]
 
 
+CHECK = ("Check timer: run the periodic check in the agent-foreman skill's **Watch** for each project with "
+         "active work, act on what it shows, and report only what changed or waits on the person.")
+
+
+def now():
+    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+class CheckTimer(threading.Thread):
+    """Queue one check per interval into the recorded Foreman session; skip
+    while the last one is untaken. `stale` is the session recorded before
+    this launch, which is not this Foreman."""
+
+    def __init__(self, root, seconds, stale=None, env=None):
+        super().__init__(daemon=True)
+        self.root, self.seconds, self.stale, self.env = str(root), seconds, stale, env
+        self.record = Path(codex_record_path(root))
+        self.state_path = self.record.with_suffix(".timer.json")
+        self.stop = threading.Event()
+        self.pending = self.taken = self.error = None
+        self.offset = self.count = 0
+
+    def run(self):
+        while not self.stop.wait(self.seconds):
+            self.tick()
+
+    def save(self):
+        write_json(str(self.state_path), {"pending": self.pending, "taken": self.taken, "error": self.error,
+                                          "at": now()})
+
+    def seen(self, transcript, tag):
+        with open(transcript, "rb") as f:
+            f.seek(self.offset)
+            data = f.read()
+        found = tag.encode() in data
+        self.offset = max(self.offset, self.offset + len(data) - len(tag.encode()))
+        return found
+
+    def tick(self):
+        saved = read_json(str(self.record))
+        thread = codex.native_id(saved.get("session")) if saved.get("cwd") == self.root else None
+        transcript = saved.get("transcript")
+        if not thread or thread == self.stale or not isinstance(transcript, str):
+            self.error = "no session of this Foreman is recorded yet"
+            return self.save()
+        try:
+            if self.pending and not self.seen(transcript, self.pending):
+                return self.save()
+        except OSError as error:
+            self.error = f"cannot read the transcript: {error}"
+            return self.save()
+        if self.pending:
+            self.pending, self.taken = None, now()
+        self.count += 1
+        tag = f"[check {self.count} {now()}]"
+        try:
+            result = subprocess.run(["codex", "queue", "--thread", thread, "--message", f"{CHECK} {tag}"],
+                                    capture_output=True, text=True, env=self.env, timeout=60)
+            failed = result.returncode and (result.stderr or result.stdout).strip() or None
+        except (OSError, subprocess.TimeoutExpired) as error:
+            failed = str(error)
+        self.error = f"codex queue failed: {failed}" if failed else None
+        self.pending = None if failed else tag
+        self.save()
+
+
+def check_seconds(root):
+    try:
+        cfg = config.load(project(str(root)))
+    except (OSError, ValueError):
+        cfg = config.load()
+    return 60 * cfg.get("ops", {}).get("check_minutes", 10)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cwd", default=".", help="project checkout")
@@ -89,7 +173,13 @@ def main(argv=None):
                        AF_FOREMAN_CODEX_MODELS=json.dumps(codex.model_catalog()))
             for key in ("AF_SESSION_ALIAS", "AF_TASK_DIR", "AF_STATUS_FILE", "AF_LAUNCH_ID"):
                 env.pop(key, None)
-            return subprocess.run(command(root, session, args.model), env=env).returncode
+            timer = CheckTimer(root, check_seconds(root), stale=None if session else read_json(record).get("session"),
+                               env=env)
+            timer.start()
+            try:
+                return subprocess.run(command(root, session, args.model), env=env).returncode
+            finally:
+                timer.stop.set()
     except KeyboardInterrupt:
         return 130
     except (OSError, ValueError) as error:

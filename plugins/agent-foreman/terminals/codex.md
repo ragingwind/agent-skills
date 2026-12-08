@@ -81,6 +81,16 @@ command in **Watch**. Read its result from that session handle and rearm
 with its alert ID. The journal waiter owns the inactivity deadline, so an
 alert can arrive between normal project status checks.
 
+**Check timer.** `codex_foreman.py` keeps the check timer while the Foreman
+runs. Every `ops.check_minutes` it queues a "Check timer:" message into this
+conversation (`codex queue`), which starts a turn when the current one ends
+or right away when the Foreman is idle. Run the periodic check in **Watch**
+on each one. It queues the next check only after you take the last, and it
+stops when the Foreman exits. A Foreman started another way has no timer:
+reconcile on startup, on terminal results and when the person asks. Its
+state is the record's `.timer.json` (`pending`, `taken`, `error`); at
+**Resume**, tell the person an `error`.
+
 Follow **Watch** and **Resume** in the main skill for pane tasks. Use the
 saved machine, pane, and bundle for each task. Reattach to working panes.
 If a pane's agent exited, get the person's approval to resume the recorded
@@ -88,8 +98,7 @@ alias in the same checkout on that machine. For tasks with a saved terminal reco
 ended terminal and `terminal.py resume` with the same project and task. Ask the person
 in chat for decisions. Relay native approval prompts with the machine and
 pane where they appear. Substitute these shell waits for Claude's background
-tool and run reconciliation on startup, on terminal results, and when the
-person asks for status.
+tool.
 
 A legacy task may record a local worker request UUID and a `worker.json`
 instead of a pane. Read its saved turn with `codex_worker.py inspect` and
