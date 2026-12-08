@@ -745,6 +745,14 @@ script compares a copy the lead can write against the record it cannot.
   open items (`setup` log event) and each retro's changes and expectations
   (`retro` log event), so the next retro checks them. No skill file is
   edited.
+- **Foreman token use**: `usage.py collect` reads every foreman session in
+  the project's registry (below), Claude Code or Codex, from where it last
+  stopped, and keeps per session in `usage/<harness>-<session>.json` in the
+  project folder: tokens by kind, context per call, compactions, what
+  started each turn, an estimated composition of the context by category
+  with the estimate's error, and rereads. It keeps numbers and category,
+  tool and file-kind names, never the conversation's text. `usage.py
+  report` lists the largest sources for the retro.
 - **Error reports**: `error-reports/E<n>.json` in the same folder, one per
   problem, in one form (`errors.py`, `error-report.md`): what happened, the
   evidence, how to reproduce it, the cause, the fixes and their owners.
@@ -752,7 +760,10 @@ script compares a copy the lead can write against the record it cannot.
   outlast the clean-up.
 - **The foreman's place**: `~/.local/state/agent-foreman/foreman/<owner>-<repo>.json`,
   the project's last foreman session (id, transcript, folder, time). The
-  plugin's `Stop` hook writes it at each turn's end; its `SessionStart` hook,
+  plugin's `Stop` hook writes it at each turn's end, and adds a session
+  the first time to the project's registry beside it,
+  `<owner>-<repo>.sessions.jsonl`, which `usage.py` reads (the Codex
+  Foreman's hooks too); its `SessionStart` hook,
   in a new foreman session, adds that session's last exchanges, at most 9,000
   characters (`scripts/session.py`). Only in a session started with
   `claude --agent agent-foreman`, whose hooks see `agent_type`

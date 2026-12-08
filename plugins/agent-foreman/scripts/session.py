@@ -6,7 +6,10 @@ of the project stopped.
   stop   (Stop hook, at the end of each turn) records where the foreman's
          conversation is: its session id, transcript, folder and time, in
          <state>/foreman/<owner>-<repo>.json. A session that never finishes a
-         turn records nothing, so it does not hide the one before it.
+         turn records nothing, so it does not hide the one before it. The
+         first turn's end of each session also adds it to the project's
+         registry, <owner>-<repo>.sessions.jsonl beside it, which usage.py
+         reads to collect every foreman session's token use.
   start  (SessionStart hook, a new session only) adds the earlier foreman
          session's last exchanges to the new one, oldest first, and the path
          of its whole conversation; it names the session `foreman <project>`
@@ -24,9 +27,11 @@ Usage:
          work record and blocks the turn's end once with what is off the
          DAG; with `stop_hook_active` set it lets the turn end.
   codex-guard is guard for the Codex Foreman (AF_FOREMAN_CHECKOUT).
+  codex  (the Codex Foreman's SessionStart and Stop hooks) records its
+         session in <state>/foreman/codex/ and adds it to the registry.
 
 Usage:
-  session.py stop|start|guard|codex-guard < hook-input.json
+  session.py stop|start|guard|codex|codex-guard < hook-input.json
 """
 import datetime
 import hashlib
@@ -59,6 +64,35 @@ def record_path(name):
     return os.path.join(state_dir(), "foreman", name.strip("/").replace("/", "-") + ".json")
 
 
+def registry_path(name):
+    """Every foreman session of the project, one JSON line each; usage.py reads it."""
+    return os.path.join(state_dir(), "foreman", name.strip("/").replace("/", "-") + ".sessions.jsonl")
+
+
+def register(name, entry):
+    """Add a session to the project's registry unless it is there. The hook
+    only appends a line; usage.py reads the transcripts later."""
+    path = registry_path(name)
+    try:
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                try:
+                    known = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(known, dict) and known.get("session") == entry["session"] \
+                        and known.get("harness") == entry["harness"]:
+                    return
+    except FileNotFoundError:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "a", encoding="utf-8") as f:
+        f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+
+
+def now():
+    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 def codex_record_path(cwd):
     key = hashlib.sha256(os.fsencode(os.path.realpath(cwd))).hexdigest()
     return os.path.join(state_dir(), "foreman", "codex", f"{key}.json")
@@ -72,7 +106,10 @@ def record_codex(data):
     if (root and isinstance(cwd, str) and os.path.realpath(cwd) == root
             and session and isinstance(transcript, str) and os.path.isabs(transcript)):
         write_json(codex_record_path(root), {"session": session, "transcript": transcript, "cwd": root})
+        register(project(root), {"session": session, "transcript": transcript, "harness": "codex", "cwd": root,
+                                 "at": now()})
     return 0
+
 
 def person_text(entry):
     """What the person typed, or None for tool results, notices and meta lines."""
@@ -177,8 +214,10 @@ def main():
     name = project(cwd)
     path = record_path(name)
     if sys.argv[1] == "stop":
-        write_json(path, {"session": data["session_id"], "transcript": data["transcript_path"], "cwd": cwd,
-                          "at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")})
+        entry = {"session": data["session_id"], "transcript": data["transcript_path"], "cwd": cwd, "at": now()}
+        write_json(path, entry)
+        register(name, {"session": entry["session"], "transcript": entry["transcript"], "harness": "claude",
+                        "cwd": cwd, "at": entry["at"]})
         if data.get("stop_hook_active"):
             return 0
         found = off_the_dag()

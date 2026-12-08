@@ -47,6 +47,7 @@ class Session(unittest.TestCase):
         subprocess.run(["git", "-C", self.repo, "remote", "add", "origin", "git@github.com:acme/api.git"], check=True)
         self.transcript = self.write_transcript("a.jsonl", CONVERSATION)
         self.record = os.path.join(self.home.env["XDG_STATE_HOME"], "agent-foreman", "foreman", "acme-api.json")
+        self.registry = os.path.join(os.path.dirname(self.record), "acme-api.sessions.jsonl")
 
     def tearDown(self):
         self.home.close()
@@ -70,6 +71,7 @@ class Session(unittest.TestCase):
                        {"agent_id": "sub-1"}):
             self.assertIsNone(self.hook("Stop", **fields), fields)
             self.assertFalse(os.path.exists(self.record), fields)
+            self.assertFalse(os.path.exists(self.registry), fields)
             self.assertIsNone(self.started(**fields), fields)
 
     def test_each_turn_records_where_the_conversation_is(self):
@@ -79,6 +81,34 @@ class Session(unittest.TestCase):
                 saved = json.load(f)
             self.assertEqual((saved["session"], saved["transcript"], saved["cwd"]), ("A", self.transcript, self.repo))
             self.assertRegex(saved["at"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+
+    def registered(self):
+        with open(self.registry) as f:
+            return [json.loads(line) for line in f]
+
+    def test_each_session_joins_the_project_registry_once(self):
+        self.hook("Stop")
+        self.hook("Stop")
+        other = self.write_transcript("b.jsonl", CONVERSATION)
+        self.hook("Stop", session="C", transcript=other)
+        self.hook("Stop")
+        entries = self.registered()
+        self.assertEqual([(e["session"], e["transcript"], e["harness"], e["cwd"]) for e in entries],
+                         [("A", self.transcript, "claude", self.repo), ("C", other, "claude", self.repo)])
+        self.assertRegex(entries[0]["at"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+        with open(self.record) as f:
+            self.assertEqual(json.load(f)["session"], "A")  # the latest session, as before
+
+    def test_a_codex_foreman_session_joins_the_registry_once(self):
+        root = os.path.realpath(self.repo)
+        session = "019a0000-1234-7000-8000-000000000001"
+        data = {"session_id": session, "transcript_path": self.transcript, "cwd": root}
+        for _ in range(2):
+            r = run("session.py", "codex", stdin=json.dumps(data), env={"AF_FOREMAN_CHECKOUT": root})
+            self.assertEqual(r.returncode, 0, r.stderr)
+        run("session.py", "codex", stdin=json.dumps({**data, "cwd": self.home.root}), env={"AF_FOREMAN_CHECKOUT": root})
+        self.assertEqual([(e["session"], e["transcript"], e["harness"], e["cwd"]) for e in self.registered()],
+                         [(session, self.transcript, "codex", root)])
 
     def test_the_first_start_only_names_the_session(self):
         self.assertEqual(self.started(), {"hookEventName": "SessionStart", "sessionTitle": "foreman acme/api"})

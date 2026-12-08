@@ -111,11 +111,12 @@ foreman session. This session keeps the old path.
 | `scripts/pr_wait.py` | Wait in the background until one pull request merges, closes or changes head |
 | `scripts/log.py` | The project's log: `add`, `tail`, the interval between `status-report` events, `deferred` (writes `reviews/deferred.md`), and `compare` (checks plan-check, merge-gate and deferrals against the log) |
 | `scripts/retro.py` | `facts`: what the project's finished tasks show (steps gone back to, minutes, findings, gate blocks, stops, stalls), for the retro |
+| `scripts/usage.py` | `collect` the token use of every foreman session in the project's registry, `report` its largest sources, for the retro |
 | `scripts/transcript.py` | A session's last answers, whole |
 | `scripts/remote.py` | A command on a machine, inside its login shell |
 | `scripts/fulltest.py` | Runs the full test command under the machine's lock and disk floor. Records QA results for projects that enable replay |
 | `scripts/errors.py` | Error reports: `new`, `collect` (the task's records into the report), `set`, `add`, `list`, `show`, `check` |
-| `scripts/session.py` | The plugin's hooks: each turn's end notes where this conversation is; a new foreman session starts with the earlier one's last exchanges |
+| `scripts/session.py` | The plugin's hooks: each turn's end notes where this conversation is and adds a new session to the project's registry; a new foreman session starts with the earlier one's last exchanges |
 | [Terminal operations](#terminal-operations) | Interactive session lifecycle and the CLI guide that implements it |
 | `terminals/prompt.md` | Run an agent with a saved prompt and read its result |
 | `adapters/<kind>.md` | Trust prompt, input line, and exit for `claude` or `codex` |
@@ -931,6 +932,9 @@ the person asks, run one.
 1. **Facts**: `retro.py facts --project <repo> [--since <the last retro's
    time>]`. It reads the archived task folders and the log. Its output also
    holds the open items the setup left and what the last retro changed.
+   Then the foreman's own token use: `usage.py collect --project <repo>`,
+   then `usage.py report --project <repo> [--days <days since the last
+   retro>]`.
 2. **Judge them against the loop** (`loop.py show --project <repo>`, and
    `--loop check`):
    - **A missing step, check or skill**: the same kind of finding, QA
@@ -945,6 +949,11 @@ the person asks, run one.
      gate reads always stays.
    - **Time and stops**: the slowest steps, the stalls, the decision stops
      a brief could have settled.
+   - **The foreman's own context**: the report's top candidates, the
+     largest categories and tool or command families with their share and
+     evidence. The fix keeps the source out of later calls: a script that
+     prints less, a narrower read, fewer wake-ups. The shares are an
+     estimate; give the fit's error with them.
    - **The setup's open items**, and the last retro's changes: check
      whether each change moved the fact it was expected to move. If it did
      not, propose to keep it or to undo it.
