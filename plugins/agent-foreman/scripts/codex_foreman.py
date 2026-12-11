@@ -44,8 +44,9 @@ def install_skill(root):
 
 def command(root, session=None, model=None):
     writable = json.dumps([state_dir(), cache_dir(), str(Path(user_path()).parent)])
-    argv = ["codex", *(["resume"] if session else []), "-C", str(root), "-s", "workspace-write",
-            "-a", "on-request", "-c", "allow_login_shell=false", "-c", f"sandbox_workspace_write.writable_roots={writable}"]
+    argv = ["codex", *(["resume"] if session else []), "-C", str(root), "-s", "workspace-write", "-a", "on-request",
+            "-c", 'approvals_reviewer="auto_review"', "-c", "allow_login_shell=false",
+            "-c", f"sandbox_workspace_write.writable_roots={writable}"]
     if model:
         argv.extend(["--model", model])
     for event, mode in (("SessionStart", "codex"), ("Stop", "codex"), ("PreToolUse", "codex-guard")):

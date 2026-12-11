@@ -75,7 +75,10 @@ def command(cfg, profile_name, name=None, session_id=None, bundle=None, environ=
     elif session_id:
         argv += ["--session-id", session_id]
     argv += ["--model", model]
-    if cfg["launch"]["permission"] == "bypass":
+    permission = cfg["launch"]["permission"]
+    if permission == "auto":
+        argv += ["--permission-mode", "auto"]
+    elif permission == "bypass":
         argv.append("--dangerously-skip-permissions")
     if bundle:
         argv += ["--plugin-dir", bundle]

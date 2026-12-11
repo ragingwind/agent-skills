@@ -859,7 +859,7 @@ class Cli(unittest.TestCase):
         self.assertEqual(r.returncode, 0)
         self.assertTrue(json.loads(r.stdout)["work"].endswith("projects/o-r/work.json"))
         r = run("config.py", "show")
-        self.assertEqual(json.loads(r.stdout)["launch"]["permission"], "bypass")
+        self.assertEqual(json.loads(r.stdout)["launch"]["permission"], "auto")
 
     def test_save_needs_level(self):
         self.assertEqual(run("config.py", "save", stdin="{}").returncode, 2)

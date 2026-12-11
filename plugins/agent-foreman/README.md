@@ -7,35 +7,38 @@ During setup, the foreman suggests which project or personal skills, commands, a
 ## Install
 
 Have Python 3, Git, curl, and the CLI you want to use. Run the installer in
-a terminal and choose Codex, Claude Code, or both.
+a terminal and select Codex, Claude Code, or Antigravity (`agy`).
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/ragingwind/agent-skills/main/plugins/agent-foreman/scripts/install.sh | sh
 ```
 
-The installer creates the selected wrapper commands in `~/.local/bin/`
-(`codex-foreman` or `claude-foreman`). For unattended installs, replace
-`sh` with `sh -s -- --harness codex` or `sh -s -- --harness claude`.
-To install both, use `sh -s -- --harness codex --harness claude`.
+The installer creates both launchers for each selected CLI in `~/.local/bin/`. For unattended
+installs, use `sh -s -- --harness codex`, `sh -s -- --harness claude`, or
+`sh -s -- --harness antigravity` at the end of the command. Repeat `--harness`
+to install more than one.
 
 ## Start the foreman
 
-From your project checkout, run the command for your harness. If `~/.local/bin` is outside your `PATH`, use the full path printed by the installer.
+From your project checkout, choose a launcher. If `~/.local/bin` is outside
+your `PATH`, use the full path printed by the installer.
 
-**Codex**
+**Skip tool approvals for the Foreman session**
 
-```sh
-codex-foreman
-```
+- `codex-foreman` uses `--yolo`, which also disables the Codex sandbox.
+- `claude-foreman` and `antigravity-foreman` use `--dangerously-skip-permissions`.
 
-`codex-foreman` loads `$agent-foreman` with `--yolo`, which disables approval prompts and sandboxing. Pass Codex options directly, such as `codex-foreman -C "$PWD"`. On first launch, Codex may ask you to trust the checkout. Use `/resume` to reopen a conversation.
-Foreman opens a task tab when the plan needs your approval. Prompt-mode leads return a saved result.
+**Use the CLI's automatic approval mode**
 
-**Claude Code**
+- `codex-foreman-auto` uses `--approve-for-me` with the workspace sandbox.
+- `claude-foreman-auto` uses `--permission-mode auto`.
+- `antigravity-foreman-auto` uses `--mode auto`.
 
-```sh
-claude-foreman
-```
+Both launchers forward options to their CLI. Use `/resume` to reopen a
+conversation in Codex or Antigravity. Codex may ask you to trust a new checkout.
+
+Leads and reviewers use `launch.permission` from your Foreman settings. It
+defaults to `auto`. Set it to `bypass` to skip worker approvals as well.
 
 ### Claude Code marketplace
 
@@ -56,7 +59,7 @@ The first time you use the foreman with a project, enter this prompt in the fore
 /agent-foreman setup
 ```
 
-In Codex, use this prompt.
+In Codex or Antigravity, use this prompt.
 
 ```text
 Set up Agent Foreman for this checkout. Show me the proposed stages, skills, and full test command before saving.

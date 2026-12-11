@@ -6,7 +6,7 @@ at the person's level (every project) or a project's.
 
 | Section | Keys | Standard |
 | --- | --- | --- |
-| `launch` | `permission` (`bypass` or `default`) | `bypass` |
+| `launch` | `permission` (`auto`, `default`, or `bypass`) | `auto` |
 | `labels` | `default` (the tab label), `events` (a label per stage, or for `blocked`, `exited`, `owner-decision`). Placeholders: `{task}`, `{issue}` (`#<number> <title>`, the title cut at 40 characters; empty for work with no issue), `{stage}`, `{round}`, `{machine}`, `{profile}`, `{project}`. An empty label leaves the tab's name as it is. The current stage goes to the terminal apart from the label (ARCHITECTURE.md, Terminal command layer) | `{issue}` |
 | `report` | `language`, `address` (how to address the person, or empty), optional custom `template` | automatic language selection, empty address, and the [English](../i18n/en.json) or [Korean](../i18n/ko.json) template |
 | `ops` | `check_minutes`, `report_minutes` (a lead's stage line at least this often), `stall_minutes` (more than `report_minutes`), `backoff` (`first_hours`, `factor`), `batch` (tasks at once, or null), `placement` (`least-busy` or `ask`), `disk_check`, `disk_min_free_gb`, `after_merge` (steps) | 10, 15, 30, 1 h ×2, none, `least-busy`, on, 20, 8 steps |
@@ -29,6 +29,9 @@ To change, ask in one call:
 For each chosen section, ask for the keys the person wants to change, each
 with `Keep: <its value now>` first. Notes:
 
+- `permission: auto` uses Claude Code auto mode or Codex automatic review
+  with a workspace sandbox. The CLI can block an action or still require
+  review. `permission: bypass` explicitly skips worker permission prompts.
 - `permission: default` makes agents stop at permission prompts; the person
   answers them in the agent's tab, never the foreman. Every task then runs
   in a pane and pauses at `plan-check`, but keeps its measured difficulty,

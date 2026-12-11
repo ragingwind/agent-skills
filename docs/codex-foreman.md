@@ -71,8 +71,11 @@ and one-shot review and QA entry points. Herdr and Rex backend parity stays in
    across launch, so an interrupted supervisor cannot allow overlapping edits.
    Discard inherited controller identity before launching worker and review
    sessions. Repeating the UUID returns the original
-   state and cannot send twice. Use a Codex workspace-write sandbox scoped to the
-   lead checkout and task evidence, with native approval set to never. A native SessionStart hook records the alias
+   state and cannot send twice. With `launch.permission=auto`, use a workspace
+   sandbox scoped to the lead checkout and task evidence, with automatic review
+   for eligible approval requests. `bypass` explicitly disables tool approvals
+   and sandboxing. With `default`, use the workspace sandbox and deny approval
+   requests on a headless turn. A native SessionStart hook records the alias
    even if the worker is interrupted before a completed answer.
    Report decision and blocked from the lead's final REPORT and ask the user
    before submitting an answer. Headless turns do not park at approval dialogs.

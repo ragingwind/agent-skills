@@ -192,7 +192,7 @@ def main():
     problems = validate_launch(cfg)
     if problems:
         fail(EXIT_SETUP_NEEDED, f"settings problem ({where}): {problems[0]}")
-    if args.lead_prompt and cfg["launch"]["permission"] != "bypass":
+    if args.lead_prompt and cfg["launch"]["permission"] == "default":
         fail(EXIT_SETUP_NEEDED, "this project's launch permissions require a pane; update the task triage")
 
     profile_name = args.profile

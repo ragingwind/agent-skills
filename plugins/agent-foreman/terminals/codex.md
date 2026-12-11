@@ -1,7 +1,7 @@
 # Foreman in Codex
 
 Use this guide when the person starts Foreman in Codex, including with
-`codex-foreman`. Follow the shared task stages and use the backend guide in
+`codex-foreman` or `codex-foreman-auto`. Follow the shared task stages and use the backend guide in
 the [terminal command layer](../ARCHITECTURE.md#terminal-command-layer) for
 interactive sessions. Start each Codex lead in its own checkout.
 Reopen the Foreman conversation with Codex's `/resume` or `codex resume`.

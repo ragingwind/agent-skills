@@ -5,7 +5,7 @@ import os
 import sys
 
 try:
-    os.execvp("claude", ["claude", "--agent", "agent-foreman", *sys.argv[1:]])
+    os.execvp("claude", ["claude", "--dangerously-skip-permissions", "--agent", "agent-foreman", *sys.argv[1:]])
 except OSError as error:
     print(f"claude-foreman: {error}", file=sys.stderr)
     sys.exit(127 if isinstance(error, FileNotFoundError) else 126)

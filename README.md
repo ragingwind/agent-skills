@@ -6,7 +6,7 @@
 
 - [Agent Foreman](plugins/agent-foreman/README.md) coordinates coding agents
   using your project's tools and workflow. Its README covers installation
-  and first use in Codex and Claude Code.
+  and first use in Codex, Claude Code, and Antigravity.
 
 This repository is also a Claude Code plugin marketplace.
 

@@ -1,0 +1,11 @@
+#!/usr/bin/env python3
+# Installed by Agent Foreman.
+
+import os
+import sys
+
+try:
+    os.execvp("agy", ["agy", "--dangerously-skip-permissions", "--agent", "agent-foreman", *sys.argv[1:]])
+except OSError as error:
+    print(f"antigravity-foreman: {error}", file=sys.stderr)
+    sys.exit(127 if isinstance(error, FileNotFoundError) else 126)

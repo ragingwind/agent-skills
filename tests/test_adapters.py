@@ -41,14 +41,16 @@ class Claude(unittest.TestCase):
         argv, env, clear = claude.command(self.cfg, "sonnet", name="issue-1", session_id="abc", bundle="/b",
                                           environ={})
         self.assertEqual(argv, ["claude", "--name", "issue-1", "--session-id", "abc",
-                                "--model", "sonnet", "--dangerously-skip-permissions", "--plugin-dir", "/b",
+                                "--model", "sonnet", "--permission-mode", "auto", "--plugin-dir", "/b",
                                 "--disallowedTools", "Bash(gh pr merge:*)"])
         self.assertEqual(env, {})
         self.assertIn("ANTHROPIC_BASE_URL", clear)
         argv, _, _ = claude.command(self.cfg, "opus", print_mode=True, environ={}, no_edit=True)
         self.assertEqual(argv, ["claude", "-p", "--output-format", "json", "--model", "opus",
-                                "--dangerously-skip-permissions", "--disallowedTools",
+                                "--permission-mode", "auto", "--disallowedTools",
                                 "Edit,Write,NotebookEdit,Bash(gh pr merge:*)"])
+        cfg = config.merge(self.cfg, {"launch": {"permission": "bypass"}})
+        self.assertIn("--dangerously-skip-permissions", claude.command(cfg, "opus", environ={})[0])
 
     def test_plugin_dirs_load_whole_after_the_bundle(self):
         argv, _, _ = claude.command(self.cfg, "sonnet", bundle="/b", environ={}, plugin_dirs=["/p1", "/p2"])
@@ -102,9 +104,12 @@ class Codex(unittest.TestCase):
     def test_command(self):
         argv, env, clear = codex.command(self.cfg, "gpt", name="lead-1", session_id="abc-12345", bundle="/b",
                                          plugin_dirs=["/p1"])
-        self.assertEqual(argv[:4], ["codex", "--model", "gpt-5.5", "--dangerously-bypass-approvals-and-sandbox"])
+        self.assertEqual(argv[:5], ["codex", "--model", "gpt-5.5", "--sandbox", "workspace-write"])
+        self.assertNotIn("--dangerously-bypass-approvals-and-sandbox", argv)
         self.assertEqual(argv[-1], "--dangerously-bypass-hook-trust")
         options = [argv[i + 1] for i, a in enumerate(argv) if a == "-c"]
+        self.assertEqual(options[:2], ['approval_policy="on-request"', 'approvals_reviewer="auto_review"'])
+        options = options[2:]
         self.assertEqual([o.split("=", 1)[0] for o in options],
                          ["allow_login_shell", "hooks.SessionStart", "hooks.PreToolUse", "hooks.PostToolUse",
                           "hooks.Stop", "hooks.UserPromptSubmit", "hooks.PermissionRequest"])

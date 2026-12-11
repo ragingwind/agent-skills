@@ -1,0 +1,5 @@
+{
+  "name": "agent-foreman",
+  "version": "0.1.0",
+  "description": "Coordinate coding agents using your project's tools and workflow."
+}

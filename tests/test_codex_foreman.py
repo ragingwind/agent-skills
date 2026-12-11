@@ -40,9 +40,9 @@ if args[0] != "exec":
 if os.environ.get("AF_FOREMAN_CHECKOUT"):
     sys.exit("worker inherited controller identity")
 prompt = sys.stdin.read().strip()
-assert "default_permissions=\"agent-foreman-lead\"" in args, args
-assert any('/.git\"=\"write\"' in s for s in args), args
-assert "approval_policy=\"never\"" in args, args
+assert 'default_permissions="agent-foreman-lead"' in args, args
+assert 'approval_policy="on-request"' in args, args
+assert 'approvals_reviewer="auto_review"' in args, args
 assert "--dangerously-bypass-approvals-and-sandbox" not in args, args
 session = os.environ.get("TEST_THREAD") or "019a0000-1234-7000-8000-000000000001"
 if args[1] == "resume":
@@ -200,6 +200,8 @@ class Controller(Workspace):
         command = json.loads(start.stdout)
         self.assertEqual(command["marker"], str(self.checkout))
         self.assertIn("$agent-foreman", command["argv"][-1])
+        self.assertIn('approvals_reviewer="auto_review"', command["argv"])
+        self.assertNotIn("--yolo", command["argv"])
         self.assertNotIn("--dangerously-bypass-hook-trust", command["argv"])
         link = self.checkout / ".agents/skills/agent-foreman"
         self.assertTrue(link.is_symlink())
@@ -213,6 +215,7 @@ class Controller(Workspace):
         self.cli("session.py", "codex", data={**hook, "cwd": str(self.root), "session_id": OTHER}, env=env)
         resumed = json.loads(self.cli("codex_foreman.py", "--resume").stdout)
         self.assertEqual(resumed["argv"][0], "resume")
+        self.assertIn('approvals_reviewer="auto_review"', resumed["argv"])
         self.assertEqual(resumed["argv"][-2], THREAD)
         self.assertNotIn("--last", resumed["argv"])
         transcript.unlink()

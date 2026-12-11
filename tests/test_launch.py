@@ -27,7 +27,7 @@ class Launch(unittest.TestCase):
         r = run("launch.py", "sonnet", "--name", "issue-1", "--session-id", "abc-123", "--dry-run")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("command: claude --name issue-1 --session-id abc-123 --model sonnet "
-                      "--dangerously-skip-permissions", r.stdout)
+                      "--permission-mode auto", r.stdout)
         self.assertNotIn("--plugin-dir", r.stdout)
 
     def test_initial_prompt_is_one_argument_and_only_for_a_new_interactive_agent(self):
@@ -201,7 +201,7 @@ class PromptMode(unittest.TestCase):
                          (True, "s-1", 0.01, self.out))
         prompt, argv, base = json.load(open(self.out))["result"].split("|")
         self.assertEqual(prompt, "review #7")
-        self.assertEqual(argv, "-p --output-format json --session-id abc --model opus --dangerously-skip-permissions "
+        self.assertEqual(argv, "-p --output-format json --session-id abc --model opus --permission-mode auto "
                                "--disallowedTools Bash(gh pr merge:*)")
         self.assertEqual(base, "-")  # an inherited gateway variable never reaches an Anthropic agent
 
@@ -493,14 +493,16 @@ class Codex(unittest.TestCase):
         self.assertIn("agent:   codex", r.stdout)
         self.assertIn("AF_SESSION_ALIAS", r.stdout.split("set:")[1].split("\n")[0])
         command = r.stdout.split("command: ")[1]
-        self.assertTrue(command.startswith("codex --model gpt-5.5 --dangerously-bypass-approvals-and-sandbox -c "),
+        self.assertTrue(command.startswith("codex --model gpt-5.5 --sandbox workspace-write -c "),
                         command)
+        self.assertIn('approvals_reviewer="auto_review"', command)
         self.assertIn("hook.py session", command)
         self.assertIn("hook.py guard", command)
         self.assertNotIn("--no-edit", command)
         self.assertTrue(command.strip().endswith("--dangerously-bypass-hook-trust"), command)
 
     def test_managed_pane_command(self):
+        self.home.write("config/agent-foreman/config.json", {"launch": {"permission": "default"}})
         clone = self.clone()
         task = os.path.join(self.home.root, "task")
         args = ["gpt", "--session-id", "foreman-lead-id", "--task-dir", task, "--managed-turn"]
@@ -523,6 +525,19 @@ class Codex(unittest.TestCase):
         self.assertEqual(r.returncode, 2, r.stdout)
         self.assertIn("--lock-fd", r.stderr)
 
+    def test_managed_pane_honors_bypass(self):
+        self.home.write("config/agent-foreman/config.json", {"launch": {"permission": "bypass"}})
+        task = os.path.join(self.home.root, "task")
+        r = run("launch.py", "gpt", "--session-id", "foreman-lead-id", "--task-dir", task,
+                "--managed-turn", env=self.env, workdir=self.clone(), stdin="")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        items = [row["item"] for row in map(json.loads, r.stdout.splitlines()) if row["type"] == "item.completed"]
+        launch = json.loads(items[-1]["text"])
+        command = launch["argv"]
+        self.assertIn("--dangerously-bypass-approvals-and-sandbox", command)
+        self.assertFalse(any(arg.startswith(("approval_policy=", "default_permissions=")) for arg in command))
+        self.assertEqual(launch["alias"], "foreman-lead-id")
+
     def test_resume_finds_codex_own_id(self):
         r = run("launch.py", "gpt", "--resume", "abc-12345", "--dry-run", env={**self.env, "HOME": self.home.root})
         self.assertEqual(r.returncode, 3, r.stderr)
@@ -542,6 +557,8 @@ class Codex(unittest.TestCase):
         answer = json.loads(launch_answer(self.out))
         self.assertEqual(answer["prompt"], "review #7")
         self.assertEqual(answer["argv"][:4], ["exec", "--json", "--model", "gpt-5.5"])
+        self.assertIn('approvals_reviewer="auto_review"', answer["argv"])
+        self.assertNotIn("--dangerously-bypass-approvals-and-sandbox", answer["argv"])
         self.assertIn("guard --no-edit", " ".join(answer["argv"]))
         self.assertEqual(answer["alias"], "-")  # a role never writes over its starter's session record
         self.assertEqual(answer["linked"], ["own", "tidy"])

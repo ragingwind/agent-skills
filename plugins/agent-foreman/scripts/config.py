@@ -83,7 +83,7 @@ KINDS = ["anthropic", "anthropic-compatible", "openai"]
 OWN_LOGIN = ["anthropic", "openai"]  # gateway kinds with no base_url: the agent's own login
 AUTHS = ["bearer", "x-api-key"]
 ROLES = ["opus", "sonnet", "haiku"]
-PERMISSIONS = ["bypass", "default"]
+PERMISSIONS = ["auto", "default", "bypass"]
 PLACEMENTS = ["least-busy", "ask"]
 # Events the foreman handles. Only the ones that rename a tab take a label.
 EVENTS = ["started", "stage", "done", "blocked", "stalled", "exited",

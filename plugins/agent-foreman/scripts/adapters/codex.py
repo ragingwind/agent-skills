@@ -157,20 +157,24 @@ def command(cfg, profile_name, name=None, session_id=None, bundle=None, environ=
     elif resume:
         argv.append("resume")
     argv += ["--model", profile["model"]]
-    if managed_dir:
+    permission = cfg["launch"]["permission"]
+    if permission == "bypass":
+        argv.append("--dangerously-bypass-approvals-and-sandbox")
+    elif managed_dir:
         git_dir = _toml(os.path.join(os.getcwd(), ".git"))
         evidence = _toml(managed_dir)
-        network = "true" if cfg["launch"]["permission"] == "bypass" else "false"
         permissions_profile = (
             '{extends=":workspace",filesystem={'
             f'{git_dir}="write",{evidence}="write"'
-            f'}},network={{enabled={network}}}}}'
+            '},network={enabled=false}}'
         )
-        approval = "never" if print_mode else "on-request"
+        approval = "never" if print_mode and permission == "default" else "on-request"
         argv += ["-c", 'default_permissions="agent-foreman-lead"', "-c", f'approval_policy="{approval}"',
                  "-c", f"permissions.agent-foreman-lead={permissions_profile}"]
-    elif cfg["launch"]["permission"] == "bypass":
-        argv.append("--dangerously-bypass-approvals-and-sandbox")
+    elif permission == "auto":
+        argv += ["--sandbox", "workspace-write", "-c", 'approval_policy="on-request"']
+    if permission == "auto":
+        argv += ["-c", 'approvals_reviewer="auto_review"']
     argv += ["-c", "allow_login_shell=false"] + _hooks(scripts, no_edit)
     if resume:
         argv.append(resume_id(resume, cwd=os.getcwd()))

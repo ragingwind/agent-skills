@@ -122,7 +122,7 @@
     ]
   },
   "launch": {
-    "permission": "bypass"
+    "permission": "auto"
   },
   "bundle": {
     "skills": []

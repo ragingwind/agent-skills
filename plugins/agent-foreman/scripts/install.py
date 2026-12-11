@@ -15,7 +15,8 @@ import tempfile
 GITHUB_REPO = "ragingwind/agent-skills"
 PLUGIN = Path("plugins/agent-foreman")
 MARKETPLACE = Path(".claude-plugin/marketplace.json")
-LABELS = {"codex": "Codex", "claude": "Claude Code"}
+HARNESSES = {"codex": ("Codex", "codex"), "claude": ("Claude Code", "claude"),
+             "antigravity": ("Antigravity", "agy")}
 MARKER = ".foreman-user-install"
 LAUNCHER_HEADER = b"#!/usr/bin/env python3\n# Installed by Agent Foreman.\n"
 
@@ -42,16 +43,16 @@ def source_checkout():
 
 
 def select_harnesses():
-    choices = dict(enumerate(LABELS, start=1))
+    choices = dict(enumerate(HARNESSES, start=1))
     print("Select the harnesses to install for your user.")
     for number, harness in choices.items():
-        print(f"  {number}. {LABELS[harness]}")
+        print(f"  {number}. {HARNESSES[harness][0]}")
     answer = input("Enter numbers separated by commas (for example, 1,2): ").strip()
     try:
         selected = [choices[int(part)] for part in answer.split(",")]
         return list(dict.fromkeys(selected))
     except (KeyError, ValueError):
-        raise ValueError("choose 1 for Codex, 2 for Claude Code, or 1,2 for both") from None
+        raise ValueError("choose 1 for Codex, 2 for Claude Code, or 3 for Antigravity (comma-separated for multiple)") from None
 
 
 def check_launcher_destination(path):
@@ -80,16 +81,16 @@ def install_launchers(skill, bin_dir, launchers):
                 (staging / path.name).replace(path)
 
 
-def check_codex_destination(path):
+def check_managed_destination(path, component):
     if path.is_symlink() or (path.exists() and not (path / MARKER).is_file()):
-        raise ValueError(f"{path} already contains a skill managed by another installer")
+        raise ValueError(f"{path} already contains a {component} managed by another installer")
 
 
 def install_codex(skill, path):
     path.parent.mkdir(parents=True, exist_ok=True)
     with (path.parent / ".agent-foreman-install.lock").open("a") as lock:
         fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
-        check_codex_destination(path)
+        check_managed_destination(path, "skill")
         with tempfile.TemporaryDirectory(prefix=".agent-foreman-", dir=path.parent) as directory:
             staged, previous = Path(directory) / "skill", Path(directory) / "previous"
             shutil.copytree(skill, staged, ignore=shutil.ignore_patterns(".claude-plugin", "__pycache__", "*.pyc"))
@@ -116,31 +117,58 @@ def install_claude(repository, marketplace_source):
     subprocess.run(["claude", "plugin", "install", *plugin_args, "--scope", "user"], check=True)
 
 
+def install_antigravity(skill, path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with (path.parent / ".agent-foreman-install.lock").open("a") as lock:
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        check_managed_destination(path, "plugin")
+        with tempfile.TemporaryDirectory(prefix="agent-foreman-agy-") as directory:
+            staged = Path(directory) / PLUGIN.name
+            native = skill / "antigravity"
+            shutil.copytree(native, staged, ignore=shutil.ignore_patterns("skills"))
+            bundled_skill = staged / "skills" / PLUGIN.name
+            shutil.copytree(skill, bundled_skill,
+                            ignore=shutil.ignore_patterns(".claude-plugin", "antigravity", "__pycache__", "*.pyc"))
+            (bundled_skill / "SKILL.md").rename(bundled_skill / "WORKFLOW.md")
+            shutil.copyfile(native / "skills" / PLUGIN.name / "SKILL.md", bundled_skill / "SKILL.md")
+            (staged / MARKER).touch()
+            subprocess.run(["agy", "plugin", "install", str(staged)], check=True)
+        subprocess.run(["agy", "plugin", "enable", PLUGIN.name], check=True)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--harness", choices=LABELS, action="append", help="choose a harness, repeat for both")
+    parser.add_argument("--harness", choices=HARNESSES, action="append", help="choose a harness, repeat for multiple")
     args = parser.parse_args(argv)
     if not args.harness and __file__ == "<stdin>":
-        parser.error("use --harness codex or --harness claude when reading the installer from stdin")
+        options = " or ".join(f"--harness {harness}" for harness in HARNESSES)
+        parser.error(f"use {options} when reading the installer from stdin")
     try:
         selected = list(dict.fromkeys(args.harness or select_harnesses()))
         for harness in selected:
-            if not shutil.which(harness):
-                raise ValueError(f"{LABELS[harness]} is required. Install the {harness} command first")
+            label, executable = HARNESSES[harness]
+            if not shutil.which(executable):
+                raise ValueError(f"{label} is required. Install the {executable} command first")
         home = Path.home()
         bin_dir = home / ".local" / "bin"
-        launchers = [bin_dir / f"{harness}-foreman" for harness in selected]
+        launchers = [bin_dir / f"{harness}{suffix}" for harness in selected
+                     for suffix in ("-foreman", "-foreman-auto")]
         for path in launchers:
             check_launcher_destination(path)
-        destination = home / ".agents" / "skills" / "agent-foreman"
+        codex_skill = home / ".agents" / "skills" / PLUGIN.name
+        antigravity_plugin = home / ".gemini" / "config" / "plugins" / PLUGIN.name
         if "codex" in selected:
-            check_codex_destination(destination)
+            check_managed_destination(codex_skill, "skill")
+        if "antigravity" in selected:
+            check_managed_destination(antigravity_plugin, "plugin")
         with source_checkout() as (repository, marketplace_source):
             skill = repository / PLUGIN
             if "codex" in selected:
-                install_codex(skill, destination)
+                install_codex(skill, codex_skill)
             if "claude" in selected:
                 install_claude(repository, marketplace_source)
+            if "antigravity" in selected:
+                install_antigravity(skill, antigravity_plugin)
             install_launchers(skill, bin_dir, launchers)
         print("Installed commands for your user.")
         for path in launchers:
