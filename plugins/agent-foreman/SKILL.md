@@ -467,13 +467,19 @@ reason. When no priority label matches, record `normal`. Large estimates and `--
 explicit dependency order even if the estimated diff is small.
 Mark the task **trivial** only for docs or text only, a typo, or a rename
 that changes no behavior: a trivial task skips the scenario steps.
-Pass `--kind` when the task is one of the settings' `difficulty.kinds`,
-whose `about` says what it covers; for example `ui` for a change a person
-sees on a screen. The triage records the kind and its `qa_required`
-evidence. QA then reports every scenario step as passing, and for `ui`
-saves a screenshot of each step; the merge gate's `verdict:qa` check
-refuses an answer without them. Never tell QA to skip or reuse scenario
-steps: the gate counts only steps QA ran and reported in that answer.
+Pass `--kind` for each kind of change the task makes (`score.py checks
+--help` lists them; for example `ui` and `api-contract`). The triage records
+the kinds, and the estimate prints `checks`: the check stages those kinds
+need at the difficulty. Show the person the kinds, the difficulty and the
+checks, and start the task once they confirm. The red team runs only when
+the checks name `deep-review`, with its focus; QA only when they name
+`user-scenario`, recording what each step shows of its evidence. Put the
+other stages the checks name (such as `contract-check` or
+`migration-check`) in task.md's done-when for the Lead. QA reports every
+scenario step as passing and, for `screen` evidence, saves a screenshot of
+each step; the merge gate's `verdict:qa` check refuses an answer without
+them. Never tell QA to skip or reuse scenario steps: the gate counts only
+steps QA ran and reported in that answer.
 
 Before briefing the Lead, choose the Builder roles and Tester route.
 For a project with `ops.qa` settings, load `agent-foreman:assign-tester`
@@ -720,6 +726,9 @@ the task's machine (`status.py read`, `disk`). When it is `low`, free space
 first, as for a `low` machine in "Watch", and start the roles after it is
 above the floor. Start the steps in the task's `check` list in parallel. Use each entry's `stage` for `<stage>` and its `id` for `<step>`
 when recording status. By default both steps belong to the `test` stage.
+A role that runs on another machine records there: check its end in the
+task folder on the machine it runs on, not only in this machine's
+`status.py read`.
 For a PR tested on Preview, load `assign-tester` and follow **Test a pull
 request** before starting the Tester. For `qa.timing: after-merge`, the saved
 check steps contain only the pre-merge review roles. The Tester starts from

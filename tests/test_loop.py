@@ -818,22 +818,46 @@ class Prompt(unittest.TestCase):
         out = json.loads(self.prompt("--step", "redteam-review", "--task-dir", self.task, "--agent", "redteam-2").stdout)
         self.assertEqual([c.split()[2] for c in out["commands"]], ["opus", "sonnet"])  # agent 2 starts on the next
 
-    def test_the_qa_prompt_asks_for_the_scenario_evidence_the_triage_requires(self):
+    def test_the_qa_prompt_asks_for_what_the_kinds_of_change_need_observed(self):
         data = task_loop(difficulty="mid", lead="sonnet")
-        data["triage"] = {"qa_required": ["step-results", "screenshots"]}
+        data["triage"] = {"kinds": ["ui", "execution"]}
         self.home.write("task/loop.json", data)
         text = self.filled_prompt("test")
         self.assertIn("`- step N: pass`", text)
-        shots = os.path.join(self.task, "reviews", "qa-1-1")
-        self.assertIn(f"`{shots}/step-N.png`", text)
-        data["triage"]["qa_required"] = ["step-results"]
+        self.assertIn("Record what each step shows of: screen, request response, trace.", text)
+        self.assertIn(f"save its screen in `{os.path.join(self.task, 'reviews', 'qa-1-1')}/` as `step-N`", text)
+        data["triage"]["kinds"] = ["cli"]
         self.home.write("task/loop.json", data)
         text = self.filled_prompt("test")
-        self.assertIn("`- step N: pass`", text)
-        self.assertNotIn("screenshot", text)
-        for triage in ({}, {"qa_required": ["step-results"]}):
-            self.home.write("task/loop.json", dict(data, triage=triage, trivial=bool(triage)))
+        self.assertIn("Record what each step shows of: terminal.", text)
+        self.assertNotIn("save its", text)
+        for triage, trivial in (({}, False), ({"kinds": ["cli"]}, True)):
+            self.home.write("task/loop.json", dict(data, triage=triage, trivial=trivial))
             self.assertNotIn("`- step N: pass`", self.filled_prompt("test"))
+
+    def test_the_red_team_is_told_its_focus(self):
+        data = task_loop(difficulty="high", lead="sonnet")
+        data["triage"] = {"kinds": ["api-contract"]}
+        self.home.write("task/loop.json", data)
+        self.assertIn("Focus on correctness and attack surface.", self.filled_prompt("redteam-review"))
+        data["triage"] = {"kinds": ["identity"]}
+        data["difficulty"] = "low"
+        self.home.write("task/loop.json", data)
+        self.assertIn("Focus on attack surface.", self.filled_prompt("redteam-review"))
+        data["triage"] = {}
+        self.home.write("task/loop.json", data)
+        self.assertNotIn("Focus on", self.filled_prompt("redteam-review"))
+
+    def test_the_kinds_of_change_pick_the_verification_roles(self):
+        cfg = config.load()
+        def actors(kinds, difficulty):
+            return [s["actor"] for s in loop.plan(cfg["loop"], difficulty, which="check", kinds=kinds)]
+        self.assertEqual(actors((), "low"), ["redteam", "qa"])  # no kinds: the loop's own rules
+        self.assertEqual(actors(["docs"], "high"), [])
+        self.assertEqual(actors(["ui"], "low"), ["qa"])
+        self.assertEqual(actors(["identity"], "low"), ["redteam"])
+        self.assertEqual(actors(["ui", "identity"], "mid"), ["redteam", "qa"])
+        self.assertEqual(actors(["ui"], "high"), ["redteam", "qa"])
 
     def test_saved_loop_without_trivial_renders_qa_prompt(self):
         data = task_loop(difficulty="mid", lead="sonnet")

@@ -785,16 +785,6 @@ def validate(cfg, saved=None, skills=None, project=False):
         for level, labels in importance.items()
     ):
         problems.append(f"difficulty: importance_labels must map {', '.join(IMPORTANCE)} to lists of label names")
-    from score import KIND_REQUIREMENTS
-    kinds = diff.get("kinds", {})
-    if not isinstance(kinds, dict) or any(
-        not isinstance(name, str) or not re.fullmatch(r"[a-z][a-z0-9-]*", name) or not isinstance(kind, dict)
-        or set(kind) - {"about", "requires"} or not isinstance(kind.get("about"), str) or not kind["about"].strip()
-        or not isinstance(kind.get("requires"), list) or not set(kind["requires"]) <= set(KIND_REQUIREMENTS)
-        for name, kind in kinds.items()
-    ):
-        problems.append("difficulty: kinds must map a lowercase name to {\"about\": text, \"requires\": "
-                        f"a list from {', '.join(KIND_REQUIREMENTS)}}}")
     stage_names = loops.stage_ids(cfg.get("loop", {})) if isinstance(cfg.get("loop"), dict) else []
 
     refs = list(cfg.get("bundle", {}).get("skills", []))

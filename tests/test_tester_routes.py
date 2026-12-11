@@ -37,7 +37,9 @@ class TesterRoutes(unittest.TestCase):
         self.home.write("state/agent-foreman/projects/o-r/project.json", self.project)
 
     def estimate(self, *options):
-        result = run("score.py", "estimate", "--project", "o/r", "--issue", "7", *options, env=self.env)
+        # By default kinds whose checks keep the red team and QA at every level.
+        kinds = [] if "--kind" in options else ["--kind", "identity", "--kind", "cli"]
+        result = run("score.py", "estimate", "--project", "o/r", "--issue", "7", *kinds, *options, env=self.env)
         self.assertEqual(result.returncode, 0, result.stderr)
         return self.home.write("triage.json", json.loads(result.stdout))
 
@@ -147,32 +149,36 @@ class TesterRoutes(unittest.TestCase):
         self.assertEqual(attempt["qa"]["timing"], "before-merge")
         self.assertEqual(self.render(triage, base="epic/7")["qa"]["timing"], "before-merge")
 
-    def test_a_task_kind_sets_the_scenario_evidence_qa_must_give(self):
+    def test_the_kinds_of_change_pick_the_checks_and_the_scenario_evidence(self):
         ui = self.render(self.estimate("--kind", "ui"))
-        self.assertEqual((ui["triage"]["kind"], ui["triage"]["qa_required"]), ("ui", ["step-results", "screenshots"]))
+        self.assertEqual(ui["triage"]["kinds"], ["ui"])
         self.assertEqual(self.checks(ui)["verdict:qa"]["scenario"], ["step-results", "screenshots"])
-        plain = self.render(self.estimate())
-        self.assertEqual((plain["triage"]["kind"], plain["triage"]["qa_required"]), (None, ["step-results"]))
-        self.assertEqual(self.checks(plain)["verdict:qa"]["scenario"], ["step-results"])
-        old = dict(plain, triage={k: v for k, v in plain["triage"].items() if k not in ("kind", "qa_required")})
-        self.assertNotIn("scenario", self.checks(old)["verdict:qa"])  # a task triaged before stays as it was
+        self.assertNotIn("verdict:redteam", self.checks(ui))  # ui has no deep review below high
+        both = self.render(self.estimate("--kind", "cli", "--kind", "identity"))
+        self.assertEqual(self.checks(both)["verdict:qa"]["scenario"], ["step-results"])
+        self.assertIn("verdict:redteam", self.checks(both))  # identity: attack surface from low
         self.assertNotIn("scenario", self.checks(dict(ui, trivial=True))["verdict:qa"])  # no scenario to run
-        bad = run("score.py", "estimate", "--project", "o/r", "--kind", "video", env=self.env)
-        self.assertEqual(bad.returncode, 2)
-        self.assertIn("--kind must be one of: ui", bad.stderr)
+        docs = self.render(self.estimate("--kind", "docs"))
+        self.assertEqual([s["actor"] for s in docs["check"]], [])
+        self.assertNotIn("verdict:qa", self.checks(docs))
+        self.assertNotIn("replay", self.checks(docs)["command"])  # no QA to replay it: the gate runs the full test
+        for bad in (["--kind", "video"], []):
+            r = run("score.py", "estimate", "--project", "o/r", *bad, env=self.env)
+            self.assertEqual(r.returncode, 2, bad)
+            self.assertIn("--kind", r.stderr)
         self.assertEqual(run("score.py", "diff", "--kind", "ui", env=self.env).returncode, 2)
 
     def test_unconfigured_staging_does_not_remove_premerge_checks(self):
         self.project["ops"]["qa"] = {"default": "after-merge", "staging_environment": "dev-staging"}
         self.write_project()
         self.assertEqual(self.render(self.estimate())["qa"]["timing"], "before-merge")
-        result = run("score.py", "estimate", "--project", "o/r", "--qa-timing", "after-merge",
+        result = run("score.py", "estimate", "--project", "o/r", "--kind", "cli", "--qa-timing", "after-merge",
                      env={**self.env, "NO_STAGE": "1"})
         self.assertEqual(result.returncode, 2)
         self.assertIn("needs a successful deployment", result.stderr)
         self.project["ops"]["qa"] = {"default": "before-merge"}
         self.write_project()
-        result = run("score.py", "estimate", "--project", "o/r", "--qa-timing", "after-merge")
+        result = run("score.py", "estimate", "--project", "o/r", "--kind", "cli", "--qa-timing", "after-merge")
         self.assertEqual(result.returncode, 2)
         self.assertIn("qa.staging_environment", result.stderr)
         self.assertIn("verdict:qa", self.checks(self.render()))

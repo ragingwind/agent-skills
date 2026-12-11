@@ -24,7 +24,7 @@ class Triage(unittest.TestCase):
         })
 
     def estimate(self, *labels, extra=(), fail=False):
-        return run("score.py", "estimate", "--project", "o/r", "--issue", "1228", "--paths", "app.py", *extra,
+        return run("score.py", "estimate", "--project", "o/r", "--issue", "1228", "--kind", "cli", "--paths", "app.py", *extra,
                    env={"PATH": str(Path(self.issue).parent) + os.pathsep + os.environ["PATH"],
                         "ISSUE": json.dumps({"title": "A task", "labels": [{"name": l} for l in labels]}),
                         "FAIL_ISSUE": "1" if fail else "0"})

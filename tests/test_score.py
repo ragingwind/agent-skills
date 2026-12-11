@@ -143,7 +143,7 @@ class Estimate(unittest.TestCase):
         self.home.close()
 
     def test_estimate_from_paths_and_size(self):
-        r = run("score.py", "estimate", "--project", "o/r", "--paths", "src/api/routes.py,src/app.py",
+        r = run("score.py", "estimate", "--project", "o/r", "--kind", "cli", "--paths", "src/api/routes.py,src/app.py",
                 "--lines", "600", "--bug")
         self.assertEqual(r.returncode, 0, r.stderr)
         out = json.loads(r.stdout)
@@ -154,7 +154,7 @@ class Estimate(unittest.TestCase):
         self.assertEqual(run("score.py", "estimate").returncode, 2)
 
     def test_estimate_names_the_rules_version(self):
-        out = json.loads(run("score.py", "estimate", "--project", "o/r", "--paths", "src/app.py").stdout)
+        out = json.loads(run("score.py", "estimate", "--project", "o/r", "--kind", "cli", "--paths", "src/app.py").stdout)
         self.assertEqual(out["rules"], score.rules_version(config.load("o/r")))
         self.assertRegex(out["rules"], r"^[0-9a-f]{12}$")
 

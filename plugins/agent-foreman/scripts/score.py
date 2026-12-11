@@ -4,7 +4,7 @@ fix history, impact I from the paths it touches, then a level and low, mid
 or high. The foreman adds what paths cannot show and decides.
 
 Usage:
-  score.py estimate --project OWNER/REPO [--issue N] [--paths P,...] [--lines N]
+  score.py estimate --project OWNER/REPO --kind KIND [--kind KIND ...] [--issue N] [--paths P,...] [--lines N]
                     [--files N] [--bug] [--previous low|mid|high]
                     [--plan-check] [--approval-reason TEXT] [--complex]
   score.py diff [--base REF] [--cwd DIR] [--project OWNER/REPO] [--previous low|mid|high]
@@ -12,7 +12,9 @@ Usage:
 
 `estimate` is for an issue before any code: the foreman gives the paths it
 expects and a size estimate; `--issue` reads the issue's labels and title.
-It adds the plan triage result: importance, approval mode and graph requirement.
+It adds the plan triage result: importance, approval mode, graph requirement
+and the kinds of change the foreman names (--kind, one or more from CHECKS),
+and prints `checks`, the stages those kinds need at the difficulty.
 `diff` measures `git diff BASE...HEAD` in a checkout (default base
 `origin/main`) and the touched files' fix history. With --previous the
 difficulty never goes down.
@@ -39,8 +41,6 @@ import sys
 
 LEVELS = ["low", "mid", "high"]
 QA_TIMINGS = ("before-merge", "after-merge")
-# What QA must show for each scenario step, beyond its passing line, when a task kind asks for it.
-KIND_REQUIREMENTS = ("screenshots",)
 IMPORTANCE = ("low", "normal", "high", "critical")
 PLAN_CHECK_REASON = "the person requested a plan checkpoint"
 LAUNCH_REASON = "the project's launch permissions require a pane for approval prompts"
@@ -281,7 +281,7 @@ def staging_deployment(project, environment):
     raise ValueError(f"{environment} needs a successful deployment with its SHA and URL")
 
 
-def triage(scored, labels, cfg, repo, issue=None, approval_reasons=(), complex_task=False, title="", kind=None):
+def triage(scored, labels, cfg, repo, issue=None, approval_reasons=(), complex_task=False, title="", kinds=()):
     names = {label_name(label): label for label in labels}
     importance = "normal"
     matched_priority = []
@@ -308,8 +308,7 @@ def triage(scored, labels, cfg, repo, issue=None, approval_reasons=(), complex_t
 
     return {"repo": repo, "issue": issue, "title": title, "labels": labels, "importance": importance, "importance_labels": matched_priority,
             "mode": "pane" if reasons else "prompt", "approval_reasons": reasons,
-            "dag_required": bool(graph_reasons), "dag_reasons": graph_reasons, "kind": kind,
-            "qa_required": ["step-results"] + (cfg.get("kinds", {})[kind]["requires"] if kind else [])}
+            "dag_required": bool(graph_reasons), "dag_reasons": graph_reasons, "kinds": list(kinds)}
 
 
 def rules_version(active):
@@ -327,7 +326,7 @@ def rules_version(active):
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
 
 
-def assess(metrics, labels, cfg, repo, issue=None, approval_reasons=(), complex_task=False, title="", kind=None,
+def assess(metrics, labels, cfg, repo, issue=None, approval_reasons=(), complex_task=False, title="", kinds=(),
            previous=None):
     """An estimate's difficulty and triage from its metrics (paths, lines,
     files, dirs, bug) and the issue's labels."""
@@ -337,18 +336,20 @@ def assess(metrics, labels, cfg, repo, issue=None, approval_reasons=(), complex_
              "more than an hour of human work (likelihood)",
              "estimate mode: score again with `diff` once the change exists"]
     scored = result(L, l_reasons, I, i_reasons, docs_only, previous, metrics, judge)
-    route = triage(scored, labels, cfg, repo, issue, approval_reasons, complex_task, title, kind)
+    route = triage(scored, labels, cfg, repo, issue, approval_reasons, complex_task, title, kinds)
     scored["triage"] = route
     if route["mode"] == "pane":
         scored.update(difficulty="high", person_approves_merge=True, trivial_candidate=False)
     elif route["dag_required"]:
         scored["trivial_candidate"] = False
+    if route["kinds"]:
+        scored["checks"] = checks(route["kinds"], scored["difficulty"])
     return scored
 
 
 def rescore(saved, active):
     """A saved estimate (triage.json) scored again with other settings: the
-    same metrics, labels, kind and given reasons; the plan-checkpoint and
+    same metrics, labels, kinds and given reasons; the plan-checkpoint and
     launch reasons, which no difficulty setting decides, are kept. Raises
     KeyError, TypeError or ValueError for a file of the wrong shape."""
     route, metrics = saved["triage"], saved["metrics"]
@@ -358,7 +359,7 @@ def rescore(saved, active):
     kept = [r for r in reasons if r in (PLAN_CHECK_REASON, LAUNCH_REASON)]
     given = [r for r in reasons if r not in kept and not DERIVED_REASON.match(r)]
     scored = assess(metrics, route["labels"], active["difficulty"], route.get("repo"), route.get("issue"), given,
-                    "complex work" in route["dag_reasons"], route.get("title", ""), route.get("kind"))
+                    "complex work" in route["dag_reasons"], route.get("title", ""), route.get("kinds", []))
     scored["triage"]["approval_reasons"] += kept
     if kept:
         scored["triage"]["mode"] = "pane"
@@ -393,8 +394,8 @@ def main(argv):
     ap.add_argument("--complex", action="store_true", help="estimate: plan an implementation graph")
     ap.add_argument("--qa-timing", choices=QA_TIMINGS, help="estimate: when the Tester verifies the change")
     ap.add_argument("--qa-reason", help="estimate: why this Tester route was selected")
-    ap.add_argument("--kind", help="estimate: the task's kind from the settings' difficulty.kinds, such as ui; "
-                                   "it sets the scenario evidence QA must give")
+    ap.add_argument("--kind", action="append", default=[], choices=list(CHECKS),
+                    help="estimate: a kind of change the task makes; repeat it for each kind")
     args = ap.parse_args(argv)
     if args.mode == "estimate" and not args.project:
         print("score.py: estimate needs --project", file=sys.stderr)
@@ -407,8 +408,8 @@ def main(argv):
     active = settings(args.project)
     cfg = active["difficulty"]
 
-    if args.kind is not None and args.kind not in cfg.get("kinds", {}):
-        ap.error(f"--kind must be one of: {', '.join(cfg.get('kinds', {})) or 'none is set'}")
+    if args.mode == "estimate" and not args.kind:
+        ap.error(f"estimate needs --kind, one or more of: {', '.join(CHECKS)}")
     if args.mode == "estimate":
         paths = [p.strip() for p in args.paths.split(",") if p.strip()]
         issue_bug, labels, title = issue_facts(args.project, args.issue, cfg) if args.issue else (False, [], "")

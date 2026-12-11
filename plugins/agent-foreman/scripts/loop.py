@@ -266,16 +266,20 @@ def stage_ids(loop, which="work"):
     return out
 
 
-def plan(loop, difficulty, trivial=False, which="work", complex_task=False, pane=False):
+def plan(loop, difficulty, trivial=False, which="work", complex_task=False, pane=False, kinds=()):
     """The steps that run for one task, with `next` rewired past the ones
-    that do not run, and each step's stage."""
+    that do not run, and each step's stage. With the task's kinds of change,
+    a role in ROLE_CHECK acts only when score.checks names its stage."""
+    stages = {c["stage"] for c in task_checks(kinds, difficulty)}
     steps = loop.get(which, [])
     runs = {}
     for s in steps:
         rule = s.get("run", {}).get(difficulty, "always")
-        runs[s["id"]] = (rule == "always" or (rule == "if-not-trivial" and not trivial)
-                         or (rule == "if-complex" and complex_task)
-                         or (pane and s["id"] == "plan-check"))  # check_plan_route requires it
+        check = ROLE_CHECK.get(s["actor"])
+        runs[s["id"]] = ((rule == "always" or (rule == "if-not-trivial" and not trivial)
+                          or (rule == "if-complex" and complex_task)
+                          or (pane and s["id"] == "plan-check"))  # check_plan_route requires it
+                         and not (kinds and check and check not in stages))
     by_id = {s["id"]: s for s in steps}
     short_review = False
     default_verify = None
@@ -318,6 +322,16 @@ def plan(loop, difficulty, trivial=False, which="work", complex_task=False, pane
     return out
 
 
+# The check stage each verification role performs (score.py STAGES).
+ROLE_CHECK = {"redteam": "deep-review", "qa": "user-scenario"}
+
+
+def task_checks(kinds, difficulty):
+    """score.checks for a task's kinds, or [] for a task without them."""
+    from score import checks
+    return checks(kinds, difficulty) if kinds else []
+
+
 def triage_identity(route, repo, task):
     """None when a saved triage is the one score.py estimate wrote for this repository's issue `task`."""
     again = f"run score.py estimate --project {repo} --issue {task} again"
@@ -329,7 +343,7 @@ def triage_identity(route, repo, task):
 
 
 def triage_route(data, previous, difficulty):
-    from score import IMPORTANCE
+    from score import CHECKS, IMPORTANCE
     route = copy.deepcopy(previous) if previous else None
     if data is not None:
         route = data["triage"]
@@ -341,8 +355,7 @@ def triage_route(data, previous, difficulty):
             or route.get("mode") not in MODES or type(route.get("dag_required")) is not bool
             or any(not isinstance(route.get(key), list) or not all(isinstance(item, str) for item in route[key])
                    for key in ("labels", "approval_reasons", "dag_reasons"))
-            or not isinstance(route.get("kind"), (str, type(None)))
-            or not isinstance(route.get("qa_required", []), list)):
+            or not isinstance(route.get("kinds"), list) or not set(route["kinds"]) <= set(CHECKS)):
         raise ValueError("expected triage from score.py estimate")
     if previous and previous["dag_required"]:
         route["dag_required"] = True
@@ -401,7 +414,7 @@ def task_steps(cfg, difficulty, trivial, which):
             {**step, "run": dict.fromkeys(LEVELS, "never")} if step["actor"] == "qa" else step
             for step in workflow.get("check", [])]}
     return plan(workflow, difficulty, trivial, which, complex_task=bool(route and route["dag_required"]),
-                pane=bool(route and route["mode"] == "pane"))
+                pane=bool(route and route["mode"] == "pane"), kinds=(route or {}).get("kinds", ()))
 
 
 def task_qa_route(policy, route, previous, base, difficulty):
@@ -830,14 +843,19 @@ def role_run(task_loop, task_dir, step_id, agent, head, launch, preview=None):
              for m in [re.search(r"-(\d+)\.prompt\.md$", p)] if m]
     n = max(taken, default=0) + 1
     prompt_file, out = os.path.join(reviews, f"{agent}-{n}.prompt.md"), os.path.join(reviews, f"{agent}-{n}.json")
-    required = (task_loop.get("triage") or {}).get("qa_required") or []
-    if r == "qa" and required and not task_loop.get("trivial"):
-        # gate.py scenario_problem checks these lines and files for each step of scenario.md.
+    stage = {c["stage"]: c for c in task_checks((task_loop.get("triage") or {}).get("kinds", []),
+                                                task_loop["difficulty"])}.get(ROLE_CHECK.get(r))
+    if r == "redteam" and stage:
+        text += f"\n\nFocus on {' and '.join(f.replace('-', ' ') for f in stage['focus'])}."
+    if r == "qa" and stage and not task_loop.get("trivial"):
+        # gate.py scenario_problem checks these lines, and the screenshots, for each step of scenario.md.
+        folder = os.path.join(reviews, f"{agent}-{n}")
         text += ("\n\nFor every scenario step, write one list item: `- step N: pass` when its output matched "
-                 "its Agent block, or `- step N: fail — what differed`.")
-        if "screenshots" in required:
-            text += (f" After each step, save a screenshot of the screen it shows as "
-                     f"`{os.path.join(reviews, f'{agent}-{n}')}/step-N.png`, N the step number.")
+                 "its Agent block, or `- step N: fail — what differed`. Record what each step shows of: "
+                 f"{', '.join(e.replace('-', ' ') for e in stage['evidence'])}.")
+        if stage["files"]:
+            text += (f" After each step, save its {' and '.join(stage['files'])} in `{folder}/` as `step-N` "
+                     "with the file's extension, N the step number; a screenshot is `step-N.png`.")
     m = re.search(r"-(\d+)$", agent)
     from gate import excluded_profiles
     lead = task_loop.get("lead_profile")

@@ -1274,6 +1274,7 @@ def template(task_loop, loop_sha=None, pr=None):
     ready, the verification session's at merge), the full tests, the
     project's own checks, and the standing
     checks."""
+    from loop import task_checks
     excluded = excluded_profiles(task_loop)
     roles = task_loop.get("roles", {})
     work = task_loop["work"]
@@ -1303,9 +1304,10 @@ def template(task_loop, loop_sha=None, pr=None):
                 spec["at"] = at
                 if task_loop.get("post_answers"):
                     spec["posted"] = True
-            required = (task_loop.get("triage") or {}).get("qa_required")
-            if role == "qa" and required and not task_loop["trivial"]:
-                spec["scenario"] = list(required)
+            stage = {c["stage"]: c for c in task_checks((task_loop.get("triage") or {}).get("kinds", []),
+                                                              task_loop["difficulty"])}.get("user-scenario")
+            if role == "qa" and stage and not task_loop["trivial"]:
+                spec["scenario"] = ["step-results"] + (["screenshots"] if "screen" in stage["files"] else [])
             checks.append(spec)
     if qa:
         checks.append({"check": "qa-handoff", "trivial": task_loop["trivial"], "at": "merge"})
@@ -1315,9 +1317,8 @@ def template(task_loop, loop_sha=None, pr=None):
         if qa and qa["timing"] == "after-merge":
             full["at"] = "merge"
         elif task_loop.get("tests_full_mode") == "qa-replay":
-            if not any(c.get("check") == "verdict" and c.get("role") == "qa" and c.get("at") == "merge" for c in checks):
-                raise ValueError("QA full-test replay needs an enabled QA verification step")
-            full["replay"] = "qa"
+            if any(c.get("check") == "verdict" and c.get("role") == "qa" and c.get("at") == "merge" for c in checks):
+                full["replay"] = "qa"  # else no QA step runs for this task, and the gate runs the full test
         checks.append(full)
     checks += [dict(spec) for spec in task_loop.get("gate") or []]
     checks += [{"check": "tests-weakened", "allow": []},
