@@ -8,6 +8,7 @@ Usage:
                     [--files N] [--bug] [--previous low|mid|high]
                     [--plan-check] [--approval-reason TEXT] [--complex]
   score.py diff [--base REF] [--cwd DIR] [--project OWNER/REPO] [--previous low|mid|high]
+  score.py checks --level low|mid|high --kind KIND [--kind KIND ...]
 
 `estimate` is for an issue before any code: the foreman gives the paths it
 expects and a size estimate; `--issue` reads the issue's labels and title.
@@ -15,6 +16,11 @@ It adds the plan triage result: importance, approval mode and graph requirement.
 `diff` measures `git diff BASE...HEAD` in a checkout (default base
 `origin/main`) and the touched files' fix history. With --previous the
 difficulty never goes down.
+
+`checks` prints the check stages a change of those kinds needs at that
+level, from the static CHECKS table: the union over the kinds. It names
+stages only; a project binds each stage to its own command or to a manual
+record.
 
 Level = I when L is 0 or 1, else I + 1, at most 3. Difficulty: low = level 0,
 mid = 1, high = 2 or 3. Thresholds and path patterns come from the settings'
@@ -41,6 +47,89 @@ LAUNCH_REASON = "the project's launch permissions require a pane for approval pr
 # The approval reasons triage() derives from labels and difficulty; any other reason was given (--approval-reason).
 DERIVED_REASON = re.compile(r"^(?:(?:%s) importance: |issue label: |high difficulty$)" % "|".join(IMPORTANCE))
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+# The check stages, in the order they are listed. Every task gets focused-test and review.
+STAGES = ("focused-test", "area-test", "full-test", "review", "deep-review", "user-scenario",
+          "contract-check", "migration-check", "deploy-check", "supply-check", "person-approval")
+FOCUSES = ("correctness", "attack-surface")
+# What a user scenario observes to pass a step. FILE_EVIDENCE leaves a file per step that a gate can
+# look for; the others are text in the step's output, and QA's pass or fail line judges them.
+EVIDENCE = ("screen", "recording", "terminal", "request-response", "trace", "data-state", "side-effect",
+            "artifact", "measurement")
+FILE_EVIDENCE = ("screen", "recording", "artifact")
+# Per kind of change, the level each check starts at; a higher level keeps it.
+#   area      the change is code with tests of its own area (area-test), default true
+#   full      full-test from this level on, in place of area-test
+#   scenario  user-scenario evidence -> level
+#   own       a kind's own stage -> level
+#   deep      deep-review focus -> level
+CHECKS = {
+    "docs": {"area": False},
+    "tests": {"area": False, "full": "high"},
+    "refactor": {"full": "mid", "deep": {"correctness": "high"}},
+    "ui": {"full": "high", "scenario": {"screen": "low", "recording": "high"}, "deep": {"correctness": "high"}},
+    "cli": {"full": "high", "scenario": {"terminal": "low"}, "deep": {"correctness": "high"}},
+    "api-contract": {"full": "high", "scenario": {"request-response": "mid", "artifact": "mid"},
+                     "own": {"contract-check": "low"}, "deep": {"correctness": "mid", "attack-surface": "high"}},
+    "data-schema": {"full": "mid", "scenario": {"data-state": "mid"}, "own": {"migration-check": "low"},
+                    "deep": {"correctness": "high"}},
+    "data-access": {"full": "high", "scenario": {"data-state": "mid"},
+                    "deep": {"correctness": "mid", "attack-surface": "high"}},
+    "identity": {"full": "high", "scenario": {"request-response": "mid"},
+                 "deep": {"attack-surface": "low", "correctness": "high"}},
+    "network": {"full": "high", "scenario": {"request-response": "mid", "trace": "mid", "side-effect": "high"},
+                "deep": {"attack-surface": "low", "correctness": "high"}},
+    "execution": {"full": "high", "scenario": {"request-response": "mid", "trace": "mid"},
+                  "deep": {"correctness": "mid", "attack-surface": "high"}},
+    "performance": {"full": "high", "scenario": {"measurement": "low"}, "deep": {"correctness": "mid"}},
+    "config": {"full": "high", "own": {"deploy-check": "low"}},
+    "deploy": {"area": False, "full": "high", "own": {"deploy-check": "low"}},
+    "ci": {"area": False, "deep": {"attack-surface": "high"}},
+    "dependency": {"full": "mid", "own": {"supply-check": "low"}, "deep": {"attack-surface": "high"}},
+}
+
+
+def checks(kinds, level):
+    """The check stages for a change of `kinds` at `level`, in STAGES order:
+    [{"stage"}, plus "focus" for deep-review, and "evidence" and "files" (the
+    evidence that leaves a file per step) for user-scenario]."""
+    if level not in LEVELS:
+        raise ValueError(f"level must be one of: {', '.join(LEVELS)}")
+    unknown = [k for k in kinds if k not in CHECKS]
+    if not kinds or unknown:
+        raise ValueError(f"kind must be one of: {', '.join(CHECKS)}")
+    rank = LEVELS.index(level)
+
+    def reached(table):
+        return {name for name, start in table.items() if LEVELS.index(start) <= rank}
+
+    stages, focus, evidence = {"focused-test", "review"}, set(), set()
+    for rule in (CHECKS[k] for k in kinds):
+        if rule.get("full") and LEVELS.index(rule["full"]) <= rank:
+            stages.add("full-test")
+        elif rule.get("area", True):
+            stages.add("area-test")
+        stages |= reached(rule.get("own", {}))
+        focus |= reached(rule.get("deep", {}))
+        evidence |= reached(rule.get("scenario", {}))
+    if "full-test" in stages:
+        stages.discard("area-test")  # the full test runs every area's tests
+    if focus:
+        stages.add("deep-review")
+    if evidence:
+        stages.add("user-scenario")
+    if level == "high":
+        stages.add("person-approval")
+    out = []
+    for stage in (s for s in STAGES if s in stages):
+        item = {"stage": stage}
+        if stage == "deep-review":
+            item["focus"] = [f for f in FOCUSES if f in focus]
+        if stage == "user-scenario":
+            item["evidence"] = [e for e in EVIDENCE if e in evidence]
+            item["files"] = [e for e in item["evidence"] if e in FILE_EVIDENCE]
+        out.append(item)
+    return out
 
 
 def settings(project=None):
@@ -279,6 +368,13 @@ def rescore(saved, active):
 
 
 def main(argv):
+    if argv[:1] == ["checks"]:
+        ap = argparse.ArgumentParser(prog="score.py checks", description="the check stages for kinds of change")
+        ap.add_argument("--level", required=True, choices=LEVELS)
+        ap.add_argument("--kind", action="append", required=True, choices=list(CHECKS))
+        args = ap.parse_args(argv[1:])
+        print(json.dumps(checks(args.kind, args.level), indent=2))
+        return 0
     ap = argparse.ArgumentParser(prog="score.py", description="agent-foreman difficulty score")
     ap.add_argument("mode", choices=["estimate", "diff"])
     ap.add_argument("--project", metavar="OWNER/REPO")

@@ -224,3 +224,102 @@ class Rescore(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# The kinds × levels table the person reviewed, cell by cell: S2 area, S3 full,
+# S5 deep review with its focus (c correctness, a attack surface), S6 user
+# scenario with what it observes, S7 contract, S8 migration, S9 deploy, S10
+# supply. S1, S4 and, at high, S11 are in every cell.
+REVIEWED = {
+    "docs": ("", "", ""),
+    "tests": ("", "", "S3"),
+    "refactor": ("S2", "S3", "S3 S5c"),
+    "ui": ("S2 S6:screen", "S2 S6:screen", "S3 S6:screen+recording S5c"),
+    "cli": ("S2 S6:terminal", "S2 S6:terminal", "S3 S6:terminal S5c"),
+    "api-contract": ("S2 S7", "S2 S7 S6:request-response+artifact S5c", "S3 S7 S6:request-response+artifact S5ca"),
+    "data-schema": ("S2 S8", "S3 S8 S6:data-state", "S3 S8 S6:data-state S5c"),
+    "data-access": ("S2", "S2 S6:data-state S5c", "S3 S6:data-state S5ca"),
+    "identity": ("S2 S5a", "S2 S6:request-response S5a", "S3 S6:request-response S5ca"),
+    "network": ("S2 S5a", "S2 S6:request-response+trace S5a", "S3 S6:request-response+trace+side-effect S5ca"),
+    "execution": ("S2", "S2 S6:request-response+trace S5c", "S3 S6:request-response+trace S5ca"),
+    "performance": ("S2 S6:measurement", "S2 S6:measurement S5c", "S3 S6:measurement S5c"),
+    "config": ("S2 S9", "S2 S9", "S3 S9"),
+    "deploy": ("S9", "S9", "S3 S9"),
+    "ci": ("", "", "S5a"),
+    "dependency": ("S2 S10", "S3 S10", "S3 S10 S5a"),
+}
+CELL = {"S2": "area-test", "S3": "full-test", "S5": "deep-review", "S6": "user-scenario", "S7": "contract-check",
+        "S8": "migration-check", "S9": "deploy-check", "S10": "supply-check"}
+
+
+def cell(stages):
+    """checks() output written the way REVIEWED writes a cell."""
+    out = set()
+    for item in stages:
+        short = next((k for k, v in CELL.items() if v == item["stage"]), None)
+        if short == "S5":
+            short += "".join(f[0] for f in item["focus"])
+        if short == "S6":
+            short += ":" + "+".join(item["evidence"])
+        if short:
+            out.add(short)
+    return out
+
+
+class Checks(unittest.TestCase):
+    def test_every_cell_matches_the_reviewed_table(self):
+        self.assertEqual(set(REVIEWED), set(score.CHECKS))
+        for kind, row in REVIEWED.items():
+            for level, expected in zip(score.LEVELS, row):
+                stages = score.checks([kind], level)
+                names = [s["stage"] for s in stages]
+                self.assertEqual(cell(stages), set(expected.split()), (kind, level))
+                self.assertEqual(names[:1] + [n for n in names if n == "review"], ["focused-test", "review"])
+                self.assertEqual("person-approval" in names, level == "high", (kind, level))
+
+    def test_a_higher_level_never_drops_a_check(self):
+        for kind in score.CHECKS:
+            for lower, higher in zip(score.LEVELS, score.LEVELS[1:]):
+                below = {s["stage"]: s for s in score.checks([kind], lower)}
+                above = {s["stage"]: s for s in score.checks([kind], higher)}
+                if "area-test" in below and "full-test" in above:
+                    below.pop("area-test")  # the full test runs every area's tests
+                self.assertLessEqual(below.keys(), above.keys(), (kind, lower))
+                for key in ("focus", "evidence", "files"):
+                    for stage, item in below.items():
+                        self.assertLessEqual(set(item.get(key, [])), set(above[stage].get(key, [])), (kind, key))
+
+    def test_several_kinds_get_the_union_and_full_test_replaces_area_test(self):
+        self.assertEqual(score.checks(["ui", "api-contract"], "mid"), [
+            {"stage": "focused-test"}, {"stage": "area-test"}, {"stage": "review"},
+            {"stage": "deep-review", "focus": ["correctness"]},
+            {"stage": "user-scenario", "evidence": ["screen", "request-response", "artifact"],
+             "files": ["screen", "artifact"]},
+            {"stage": "contract-check"}])
+        names = [s["stage"] for s in score.checks(["ui", "data-schema"], "mid")]
+        self.assertIn("full-test", names)
+        self.assertNotIn("area-test", names)
+        self.assertEqual(score.checks(["docs", "docs"], "low"), score.checks(["docs"], "low"))
+
+    def test_files_name_the_evidence_a_gate_can_look_for(self):
+        for kind in score.CHECKS:
+            for level in score.LEVELS:
+                for item in score.checks([kind], level):
+                    if item["stage"] == "user-scenario":
+                        self.assertEqual(item["files"], [e for e in item["evidence"]
+                                                         if e in ("screen", "recording", "artifact")])
+        self.assertLessEqual(set(score.FILE_EVIDENCE), set(score.EVIDENCE))
+        used = {e for rule in score.CHECKS.values() for e in rule.get("scenario", {})}
+        self.assertEqual(used, set(score.EVIDENCE))
+
+    def test_the_command_prints_the_stages_and_refuses_unknown_input(self):
+        r = run("score.py", "checks", "--level", "low", "--kind", "identity")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads(r.stdout), score.checks(["identity"], "low"))
+        for bad in (["--level", "low", "--kind", "nope"], ["--level", "huge", "--kind", "ui"], ["--level", "low"]):
+            r = run("score.py", "checks", *bad)
+            self.assertEqual(r.returncode, 2, bad)
+            self.assertEqual(r.stdout, "")
+        for kinds, level in (([], "low"), (["nope"], "low"), (["ui"], "huge")):
+            with self.assertRaises(ValueError):
+                score.checks(kinds, level)
