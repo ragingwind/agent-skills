@@ -110,7 +110,7 @@ foreman session. This session keeps the old path.
 | `scripts/status.py` | Find task folders, read timings and free disk, and wait for actionable status alerts |
 | `scripts/pr_wait.py` | Wait in the background until one pull request merges, closes or changes head |
 | `scripts/log.py` | The project's log: `add`, `tail`, the interval between `status-report` events, `deferred` (writes `reviews/deferred.md`), and `compare` (checks plan-check, merge-gate and deferrals against the log) |
-| `scripts/retro.py` | `facts`: what the project's finished tasks show (steps gone back to, minutes, findings, gate blocks, stops, stalls), for the retro |
+| `scripts/retro.py` | `facts`: what the project's finished tasks show (steps gone back to, minutes, findings, gate blocks, stops, stalls, and with `--escapes` the later fixes and reverts on their files); `replay`: what a change to the step rules would have dropped, added and missed on those tasks, for the retro |
 | `scripts/codex_timer.py` | The Codex Foreman's check timer: queues the periodic check into its conversation |
 | `scripts/usage.py` | `collect` the token use of every foreman session in the project's registry, `report` its largest sources, for the retro |
 | `scripts/transcript.py` | A session's last answers, whole |
@@ -932,9 +932,12 @@ The foreman improves the loop a little at a time, from what the finished
 tasks show. When an epic or a batch of tasks has merged, offer a retro. When
 the person asks, run one.
 
-1. **Facts**: `retro.py facts --project <repo> [--since <the last retro's
-   time>]`. It reads the archived task folders and the log. Its output also
-   holds the open items the setup left and what the last retro changed.
+1. **Facts**: `retro.py facts --project <repo> --escapes [--since <the
+   last retro's time>]`. It reads the archived task folders and the log,
+   and lists each task's escapes: fix or revert pull requests merged within
+   14 days on the files it changed. Its output also holds the open items
+   the setup left and what the last retro changed, with the rules version
+   it adopted.
    Then the foreman's own token use: `usage.py collect --project <repo>`,
    then `usage.py report --project <repo> [--days <days since the last
    retro>]`.
@@ -964,12 +967,21 @@ the person asks, run one.
    change is the settings it writes (`config.py save project --dry-run`), a
    line for `memory.md`, or a note for a skill's owner. Name the fact each
    change should move by the next retro. The project and personal skill files belong to their owners.
+   For a change to the `difficulty` settings, a step's `run` or `ops.qa`,
+   write the project settings it would leave to a scratch file and run
+   `retro.py replay --project <repo> --settings <file> [--since <time>]`.
+   Put its numbers with the proposal: the baseline's and the candidate's
+   changed tasks, misses (task ids and must-fix counts), minutes saved and
+   added, and escapes. Leave `hindsight` out of the case for it.
 4. **Ask** with AskUserQuestion, one question per change, up to four per
    call, the recommended option first. Save the ones the person picks
    ("Setup" saves).
 5. **Log** it: `log.py add --project <repo> --event retro --text "<one
-   line>" --data '{"changes": [...], "expect": [...]}'`. The next retro reads
-   it as `previous`.
+   line>" --data '{"changes": [...], "expect": [...], "rules": "<version>"}'`,
+   with `rules` the version the step rules now have: the replay's
+   `candidate.rules` when the person adopted it, else `baseline.rules`. The
+   next retro reads it as `previous` and compares tasks scored under that
+   version (`rules` in each triage.json) with the ones before.
 
 ## Report to the person
 

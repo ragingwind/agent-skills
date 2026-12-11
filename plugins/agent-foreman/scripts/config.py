@@ -599,12 +599,13 @@ def _workflow_settings(*layers, warnings=None, explicit=None):
     return cfg
 
 
-def load(repo=None, *, warnings=None):
+def load(repo=None, *, warnings=None, project_file=None):
     """Settings in effect: standard, then user, then the project's when `repo`
-    is given; the models from providers.json."""
+    is given (or `project_file` in its place, such as a candidate for a
+    retro's replay); the models from providers.json."""
     layers = [_without_models(read_settings(user_path()))]
-    if repo:
-        layers.append(_without_models(read_settings(project_path(repo))))
+    if repo or project_file:
+        layers.append(_without_models(read_settings(project_file or project_path(repo))))
     cfg = with_providers(_workflow_settings(*layers, warnings=warnings))
     if repo:
         cfg.setdefault("repo", repo)

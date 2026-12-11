@@ -153,6 +153,74 @@ class Estimate(unittest.TestCase):
     def test_estimate_needs_project(self):
         self.assertEqual(run("score.py", "estimate").returncode, 2)
 
+    def test_estimate_names_the_rules_version(self):
+        out = json.loads(run("score.py", "estimate", "--project", "o/r", "--paths", "src/app.py").stdout)
+        self.assertEqual(out["rules"], score.rules_version(config.load("o/r")))
+        self.assertRegex(out["rules"], r"^[0-9a-f]{12}$")
+
+
+class RulesVersion(unittest.TestCase):
+    """The hash of the settings that decide a task's steps."""
+
+    def setUp(self):
+        self.home = TempHome()
+        self.cfg = config.load()
+        self.base = score.rules_version(self.cfg)
+
+    def tearDown(self):
+        self.home.close()
+
+    def changed(self, edit):
+        cfg = json.loads(json.dumps(self.cfg))
+        edit(cfg)
+        return score.rules_version(cfg)
+
+    def test_the_same_rules_in_another_form_keep_the_version(self):
+        reordered = {k: self.cfg[k] for k in reversed(list(self.cfg))}
+        self.assertEqual(score.rules_version(reordered), self.base)
+        build = lambda cfg: next(s for s in cfg["loop"]["work"] if s["id"] == "build")
+        self.assertEqual(self.changed(lambda cfg: build(cfg).update(run={"low": "always"})), self.base)
+        self.assertEqual(self.changed(lambda cfg: build(cfg).update(does="other words")), self.base)
+        self.assertEqual(self.changed(lambda cfg: cfg["loop"]["roles"]["pair"].update(mode="pane")), self.base)
+
+    def test_a_rule_that_decides_steps_changes_the_version(self):
+        simplify = lambda cfg: next(s for s in cfg["loop"]["work"] if s["id"] == "simplify")
+        edits = [lambda cfg: simplify(cfg)["run"].update(low="never"),
+                 lambda cfg: simplify(cfg).update(actor="pair"),
+                 lambda cfg: cfg["loop"]["check"].pop(),
+                 lambda cfg: cfg["difficulty"].update(lines=401),
+                 lambda cfg: cfg["ops"].update(qa={"default": "before-merge"})]
+        versions = [self.changed(edit) for edit in edits]
+        self.assertNotIn(self.base, versions)
+        self.assertEqual(len(set(versions)), len(edits))
+
+
+class Rescore(unittest.TestCase):
+    """A saved estimate scored again: the same answer under the same settings."""
+
+    def setUp(self):
+        self.home = TempHome()
+        self.cfg = config.load()
+
+    def tearDown(self):
+        self.home.close()
+
+    def test_same_settings_same_result_and_given_reasons_stay(self):
+        metrics = {"paths": ["src/app.py"], "lines": 50, "files": 1, "dirs": 1, "bug": False}
+        saved = score.assess(metrics, ["priority:high", "database"], self.cfg["difficulty"], "o/r", 7,
+                             ["changes what a caller sees"])
+        saved["triage"]["approval_reasons"].append(score.PLAN_CHECK_REASON)
+        again = score.rescore(saved, self.cfg)
+        self.assertEqual(again["difficulty"], "high")
+        self.assertEqual(sorted(again["triage"]["approval_reasons"]), sorted(saved["triage"]["approval_reasons"]))
+        plain = score.assess(metrics, [], self.cfg["difficulty"], "o/r", 8)
+        self.assertEqual((score.rescore(plain, self.cfg)["difficulty"], plain["difficulty"]), ("mid", "mid"))
+        looser = json.loads(json.dumps(self.cfg))
+        looser["difficulty"]["docs_tests"].append("**/*.py")
+        self.assertEqual(score.rescore(plain, looser)["difficulty"], "low")
+        with self.assertRaises(KeyError):
+            score.rescore({"triage": plain["triage"]}, self.cfg)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -5,7 +5,8 @@ only: the foreman reads them against the loop and proposes changes to the
 person, who decides.
 
 Usage:
-  retro.py facts --project OWNER/REPO [--task TASK ...] [--since TIME]
+  retro.py facts --project OWNER/REPO [--task TASK ...] [--since TIME] [--escapes]
+  retro.py replay --project OWNER/REPO --settings FILE [--since TIME]
 
 It reads each `<project folder>/tasks/<task>/` (clone.py archive puts a
 finished task's folder there): loop.json, status.jsonl, reviews/ and
@@ -17,10 +18,13 @@ file of the wrong shape is skipped and named under `unreadable`, never
 trusted or fatal.
 
 Prints one JSON object:
-  tasks       per task: difficulty, trivial, the last round, minutes per
-              step, each time it went back (from a step to an earlier one),
-              its stop lines, its review findings by role, its gate runs and
-              what blocked, its log events, and its idle time (below)
+  tasks       per task: difficulty, trivial, the last round, the steps that
+              ran, minutes per step, each time it went back (from a step to
+              an earlier one), its stop lines, its review findings by role
+              and by step (`step_findings`: a run counts for the step its
+              meta names, else its role's first step), its gate runs and
+              what blocked, its log events, its idle time (below), and with
+              --escapes its `outcome` (below)
   steps       per step over the tasks: how many ran it, total and median
               minutes, how often a task went back to it and from where, and
               the skills it used
@@ -42,7 +46,37 @@ Each gap goes to the line before it: `end <step> (<outcome>)`, or `stop
 <step> (<kind>)` with the kind its REPORT names (ready, decision, blocked,
 waiting). `idle` holds `minutes`, `span_minutes` and `by_event`.
 
-Exit codes: 2 = bad arguments.
+--escapes adds each task's outcome after merge: its pull request (`pr`,
+from gate.json's `pr`, else a log event's `data.pr`, else the merged pull
+request that closes the task's issue; `pr_from` says which), when it
+merged, its files and changed lines, and its escapes: the pull requests
+merged within 14 days after it that touch one of its files and are a fix
+(a title starting `fix`, or a bug label) or a revert (a title starting
+`Revert`). One gh call lists the merges since the earliest task's first
+line. An outcome is settled 14 days after the merge (or after the task's
+last line, when nothing merged); settled outcomes are kept in the project
+folder's outcomes.json, which holds numbers, task ids, pull request
+numbers and file paths only, and are not asked for again. `gh_calls` says
+how many calls the run made.
+
+`replay` scores each archived task that has a triage.json and a loop.json
+again, from the saved metrics, labels, kind and given approval reasons,
+under the current settings (`baseline`) and under FILE (`candidate`: a
+project settings file, laid over the standard and personal settings the way
+project.json is), and plans its work and check steps. A difficulty the
+foreman raised above its estimate stays; the task's trivial mark and base
+stay. Each side reports its rules version (score.py rules_version), the
+tasks whose steps differ from the ones they ran, the steps dropped and
+added, the misses (a dropped step that found a must-fix or a QA
+mismatch, with the task and counts), the minutes the dropped steps took,
+the minutes the added ones would take (that step's median over the tasks),
+and the escapes of the tasks whose steps change. A task with a loop.json
+but no triage.json is rebuilt from its merged pull request (files, changed
+lines, fix title) and reported apart under `hindsight`. A task whose files
+cannot be read is named under `skipped`.
+
+Exit codes: 1 = gh failed, 2 = bad arguments or a candidate that adds
+settings problems.
 """
 import argparse
 import calendar
@@ -51,6 +85,7 @@ import json
 import os
 import re
 import statistics
+import subprocess
 import sys
 import time
 from collections import Counter, defaultdict
@@ -59,11 +94,18 @@ from config import REPO, log_path, project_dir
 from status import parse_time
 
 SEVERITIES = ("must-fix", "should-fix", "could", "mismatch")
+BLOCKING = ("must-fix", "mismatch")  # a reviewer's must-fix, a QA scenario mismatch
+LEVELS = ("low", "mid", "high")
 STEP_EVENTS = ("start", "end", "progress", "stop")
 LINE_MAX = 200
 FINDING = re.compile(r"^(?:[-*+]|\d+[.)])?\s*[*_]*(must-fix|should-fix|could)[*_]*\s*:\s*(.*)$|"
                      r"^(?:[-*+]|\d+[.)])?\s*[*_]*(mismatch)[*_]*\s*\(", re.I)
 NO_FINDING = {"", "none", "none.", "n/a", "-"}
+SETTLE_DAYS = 14  # a fix or revert this long after a merge counts as that task's escape
+OUTCOMES = "outcomes.json"
+PR_LIMIT = 1000  # GitHub's search returns at most this many
+FIX_TITLE = re.compile(r"fix(?:e[sd])?\b", re.I)
+BUG_LABEL = re.compile(r"(?:.*[:/]\s*)?bugs?")
 STOP_KIND = re.compile(r"^(?:REPORT:\s*)?(ready|decision|blocked|waiting)\b", re.I)
 
 
@@ -75,6 +117,10 @@ def since_time(text):
         except (TypeError, ValueError):
             continue
     return None
+
+
+def stamp(seconds):
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(seconds)) if seconds is not None else None
 
 
 def read_jsonl(path, unreadable):
@@ -194,19 +240,26 @@ def _idle(rows, work):
             "by_event": {k: round(v, 1) for k, v in sorted(by_event.items(), key=lambda kv: -kv[1])}}
 
 
-def _reviews(folder, unreadable):
+def _reviews(folder, unreadable, role_steps):
+    """Per role: runs, verdicts and findings; and per step, findings by
+    severity. A run counts for the step its meta names, else for the role's
+    first step in the task's loop, else for `role:<role>`."""
     reviews = defaultdict(lambda: {"runs": 0, "verdicts": Counter(), "findings": []})
+    by_step = defaultdict(Counter)
     for meta_file in sorted(glob.glob(os.path.join(folder, "reviews", "*.meta.json"))):
         meta = read_json(meta_file, unreadable)
-        if not isinstance(meta, dict) or not meta.get("role"):
+        if not isinstance(meta, dict) or not isinstance(meta.get("role"), str) or not meta["role"]:
             continue
         stats = reviews[meta["role"]]
         stats["runs"] += 1
         stats["verdicts"][meta.get("verdict") or ("failed run" if meta.get("ok") is not True else "no verdict")] += 1
         answer = read_json(meta_file[:-len(".meta.json")] + ".json", unreadable)
         text = answer.get("result") if isinstance(answer, dict) else ""
-        stats["findings"] += findings(text if isinstance(text, str) else "")
-    return reviews
+        found = findings(text if isinstance(text, str) else "")
+        stats["findings"] += found
+        step = meta.get("step") if isinstance(meta.get("step"), str) else role_steps.get(meta["role"])
+        by_step[step or f"role:{meta['role']}"].update(sev for sev, _ in found)
+    return reviews, by_step
 
 
 def _gate_runs(folder, unreadable):
@@ -231,18 +284,23 @@ def task_facts(folder, events, unreadable):
     order = [s["id"] for s in loop_steps]
     rows = _status_rows(os.path.join(folder, "status.jsonl"), unreadable)
     minutes, back, stops, last_round = _timeline(rows, order)
-    reviews = _reviews(folder, unreadable)
+    role_steps = {}
+    for s in loop_steps:
+        role_steps.setdefault(s.get("actor"), s["id"])
+    reviews, step_findings = _reviews(folder, unreadable, role_steps)
     gates = _gate_runs(folder, unreadable)
     times = [t for t in (parse_time(r.get("time")) for r in rows) if t is not None]
     work = {s["id"] for s in (loop.get("work") if isinstance(loop.get("work"), list) else [])
             if isinstance(s, dict) and isinstance(s.get("id"), str)}
-    return {"task": task, "first": min(times) if times else None, "last": max(times) if times else None,
+    return {"task": task, "folder": folder,
+            "first": min(times) if times else None, "last": max(times) if times else None,
             "difficulty": loop.get("difficulty"), "trivial": loop.get("trivial"),
             "round": last_round, "order": order,
             "skills": {s["id"]: [x for x in s.get("skills", []) if isinstance(x, str)]
                        if isinstance(s.get("skills", []), list) else [] for s in loop_steps},
             "ran": sorted({_step(r) for r in rows if r["event"] == "start"}),
             "minutes": {k: round(v, 1) for k, v in minutes.items()}, "back": back, "stops": stops,
+            "step_findings": {k: dict(v) for k, v in step_findings.items()},
             "reviews": {k: {"runs": v["runs"], "verdicts": dict(v["verdicts"]),
                             "findings": Counter(s for s, _ in v["findings"]),
                             "lines": [line for _, line in v["findings"]]} for k, v in reviews.items()},
@@ -252,11 +310,116 @@ def task_facts(folder, events, unreadable):
             "idle": _idle(rows, work)}
 
 
-def facts(repo, tasks=None, since=None):
-    """The retro's facts; `since` is seconds since the epoch, or None."""
-    unreadable = []
+def pr_kind(title, labels):
+    """"revert", "fix" (a title starting fix, or a bug label) or None."""
+    title = title if isinstance(title, str) else ""
+    if title.startswith("Revert"):
+        return "revert"
+    names = [x.get("name") for x in labels if isinstance(x, dict) and isinstance(x.get("name"), str)]
+    if FIX_TITLE.match(title) or any(BUG_LABEL.fullmatch(n.strip().casefold()) for n in names):
+        return "fix"
+    return None
+
+
+def merged_prs(repo, since):
+    """The pull requests merged since `since` (seconds), with no text kept:
+    number, merge time, files, changed lines, kind (pr_kind) and the issues
+    each closes. One gh call."""
+    day = time.strftime("%Y-%m-%d", time.gmtime(since))
+    out = subprocess.run(["gh", "pr", "list", "--repo", repo, "--state", "merged", "--search", f"merged:>={day}",
+                          "--limit", str(PR_LIMIT), "--json", "number,title,labels,files,mergedAt,"
+                          "closingIssuesReferences,additions,deletions,changedFiles"], capture_output=True, text=True)
+    try:
+        data = json.loads(out.stdout) if out.returncode == 0 else None
+    except ValueError:
+        data = None
+    if data is None:
+        print(f"retro.py: gh pr list --repo {repo} failed: {out.stderr.strip()[:300]}", file=sys.stderr)
+        raise SystemExit(1)
+    prs = []
+    for p in data if isinstance(data, list) else []:
+        merged = parse_time(p.get("mergedAt")) if isinstance(p, dict) else None
+        if merged is None or type(p.get("number")) is not int:
+            continue
+        files = [f["path"] for f in p.get("files") or [] if isinstance(f, dict) and isinstance(f.get("path"), str)]
+        prs.append({"number": p["number"], "merged": merged, "files": files,
+                    "lines": (p.get("additions") or 0) + (p.get("deletions") or 0),
+                    "changed_files": p.get("changedFiles") or len(files),
+                    "kind": pr_kind(p.get("title"), p.get("labels") or []),
+                    "closes": [i["number"] for i in p.get("closingIssuesReferences") or []
+                               if isinstance(i, dict) and type(i.get("number")) is int]})
+    return prs
+
+
+def recorded_pr(folder, task, log, unreadable):
+    """(pr, where) from the task's records: gate.json's `pr`, else the last
+    log event of the task whose data names a `pr`."""
+    gate = read_json(os.path.join(folder, "gate.json"), unreadable)
+    if isinstance(gate, dict) and type(gate.get("pr")) is int:
+        return gate["pr"], "gate.json"
+    for e in reversed(log):
+        data = e.get("data")
+        if e.get("task") == task and isinstance(data, dict) and type(data.get("pr")) is int:
+            return data["pr"], "log"
+    return None, None
+
+
+def task_outcome(t, pr, where, prs, now):
+    """A task's pull request, merge time and escapes: the fix and revert pull
+    requests merged within SETTLE_DAYS after it that touch a file it touched."""
+    if pr is None and t["task"].isdigit():
+        closing = sorted((p for p in prs if int(t["task"]) in p["closes"]), key=lambda p: p["merged"])
+        if closing:
+            pr, where = closing[0]["number"], "closes"
+    mine = next((p for p in prs if p["number"] == pr), None)
+    if mine is None:
+        return {"pr": pr, "pr_from": where, "merged": None, "escapes": [],
+                "settled": t["last"] is not None and now >= t["last"] + SETTLE_DAYS * 86400}
+    end, files = mine["merged"] + SETTLE_DAYS * 86400, set(mine["files"])
+    escapes = [{"pr": p["number"], "kind": p["kind"], "merged": stamp(p["merged"]),
+                "files": sorted(files & set(p["files"]))}
+               for p in sorted(prs, key=lambda p: p["merged"])
+               if p["number"] != pr and p["kind"] and mine["merged"] < p["merged"] <= end and files & set(p["files"])]
+    return {"pr": pr, "pr_from": where, "merged": stamp(mine["merged"]), "escapes": escapes,
+            "pr_files": mine["files"], "pr_lines": mine["lines"], "pr_changed_files": mine["changed_files"],
+            "pr_kind": mine["kind"],
+            "settled": now >= end}
+
+
+def outcomes(repo, per_task, log, now, unreadable):
+    """({task: outcome}, gh calls). A settled outcome (SETTLE_DAYS after the
+    merge, or after the task's last line when nothing merged) is kept in the
+    project folder's outcomes.json and read from there next time; the rest
+    come from one gh call over the merges since the earliest of those tasks'
+    first lines."""
+    now = time.time() if now is None else now
+    path = os.path.join(project_dir(repo), OUTCOMES)
+    cache = read_json(path, unreadable)
+    saved = cache.get("tasks") if isinstance(cache, dict) else None
+    if cache is not None and not isinstance(saved, dict):
+        unreadable.append(f"{path}: not an outcomes file; read again from GitHub")
+    saved = saved if isinstance(saved, dict) else {}
+    out = {t["task"]: saved[t["task"]] for t in per_task
+           if isinstance(saved.get(t["task"]), dict) and saved[t["task"]].get("settled") is True}
+    todo = [t for t in per_task if t["task"] not in out and t["first"] is not None]
+    if not todo:
+        return out, 0
+    prs = merged_prs(repo, min(t["first"] for t in todo))
+    if len(prs) >= PR_LIMIT:
+        unreadable.append(f"gh: {PR_LIMIT} merged pull requests, the most one search returns; some merges are missing")
+    for t in todo:
+        pr, where = recorded_pr(t["folder"], t["task"], log, unreadable)
+        out[t["task"]] = task_outcome(t, pr, where, prs, now)
+    settled = {k: v for k, v in out.items() if v.get("settled")}
+    if any(k not in saved for k in settled):
+        from config import write_json
+        write_json(path, {"settle_days": SETTLE_DAYS, "tasks": {**saved, **settled}})
+    return out, 1
+
+
+def read_tasks(repo, tasks, since, log, unreadable):
+    """task_facts of the archived tasks picked by name and `since`."""
     root = os.path.join(project_dir(repo), "tasks")
-    log = read_jsonl(log_path(repo), unreadable)
     task_names = tasks or sorted(e for e in (os.listdir(root) if os.path.isdir(root) else [])
                                  if os.path.isdir(os.path.join(root, e)))
     per_task = []
@@ -269,6 +432,19 @@ def facts(repo, tasks=None, since=None):
         if since is not None and (t["last"] is None or t["last"] < since):
             continue
         per_task.append(t)
+    return per_task
+
+
+def facts(repo, tasks=None, since=None, escapes=False, now=None):
+    """The retro's facts; `since` is seconds since the epoch, or None. With
+    `escapes`, each task's outcome after merge (outcomes())."""
+    unreadable = []
+    log = read_jsonl(log_path(repo), unreadable)
+    per_task = read_tasks(repo, tasks, since, log, unreadable)
+    if escapes:
+        outcome, calls = outcomes(repo, per_task, log, now, unreadable)
+        for t in per_task:
+            t["outcome"] = outcome.get(t["task"])
 
     steps = defaultdict(lambda: {"ran": 0, "minutes": [], "back_from": Counter(), "skills": set()})
     roles = defaultdict(lambda: {"verdicts": Counter(), "findings": Counter(), "lines": []})
@@ -301,10 +477,9 @@ def facts(repo, tasks=None, since=None):
     last_setup = next((e for e in reversed(log) if e.get("event") == "setup" and isinstance(e.get("data"), dict)
                        and isinstance(e["data"].get("open"), list)), None)
     last_retro = next((e for e in reversed(log) if e.get("event") == "retro"), None)
-    stamp = lambda seconds: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(seconds)) if seconds is not None else None
-    return {
+    out = {
         "project": repo,
-        "tasks": [{**{k: v for k, v in t.items() if k not in ("order", "skills", "ran", "first", "last")},
+        "tasks": [{**{k: v for k, v in t.items() if k not in ("folder", "order", "skills", "first", "last")},
                    "first": stamp(t["first"]), "last": stamp(t["last"])} for t in per_task],
         "steps": {k: {"ran": v["ran"], "minutes": round(sum(v["minutes"]), 1),
                       "median_minutes": round(statistics.median(v["minutes"]), 1) if v["minutes"] else None,
@@ -320,14 +495,141 @@ def facts(repo, tasks=None, since=None):
         "previous": {k: last_retro.get(k) for k in ("time", "text", "data")} if last_retro else None,
         "unreadable": unreadable,
     }
+    if escapes:
+        out["gh_calls"] = calls
+    return out
+
+
+def replay_steps(saved, task_loop, active):
+    """(difficulty, step ids) a task would get under the settings `active`,
+    from its saved estimate and its loop.json: the difficulty scored again
+    (kept at the task's own when the foreman raised it above its estimate),
+    the triage and QA route, then the work and check steps."""
+    import loop as loops
+    import score
+    scored = score.rescore(saved, active)
+    difficulty, ran_at = scored["difficulty"], task_loop["difficulty"]
+    if (saved.get("difficulty") in loops.LEVELS and loops.LEVELS.index(ran_at) > loops.LEVELS.index(saved["difficulty"])
+            and loops.LEVELS.index(ran_at) > loops.LEVELS.index(difficulty)):
+        difficulty = ran_at
+    route = loops.triage_route(scored, None, difficulty)
+    qa = loops.task_qa_route(active["ops"].get("qa"), route, None, task_loop["base"], difficulty)
+    spec = {"triage": route, "loop": active["loop"], "qa_route": qa}
+    return difficulty, [s["id"] for which in ("work", "check")
+                        for s in loops.task_steps(spec, difficulty, task_loop["trivial"], which)]
+
+
+def hindsight_estimate(task_loop, outcome):
+    """An estimate rebuilt from the task's merged pull request (its files,
+    changed lines and kind) and the labels its loop.json kept: hindsight,
+    since the real estimate came before any code."""
+    files = outcome["pr_files"]
+    route = task_loop.get("triage") if isinstance(task_loop.get("triage"), dict) else {}
+    return {"metrics": {"paths": files, "lines": outcome["pr_lines"], "files": outcome["pr_changed_files"],
+                        "dirs": len({f.split("/", 1)[0] if "/" in f else "." for f in files}) or None,
+                        "bug": outcome.get("pr_kind") == "fix"},
+            "triage": {"labels": route.get("labels", []), "approval_reasons": [], "dag_reasons": [],
+                       "kind": route.get("kind"), **({"qa": route["qa"]} if "qa" in route else {})}}
+
+
+def _summary(rows, which, medians):
+    out = {"tasks": len(rows), "changed": 0, "difficulty": Counter(), "dropped": Counter(), "added": Counter(),
+           "misses": [], "minutes_saved": 0.0, "minutes_added": 0.0, "no_minutes": Counter(),
+           "escapes": {"tasks": [], "prs": 0}}
+    for r in rows:
+        side = r[which]
+        out["difficulty"][side["difficulty"]] += 1
+        if not side["dropped"] and not side["added"]:
+            continue
+        out["changed"] += 1
+        out["dropped"].update(side["dropped"])
+        out["added"].update(side["added"])
+        for step in side["dropped"]:
+            out["minutes_saved"] += r["minutes"].get(step, 0)
+            found = {sev: n for sev, n in r["findings"].get(step, {}).items() if sev in BLOCKING}
+            if found:
+                out["misses"].append({"task": r["task"], "step": step, **found})
+        for step in side["added"]:
+            if medians.get(step) is None:
+                out["no_minutes"][step] += 1
+            else:
+                out["minutes_added"] += medians[step]
+        if r["escapes"]:
+            out["escapes"]["tasks"].append(r["task"])
+            out["escapes"]["prs"] += len(r["escapes"])
+    for key in ("difficulty", "dropped", "added", "no_minutes"):
+        out[key] = dict(out[key])
+    out["minutes_saved"], out["minutes_added"] = round(out["minutes_saved"], 1), round(out["minutes_added"], 1)
+    return out
+
+
+def replay(repo, settings_file, since=None, now=None):
+    """The steps each archived task with an estimate would run under the
+    current settings (baseline) and under `settings_file` (a project
+    settings file: the candidate), against what it ran."""
+    import config
+    import score
+    unreadable, skipped = [], []
+    log = read_jsonl(log_path(repo), unreadable)
+    per_task = read_tasks(repo, None, since, log, unreadable)
+    outcome, calls = outcomes(repo, per_task, log, now, unreadable)
+    sides = {"baseline": config.load(repo), "candidate": config.load(repo, project_file=settings_file)}
+    minutes = defaultdict(list)
+    for t in per_task:
+        for step, m in t["minutes"].items():
+            minutes[step].append(m)
+    medians = {step: round(statistics.median(ms), 1) for step, ms in minutes.items()}
+    rows = {"estimate": [], "hindsight": []}
+    for t in per_task:
+        if not os.path.exists(os.path.join(t["folder"], "loop.json")):
+            continue
+        task_loop = read_json(os.path.join(t["folder"], "loop.json"), unreadable)
+        kind = "estimate" if os.path.exists(os.path.join(t["folder"], "triage.json")) else "hindsight"
+        saved = read_json(os.path.join(t["folder"], "triage.json"), unreadable) if kind == "estimate" else None
+        task_out = outcome.get(t["task"]) or {}
+        try:
+            if not (isinstance(task_loop, dict) and task_loop.get("difficulty") in LEVELS
+                    and isinstance(task_loop.get("trivial"), bool) and isinstance(task_loop.get("base"), str)):
+                raise ValueError("loop.json of the wrong shape")
+            if kind == "hindsight":
+                if not task_out.get("pr_files"):
+                    continue
+                saved = hindsight_estimate(task_loop, task_out)
+            elif not isinstance(saved, dict):
+                raise ValueError("triage.json of the wrong shape")
+            actual = [s["id"] for which in ("work", "check") for s in task_loop.get(which) or []]
+            row = {"task": t["task"], "pr": task_out.get("pr"), "rules": saved.get("rules"),
+                   "actual": {"difficulty": task_loop["difficulty"], "steps": actual},
+                   "minutes": t["minutes"], "findings": t["step_findings"],
+                   "escapes": [e["pr"] for e in task_out.get("escapes", [])]}
+            for side, active in sides.items():
+                difficulty, steps = replay_steps(saved, task_loop, active)
+                row[side] = {"difficulty": difficulty, "dropped": [s for s in actual if s not in steps],
+                             "added": [s for s in steps if s not in actual]}
+        except (KeyError, TypeError, ValueError, AttributeError) as e:
+            skipped.append(f"{t['task']}: {e.__class__.__name__}: {e}" if not isinstance(e, ValueError)
+                           else f"{t['task']}: {e}")
+            continue
+        rows[kind].append(row)
+    report = {"project": repo, "since": stamp(since)}
+    for side, active in sides.items():
+        report[side] = {"rules": score.rules_version(active), **_summary(rows["estimate"], side, medians)}
+    report["candidate"]["file"] = settings_file
+    report["tasks"] = [{k: v for k, v in r.items() if k not in ("minutes", "findings")} for r in rows["estimate"]]
+    report["hindsight"] = {side: _summary(rows["hindsight"], side, medians) for side in sides}
+    report["hindsight"]["tasks"] = [r["task"] for r in rows["hindsight"]]
+    report.update(median_minutes=medians, skipped=skipped, unreadable=unreadable, gh_calls=calls)
+    return report
 
 
 def main(argv):
     ap = argparse.ArgumentParser(prog="retro.py", description="facts for the foreman's retro")
-    ap.add_argument("command", choices=["facts"])
+    ap.add_argument("command", choices=["facts", "replay"])
     ap.add_argument("--project", required=True, metavar="OWNER/REPO")
-    ap.add_argument("--task", action="append", default=[], help="a task to read (repeat it); default: every one")
-    ap.add_argument("--since", metavar="TIME", help="only tasks whose first status line is at or after TIME")
+    ap.add_argument("--task", action="append", default=[], help="facts: a task to read (repeat it); default: every one")
+    ap.add_argument("--since", metavar="TIME", help="only tasks whose last status line is at or after TIME")
+    ap.add_argument("--escapes", action="store_true", help="facts: each task's pull request and escapes (gh)")
+    ap.add_argument("--settings", metavar="FILE", help="replay: the candidate project settings file")
     args = ap.parse_args(argv)
     if not REPO.match(args.project):
         print(f"retro.py: --project must look like owner/name, not {args.project!r}", file=sys.stderr)
@@ -339,7 +641,31 @@ def main(argv):
     if args.since and since is None:
         print(f"retro.py: --since takes YYYY-MM-DD or YYYY-MM-DDTHH:MM:SSZ, not {args.since!r}", file=sys.stderr)
         return 2
-    print(json.dumps(facts(args.project, args.task or None, since), indent=2, ensure_ascii=False))
+    if args.command == "facts":
+        if args.settings:
+            ap.error("--settings is for replay")
+        print(json.dumps(facts(args.project, args.task or None, since, args.escapes), indent=2, ensure_ascii=False))
+        return 0
+    if args.task or args.escapes or not args.settings:
+        ap.error("replay takes --settings FILE and no --task or --escapes")
+    import config
+    try:
+        with open(args.settings, encoding="utf-8") as f:
+            candidate = json.load(f)
+    except (OSError, ValueError) as e:
+        print(f"retro.py: --settings {args.settings}: {e}", file=sys.stderr)
+        return 2
+    if not isinstance(candidate, dict):
+        print(f"retro.py: --settings {args.settings} must hold a settings object", file=sys.stderr)
+        return 2
+    known = config.validate(config.load(args.project), project=True)
+    problems = [p for p in config.validate(config.load(args.project, project_file=args.settings), project=True)
+                if p not in known]
+    if problems:
+        print("retro.py: the candidate adds settings problems:\n" + "\n".join(f"  {p}" for p in problems),
+              file=sys.stderr)
+        return 2
+    print(json.dumps(replay(args.project, args.settings, since), indent=2, ensure_ascii=False))
     return 0
 
 

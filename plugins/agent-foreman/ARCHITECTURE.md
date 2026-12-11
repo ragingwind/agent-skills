@@ -745,6 +745,18 @@ script compares a copy the lead can write against the record it cannot.
   open items (`setup` log event) and each retro's changes and expectations
   (`retro` log event), so the next retro checks them. No skill file is
   edited.
+- **Rule replay**: the step rules are the `difficulty` settings, each work
+  and check step's id, actor and `run`, and `ops.qa`; `score.py estimate`
+  writes their short hash as `rules` into each triage.json, and the retro
+  log event records the version it adopted. `retro.py facts --escapes`
+  adds each task's pull request and escapes (fix or revert pull requests
+  merged within 14 days on its files), from one `gh pr list` per run;
+  outcomes settled 14 days after the merge stay in `outcomes.json` in the
+  project folder, numbers and file paths only. `retro.py replay` scores
+  each archived task's saved estimate again under the current settings and
+  a candidate file and plans its steps with `loop.py`'s own functions, so
+  a proposed rule comes with the must-fix findings it would have missed,
+  the minutes it saves or adds, and the escapes of the tasks it changes.
 - **Foreman token use**: `usage.py collect` reads every foreman session in
   the project's registry (below), Claude Code or Codex, from where it last
   stopped, and keeps per session in `usage/<harness>-<session>.json` in the

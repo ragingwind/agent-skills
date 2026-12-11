@@ -24,6 +24,7 @@ Prints one JSON object. Exit codes: 2 = bad arguments, 1 = git or gh failed.
 """
 import argparse
 import fnmatch
+import hashlib
 import json
 import os
 import re
@@ -35,6 +36,10 @@ QA_TIMINGS = ("before-merge", "after-merge")
 # What QA must show for each scenario step, beyond its passing line, when a task kind asks for it.
 KIND_REQUIREMENTS = ("screenshots",)
 IMPORTANCE = ("low", "normal", "high", "critical")
+PLAN_CHECK_REASON = "the person requested a plan checkpoint"
+LAUNCH_REASON = "the project's launch permissions require a pane for approval prompts"
+# The approval reasons triage() derives from labels and difficulty; any other reason was given (--approval-reason).
+DERIVED_REASON = re.compile(r"^(?:(?:%s) importance: |issue label: |high difficulty$)" % "|".join(IMPORTANCE))
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
@@ -218,6 +223,61 @@ def triage(scored, labels, cfg, repo, issue=None, approval_reasons=(), complex_t
             "qa_required": ["step-results"] + (cfg.get("kinds", {})[kind]["requires"] if kind else [])}
 
 
+def rules_version(active):
+    """A short hash of the settings that decide a task's steps: the
+    `difficulty` section, each work and check step's id, actor and `run`
+    table (a missing rule is "always"), and `ops.qa`."""
+    workflow = active.get("loop", {})
+    rules = {"difficulty": active.get("difficulty"),
+             "loop": {which: [{"id": s.get("id"), "actor": s.get("actor"),
+                               "run": {level: (s.get("run") or {}).get(level, "always") for level in LEVELS}}
+                              for s in workflow.get(which, []) if isinstance(s, dict)]
+                      for which in ("work", "check")},
+             "qa": active.get("ops", {}).get("qa")}
+    text = json.dumps(rules, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
+
+
+def assess(metrics, labels, cfg, repo, issue=None, approval_reasons=(), complex_task=False, title="", kind=None,
+           previous=None):
+    """An estimate's difficulty and triage from its metrics (paths, lines,
+    files, dirs, bug) and the issue's labels."""
+    L, l_reasons = likelihood(metrics["lines"], metrics["files"], metrics["dirs"], metrics["bug"], [], cfg)
+    I, i_reasons, docs_only = impact(metrics["paths"], cfg)
+    judge = ["user-visible behavior, a public API or a shared library the path patterns miss (impact 2)",
+             "more than an hour of human work (likelihood)",
+             "estimate mode: score again with `diff` once the change exists"]
+    scored = result(L, l_reasons, I, i_reasons, docs_only, previous, metrics, judge)
+    route = triage(scored, labels, cfg, repo, issue, approval_reasons, complex_task, title, kind)
+    scored["triage"] = route
+    if route["mode"] == "pane":
+        scored.update(difficulty="high", person_approves_merge=True, trivial_candidate=False)
+    elif route["dag_required"]:
+        scored["trivial_candidate"] = False
+    return scored
+
+
+def rescore(saved, active):
+    """A saved estimate (triage.json) scored again with other settings: the
+    same metrics, labels, kind and given reasons; the plan-checkpoint and
+    launch reasons, which no difficulty setting decides, are kept. Raises
+    KeyError, TypeError or ValueError for a file of the wrong shape."""
+    route, metrics = saved["triage"], saved["metrics"]
+    reasons = route["approval_reasons"]
+    if not isinstance(metrics["paths"], list) or not all(isinstance(r, str) for r in reasons + metrics["paths"]):
+        raise TypeError("expected paths and approval reasons as text")
+    kept = [r for r in reasons if r in (PLAN_CHECK_REASON, LAUNCH_REASON)]
+    given = [r for r in reasons if r not in kept and not DERIVED_REASON.match(r)]
+    scored = assess(metrics, route["labels"], active["difficulty"], route.get("repo"), route.get("issue"), given,
+                    "complex work" in route["dag_reasons"], route.get("title", ""), route.get("kind"))
+    scored["triage"]["approval_reasons"] += kept
+    if kept:
+        scored["triage"]["mode"] = "pane"
+    if "qa" in route:
+        scored["triage"]["qa"] = route["qa"]
+    return scored
+
+
 def main(argv):
     ap = argparse.ArgumentParser(prog="score.py", description="agent-foreman difficulty score")
     ap.add_argument("mode", choices=["estimate", "diff"])
@@ -259,12 +319,10 @@ def main(argv):
         bug = args.bug or issue_bug
         files = args.files if args.files is not None else (len(paths) or None)
         dirs = len({p.split("/", 1)[0] if "/" in p else "." for p in paths}) if paths else None
-        L, l_reasons = likelihood(args.lines, files, dirs, bug, [], cfg)
-        I, i_reasons, docs_only = impact(paths, cfg)
-        judge = ["user-visible behavior, a public API or a shared library the path patterns miss (impact 2)",
-                 "more than an hour of human work (likelihood)",
-                 "estimate mode: score again with `diff` once the change exists"]
         metrics = {"paths": paths, "lines": args.lines, "files": files, "dirs": dirs, "bug": bug}
+        scored = assess(metrics, labels, cfg, args.project, args.issue, args.approval_reason, args.complex, title,
+                        args.kind, args.previous)
+        route = scored["triage"]
     else:
         paths, lines, dirs, bug, recent = diff_metrics(args.cwd, args.base, cfg)
         L, l_reasons = likelihood(lines, len(paths), dirs, bug, recent, cfg)
@@ -272,19 +330,13 @@ def main(argv):
         judge = ["user-visible behavior, a public API or a shared library the path patterns miss (impact 2)"]
         metrics = {"base": args.base, "lines": lines, "files": len(paths), "dirs": dirs, "bug": bug,
                    "recent_fixes": recent}
-    scored = result(L, l_reasons, I, i_reasons, docs_only, args.previous, metrics, judge)
+        scored = result(L, l_reasons, I, i_reasons, docs_only, args.previous, metrics, judge)
     if args.mode == "estimate":
-        route = triage(scored, labels, cfg, args.project, args.issue, args.approval_reason, args.complex, title,
-                       args.kind)
-        scored["triage"] = route
-        if route["mode"] == "pane":
-            scored.update(difficulty="high", person_approves_merge=True, trivial_candidate=False)
-        elif route["dag_required"]:
-            scored["trivial_candidate"] = False
+        scored["rules"] = rules_version(active)
         if args.plan_check:
-            route["approval_reasons"].append("the person requested a plan checkpoint")
+            route["approval_reasons"].append(PLAN_CHECK_REASON)
         if active["launch"]["permission"] == "default":
-            route["approval_reasons"].append("the project's launch permissions require a pane for approval prompts")
+            route["approval_reasons"].append(LAUNCH_REASON)
         if route["approval_reasons"]:
             route["mode"] = "pane"
         qa = active.get("ops", {}).get("qa")
