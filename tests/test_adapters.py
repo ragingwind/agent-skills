@@ -237,6 +237,22 @@ class Hook(unittest.TestCase):
         self.assertEqual(self.hook("session", data=data, env={"AF_SESSION_ALIAS": ""}).returncode, 0)
         self.assertFalse(os.path.exists(codex.alias_path("abc-12345")))
 
+    def test_help_does_not_read_stdin(self):
+        proc = subprocess.Popen([sys.executable, os.path.join(SCRIPTS, "hook.py"), "--help"],
+                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        try:
+            proc.wait(timeout=5)
+            out = proc.stdout.read()
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+            for stream in (proc.stdin, proc.stdout, proc.stderr):
+                if stream:
+                    stream.close()
+        self.assertEqual(proc.returncode, 0)
+        self.assertIn("hook.py guard", out)
+
 
 if __name__ == "__main__":
     unittest.main()

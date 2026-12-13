@@ -31,6 +31,11 @@ def refusal(data, no_edit):
 
 
 def main(argv):
+    if argv[:1] in (["-h"], ["--help"]):
+        print((__doc__ or "").strip())
+        return 0
+    if argv[:1] not in (["session"], ["guard"]):
+        return 0
     try:
         data = json.load(sys.stdin)
     except ValueError:

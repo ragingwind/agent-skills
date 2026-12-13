@@ -12,6 +12,8 @@ This repository is also a Claude Code plugin marketplace.
 
 ## Development
 
+Requires Python 3.11+.
+
 ```bash
 python3 -m unittest discover -s tests
 claude plugin validate .

@@ -6,7 +6,7 @@ During setup, the foreman suggests which project or personal skills, commands, a
 
 ## Install
 
-Have Python 3, Git, curl, and the CLI you want to use. Run the installer in
+Have Python 3.11+, Git, curl, and the CLI you want to use. Run the installer in
 a terminal and select Codex, Claude Code, or Antigravity (`agy`).
 
 ```sh

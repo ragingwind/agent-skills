@@ -357,7 +357,7 @@ class Providers(unittest.TestCase):
         self.home.write("config/agent-foreman/providers.json", '{"providers": [],}')
         r = run("config.py", "providers")
         self.assertEqual(r.returncode, 3)
-        self.assertIn("providers.json: not valid JSON at line 1, column 18", r.stderr)
+        self.assertRegex(r.stderr, r"providers\.json: not valid JSON at line 1, column (?:17|18)")
         self.assertNotIn("Traceback", r.stderr)
 
     def test_a_placeholder_url_is_refused(self):

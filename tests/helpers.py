@@ -64,5 +64,6 @@ def run(script, *args, env=None, stdin=None, cwd=None, workdir=None):
     directory `workdir` (default: this one)."""
     full = dict(os.environ)
     full.update(env or {})
+    extra = {"stdin": subprocess.DEVNULL} if stdin is None else {"input": stdin}
     return subprocess.run([sys.executable, os.path.join(cwd or SCRIPTS, script), *args],
-                          capture_output=True, text=True, env=full, input=stdin, cwd=workdir)
+                          capture_output=True, text=True, env=full, cwd=workdir, **extra)
