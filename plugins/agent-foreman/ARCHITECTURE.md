@@ -616,6 +616,9 @@ Pass conditions are code, not prose (`scripts/gate.py`).
   deferred stages and kinds, and `work.py check` reports an item going into
   the branch that the promotion does not depend on, and with `--gh` a branch
   merged into main before its promotion is done.
+- **Order**: `work.py` orders ready items by priority milestone (a
+  prerequisite takes the priority of the work it unblocks), then by the
+  length of the chain of remaining work each heads, then by record order.
 - **Immediate alerts**: `status.py watch` follows the task journal on the
   machine that writes it. It waits for a recorded block or input request,
   a stop report, a failed role launch, or an active step's

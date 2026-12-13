@@ -160,6 +160,16 @@ class WorkRecord(unittest.TestCase):
         self.assertIn(("10", "pull request #7 merged but the item is still active"),
                       {(v["id"], v["problem"]) for v in json.loads(r.stdout)["violations"]})
 
+    def test_within_a_priority_the_head_of_the_longest_chain_goes_first(self):
+        self.add("50", "--milestone", M7)
+        self.add("51", "--milestone", M7)
+        self.add("52", "--milestone", M7, "--depends-on", "51", "--evidence", "chain")
+        self.add("53", "--milestone", M7, "--depends-on", "52", "--evidence", "chain")
+        ready = self.call("read")["ready"]
+        self.assertLess(ready.index("51"), ready.index("50"))  # 51 unblocks two items; 50 none
+        self.assertLess(ready.index("11"), ready.index("21"))  # 11 unblocks 20
+        self.assertEqual(ready[0], "10")  # an earlier priority milestone still comes first
+
     def test_a_promotion_collects_what_its_epic_children_left_to_it(self):
         self.add("40", "--promotes", "epic/40", "--depends-on", "11", "--evidence", "into epic/40")
         self.assertIn("same branch", self.cli("add", "--id", "41", "--kind", "issue", "--promotes",

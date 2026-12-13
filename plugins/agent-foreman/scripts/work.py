@@ -37,6 +37,10 @@ scope early. With --gh it also checks that each such issue's body names
 the task's issue or pull request. A named issue with no item is listed as
 `outside`. Exit 1 when something must be fixed.
 
+Order: an item of an earlier priority milestone first, a prerequisite
+taking the priority of the work it unblocks; within a priority, the item
+that heads the longest chain of remaining work; then the record's order.
+
 An item with `promotes` (add --promotes BRANCH) merges an epic branch into
 main. It depends on every item that goes into that branch, so it starts
 after them, and it runs the check stages they left to it (loop.epic.defer).
@@ -179,6 +183,14 @@ def schedule(doc, batch=1):
         if key not in blocked:
             for n in remaining.get(key, ()):
                 rank[n] = (min(rank[n][0], rank[key][0]), rank[n][1])
+    # Within a priority, the item at the head of the longest chain of remaining work first.
+    chain = {}
+    for key in reversed(full):
+        if key in remaining:
+            chain.setdefault(key, 1)
+            for n in remaining[key]:
+                chain[n] = max(chain.get(n, 1), chain[key] + 1)
+    rank = {key: (r[0], -chain.get(key, 1), r[1]) for key, r in rank.items()}
     active = [key for key, s in state.items() if s == "active"]
     ready = sorted((key for key, needs in remaining.items() if state[key] == "pending" and not needs), key=rank.get)
     waiting = [{"id": key, "depends_on": needs, "evidence": items[key].get("evidence")}
