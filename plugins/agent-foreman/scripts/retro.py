@@ -103,7 +103,7 @@ BLOCKING = ("must-fix", "mismatch")  # a reviewer's must-fix, a QA scenario mism
 LEVELS = ("low", "mid", "high")
 STEP_EVENTS = ("start", "end", "progress", "stop")
 LINE_MAX = 200
-FINDING = re.compile(r"^(?:[-*+]|\d+[.)])?\s*[*_]*(must-fix|should-fix|could)[*_]*\s*:\s*(.*)$|"
+FINDING = re.compile(r"^(?:[-*+]|\d+[.)])?\s*[*_]*(must-fix|should-fix|could)[*_]*\s*(?:\[F\d+\]\s*)?:\s*(.*)$|"
                      r"^(?:[-*+]|\d+[.)])?\s*[*_]*(mismatch)[*_]*\s*\(", re.I)
 NO_FINDING = {"", "none", "none.", "n/a", "-"}
 SETTLE_DAYS = 14  # a fix or revert this long after a merge counts as that task's escape

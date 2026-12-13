@@ -838,8 +838,10 @@ These go to the person instead, with the answer's lines: no verdict, an
 `environment` mismatch, any other `not run` test (other than `no full test
 command`), or a failure that also fails on the base. When the person says
 to merge anyway, run the merge gate with `--skip verdict:<role>` for that
-role only and log the person's words. After 3 rounds that still have
-blocking findings, stop and ask the person about those findings.
+role only and log the person's words. When a lead waits on a must-fix
+that stood at three heads (`reviews/rootcause-<role>-<id>.md`), ask the
+person about it with the root cause, and add their decision to that file as
+a `Person:` line.
 
 ### Merge gate
 

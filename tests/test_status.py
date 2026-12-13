@@ -127,6 +127,40 @@ class Note(unittest.TestCase):
         for args in (["--project", "o/r", "--task", "../x"], ["--project", "bad", "--task", "t"], ["--project", "o/r"]):
             self.assertEqual(run("status.py", "path", *args).returncode, 2, args)
 
+    def test_a_must_fix_that_outlives_a_fix_needs_its_root_cause_then_the_person(self):
+        self.home.write("loop.json", {"work": [
+            {"id": "build", "stage": "build", "label": "7 build", "actor": "lead", "does": "Build it.",
+             "skills": [], "next": {"done": "stop"}}], "check": []})
+        env = {"AF_STATUS_FILE": self.file, "HERDR_TAB_ID": ""}
+        start = lambda: run("status.py", "note", "--stage", "build", "--event", "start", env=env)
+
+        def answer(role, n, head, text):
+            self.home.write(f"reviews/{role}-1-{n}.json", {"result": text + "\nVerdict: changes"})
+            self.home.write(f"reviews/{role}-1-{n}.meta.json", {"role": role, "agent": f"{role}-1", "head": head,
+                                                               "ended": f"2026-12-13T0{n}:00:00Z", "ok": True})
+
+        answer("pair", 1, "aaa", "- must-fix [F1]: drops a frame\n- must-fix [F2]: races stop")
+        answer("pair", 2, "aaa", "- must-fix [F1]: drops a frame")  # a second profile at the same head
+        answer("redteam", 3, "aaa", "- must-fix [F1]: its own F1")
+        self.assertEqual(start().returncode, 0, start().stderr)  # nothing outlived a fix yet
+        answer("pair", 4, "bbb", "- **must-fix** [f1]: still drops a frame\n- must-fix [F3]: new")
+        r = start()
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("pair F1 stood at 2 heads: write reviews/rootcause-pair-F1.md with Cause:, Correction:, "
+                      "Regression test: lines", r.stderr)
+        self.assertNotIn("F2", r.stderr)
+        self.assertNotIn("redteam", r.stderr)
+        self.home.write("reviews/rootcause-pair-F1.md", "Cause: the drain timeout\nCorrection: frame-aligned "
+                                                         "read\nRegression test: test_half_frame\n")
+        self.assertEqual(start().returncode, 0)
+        answer("pair", 5, "ccc", "- must-fix [F1]: still")
+        r = start()
+        self.assertIn("stood at 3 heads", r.stderr)
+        self.assertIn("the person's decision (Person:)", r.stderr)
+        with open(os.path.join(self.home.root, "reviews/rootcause-pair-F1.md"), "a") as f:
+            f.write("Person: accept the bounded loss; follow-up #9\n")
+        self.assertEqual(start().returncode, 0)
+
     def test_note_follows_the_task_loop(self):
         task_loop = {"work": [
             {"id": "build", "stage": "build", "label": "7 build", "actor": "lead", "does": "Build it.",

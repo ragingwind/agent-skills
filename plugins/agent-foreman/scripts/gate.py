@@ -105,6 +105,7 @@ the lead can write there too, so nothing trusts it as proof of a pass.
 import argparse
 from graphlib import CycleError, TopologicalSorter
 import fnmatch
+from collections import defaultdict
 import glob
 import hashlib
 import json
@@ -502,6 +503,49 @@ def graph_problems(ctx):
     except CycleError as error:
         return [f"implementation graph has a cycle: {' → '.join(error.args[1])}"]
     return []
+
+
+FINDING_ID = re.compile(r"^\s*(?:[-*+]|\d+[.)])?\s*[*_]*must-fix[*_]*\s*\[(F\d+)\]", re.I | re.M)
+ROOT_CAUSE = ("Cause", "Correction", "Regression test")
+
+
+def repeated_findings(task_dir):
+    """{(role, finding id): heads} for each must-fix a pair or red team answer
+    named at more than one reviewed head: a fix that did not hold."""
+    seen = defaultdict(set)
+    for meta_file in glob.glob(os.path.join(task_dir, "reviews", "*.meta.json")):
+        try:
+            with open(meta_file, encoding="utf-8") as f:
+                meta = json.load(f)
+            with open(meta_file[:-len(".meta.json")] + ".json", encoding="utf-8") as f:
+                text = str(json.load(f).get("result") or "")
+        except (OSError, ValueError, AttributeError):
+            continue
+        if not isinstance(meta, dict) or meta.get("role") not in ("pair", "redteam") or not meta.get("head"):
+            continue
+        for found in set(FINDING_ID.findall(text)):
+            seen[meta["role"], found.upper()].add(meta["head"])
+    return {key: heads for key, heads in seen.items() if len(heads) > 1}
+
+
+def finding_problems(task_dir):
+    """What the lead must record before more work, when a must-fix outlived a fix:
+    reviews/rootcause-<role>-<id>.md with Cause, Correction and Regression test
+    lines, and the person's decision (a Person: line) once it outlived two."""
+    problems = []
+    for (role, found), heads in sorted(repeated_findings(task_dir).items()):
+        record = f"reviews/rootcause-{role}-{found}.md"
+        try:
+            with open(os.path.join(task_dir, record), encoding="utf-8") as f:
+                text = f.read()
+        except (OSError, UnicodeError):
+            text = ""
+        labels = ROOT_CAUSE + (("Person",) if len(heads) > 2 else ())
+        if not all(re.search(rf"^{label}: *\S", text, re.M) for label in labels):
+            who = " and ask the foreman for the person's decision (Person:)" if len(heads) > 2 else ""
+            problems.append(f"{role} {found} stood at {len(heads)} heads: write {record} with "
+                            f"{', '.join(l + ':' for l in ROOT_CAUSE)} lines{who}")
+    return problems
 
 
 def planning_problems(ctx, route, rows):

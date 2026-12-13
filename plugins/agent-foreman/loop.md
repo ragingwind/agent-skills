@@ -115,6 +115,15 @@ The default pair review gives `changes` for an open `must-fix` or a
 unless the person agrees to defer a `should-fix`. A `could` finding is
 optional.
 
+Each `must-fix` carries a number (`[F3]`) that stays while the finding is
+open. When a pair or red team finding is named again at a later head, your
+fix did not hold: the next start is refused until you write
+`reviews/rootcause-<role>-<id>.md` with a `Cause:` line (the mechanism, and
+why the last fix missed it), a `Correction:` line (the smallest change that
+removes the cause) and a `Regression test:` line (the test that fails before
+it). At a third head, the start also needs the person's decision in a
+`Person:` line: write a `waiting` report and let the foreman ask.
+
 When the saved review offers `approved → finalize`, the Lead first assesses
 the diff for cleanup and confirms any approved deferrals still apply. End
 `review` with `approved` when the Pair approved this head in this round

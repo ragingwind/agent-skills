@@ -611,6 +611,11 @@ Pass conditions are code, not prose (`scripts/gate.py`).
   relevant update. Stage time is the union of its step spans. Concurrent
   review and QA time overlaps, and a step without a recorded start has
   unknown elapsed time.
+- **Repeated findings**: a pair or red team `must-fix` carries an id
+  (`[F3]`) kept while it is open. `status.py note --event start` of a lead
+  step refuses while an id stood at two reviewed heads without
+  `reviews/rootcause-<role>-<id>.md` (Cause, Correction, Regression test),
+  and at three heads without the person's `Person:` line in it.
 - **Epic deferral**: a task into an epic branch leaves check stages to the
   epic's promotion into main. Each epic sets them on its promotion item
   (`work.py add --promotes B --defer ...`, or `none`); with no choice there,

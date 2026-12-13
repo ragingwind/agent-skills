@@ -23,7 +23,7 @@ class RoleInstructions(unittest.TestCase):
         prompts = config.standard()["loop"]["prompts"]
         for role in ("review", "redteam", "qa"):
             self.assertIn("one plain line that is not a list item", prompts[role], role)
-        self.assertIn("`- must-fix:`", prompts["redteam"])
+        self.assertIn("`- must-fix [F1]:`", prompts["redteam"])
 
 
 class Documents(unittest.TestCase):

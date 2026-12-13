@@ -865,7 +865,7 @@ def role_run(task_loop, task_dir, step_id, agent, head, launch, preview=None):
         text += (
             f"\n\nRead your previous answer at `{previous_answer}`. Check unresolved must-fix "
             "findings at the current head even outside the selected diff. Repeat each finding "
-            "that is still open in this answer."
+            "that is still open in this answer, with its number."
         )
     reviews = os.path.join(task_dir, "reviews")
     taken = [int(m.group(1)) for p in glob.glob(os.path.join(reviews, f"{glob.escape(agent)}-*.prompt.md"))
