@@ -10,9 +10,9 @@ permissions:
   contents: read
 
 jobs:
-  unit:
+  checks:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -20,6 +20,42 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
+      - name: Check shell script syntax
+        run: sh -n plugins/agent-foreman/scripts/install.sh
+      - name: Validate JSON manifests and defaults
+        run: |
+          python3 - <<'PY'
+          import json, pathlib
+
+          paths = [
+              ".claude-plugin/marketplace.json",
+              "plugins/agent-foreman/.claude-plugin/plugin.json",
+              "plugins/agent-foreman/antigravity/plugin.json",
+              "plugins/agent-foreman/defaults.json",
+              "plugins/agent-foreman/hooks/hooks.json",
+              "plugins/agent-foreman/i18n/en.json",
+              "plugins/agent-foreman/i18n/ko.json",
+              "plugins/agent-foreman/providers.json.sample",
+              "plugins/agent-foreman/providers.codex.json.sample",
+          ]
+          for rel in paths:
+              json.loads(pathlib.Path(rel).read_text(encoding="utf-8"))
+          PY
+
+  unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.11', '3.12', '3.13']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python-version }}
       - name: Run the full suite
         working-directory: tests
         run: python3 -m unittest discover -q
