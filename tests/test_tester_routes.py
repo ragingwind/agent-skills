@@ -168,6 +168,38 @@ class TesterRoutes(unittest.TestCase):
             self.assertIn("--kind", r.stderr)
         self.assertEqual(run("score.py", "diff", "--kind", "ui", env=self.env).returncode, 2)
 
+    def test_an_epic_child_leaves_the_deferred_stages_to_the_promotion(self):
+        self.project["loop"] = {"epic": {"branch": "epic/*", "defer": ["deep-review", "user-scenario",
+                                                                      "full-test"]}}
+        self.write_project()
+        triage = self.estimate()
+        child = self.render(triage, base="epic/issue-7")
+        self.assertEqual(child["deferred"], ["deep-review", "full-test", "user-scenario"])
+        self.assertEqual(child["check"], [])
+        self.assertIsNone(child["tests_full"])
+        self.assertNotIn("tests_full_mode", child)
+        names = self.checks(child)
+        self.assertFalse({"verdict:qa", "verdict:redteam", "command"} & set(names), names)
+        self.assertIn("verdict:pair", names)  # the build session's own review stays
+        for base in ("main", "feature/epic/x"):
+            task = self.render(triage, base=base)
+            self.assertNotIn("deferred", task)
+            self.assertEqual([s["actor"] for s in task["check"]], ["redteam", "qa"])
+            self.assertEqual(self.checks(task)["command"]["replay"], "qa")
+        self.project["loop"]["epic"]["defer"] = ["user-scenario"]  # QA waits; the gate runs the full test
+        self.write_project()
+        child = self.render(triage, base="epic/issue-7")
+        self.assertEqual([s["actor"] for s in child["check"]], ["redteam"])
+        self.assertNotIn("replay", self.checks(child)["command"])
+        for bad in ({"branch": "epic/*", "defer": ["review"]}, {"branch": "", "defer": []},
+                    {"branch": "epic/*"}, {"branch": "epic/*", "defer": ["full-test", "full-test"]}):
+            self.assertTrue(any("loop: epic" in p for p in loop.validate_loop({"epic": bad})), bad)
+        import score
+        cfg = config.load()
+        before = score.rules_version(cfg)
+        cfg["loop"]["epic"] = {"branch": "epic/*", "defer": ["full-test"]}
+        self.assertNotEqual(score.rules_version(cfg), before)
+
     def test_unconfigured_staging_does_not_remove_premerge_checks(self):
         self.project["ops"]["qa"] = {"default": "after-merge", "staging_environment": "dev-staging"}
         self.write_project()

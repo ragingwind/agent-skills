@@ -89,6 +89,7 @@ post, 2 = bad arguments, 3 = setup needed.
 """
 import argparse
 import copy
+import fnmatch
 import glob
 import json
 import os
@@ -138,6 +139,12 @@ def validate_loop(loop):
         return ["loop: roles and prompts must be objects"]
     if not isinstance(loop.get("roles_may_share_lead_profile", False), bool):
         problems.append("loop: roles_may_share_lead_profile must be true or false")
+    epic = loop.get("epic", {"branch": "epic/*", "defer": []})
+    if (not isinstance(epic, dict) or set(epic) != {"branch", "defer"} or not isinstance(epic["branch"], str)
+            or not epic["branch"].strip() or not isinstance(epic["defer"], list)
+            or not set(epic["defer"]) <= set(DEFERRABLE) or len(set(epic["defer"])) != len(epic["defer"])):
+        problems.append(f"loop: epic must be {{\"branch\": a branch pattern, \"defer\": a list from "
+                        f"{', '.join(DEFERRABLE)}}}")
     for key, text in prompts.items():
         if not isinstance(text, str) or not text.strip():
             problems.append(f"loop: prompt {key} is empty")
@@ -266,10 +273,12 @@ def stage_ids(loop, which="work"):
     return out
 
 
-def plan(loop, difficulty, trivial=False, which="work", complex_task=False, pane=False, kinds=()):
+def plan(loop, difficulty, trivial=False, which="work", complex_task=False, pane=False, kinds=(),
+         defer=frozenset()):
     """The steps that run for one task, with `next` rewired past the ones
     that do not run, and each step's stage. With the task's kinds of change,
-    a role in ROLE_CHECK acts only when score.checks names its stage."""
+    a role in ROLE_CHECK acts only when score.checks names its stage, and
+    never when its stage is in `defer`."""
     stages = {c["stage"] for c in task_checks(kinds, difficulty)}
     steps = loop.get(which, [])
     runs = {}
@@ -279,7 +288,7 @@ def plan(loop, difficulty, trivial=False, which="work", complex_task=False, pane
         runs[s["id"]] = ((rule == "always" or (rule == "if-not-trivial" and not trivial)
                           or (rule == "if-complex" and complex_task)
                           or (pane and s["id"] == "plan-check"))  # check_plan_route requires it
-                         and not (kinds and check and check not in stages))
+                         and not (check and ((kinds and check not in stages) or check in defer)))
     by_id = {s["id"]: s for s in steps}
     short_review = False
     default_verify = None
@@ -324,6 +333,17 @@ def plan(loop, difficulty, trivial=False, which="work", complex_task=False, pane
 
 # The check stage each verification role performs (score.py STAGES).
 ROLE_CHECK = {"redteam": "deep-review", "qa": "user-scenario"}
+# The stages a task into an epic branch may leave to the epic's promotion into main.
+DEFERRABLE = ("area-test", "full-test", "deep-review", "user-scenario", "contract-check", "migration-check",
+              "deploy-check", "supply-check")
+
+
+def deferred(loop, base):
+    """The stages loop.epic leaves to the promotion when the task's base is an epic branch."""
+    epic = loop.get("epic")
+    if not epic or not isinstance(base, str) or not fnmatch.fnmatchcase(base, epic["branch"]):
+        return frozenset()
+    return frozenset(epic["defer"])
 
 
 def task_checks(kinds, difficulty):
@@ -414,7 +434,8 @@ def task_steps(cfg, difficulty, trivial, which):
             {**step, "run": dict.fromkeys(LEVELS, "never")} if step["actor"] == "qa" else step
             for step in workflow.get("check", [])]}
     return plan(workflow, difficulty, trivial, which, complex_task=bool(route and route["dag_required"]),
-                pane=bool(route and route["mode"] == "pane"), kinds=(route or {}).get("kinds", ()))
+                pane=bool(route and route["mode"] == "pane"), kinds=(route or {}).get("kinds", ()),
+                defer=deferred(cfg["loop"], cfg.get("base")))
 
 
 def task_qa_route(policy, route, previous, base, difficulty):
@@ -626,8 +647,9 @@ def as_data(cfg, task, difficulty, trivial, resolved, call_name, repo, base, lea
     and check steps that run, and what the role prompts and the gate need.
     profiles: role -> candidate profiles in order (config.role_candidates)."""
     loop = cfg["loop"]
+    defer = deferred(loop, base)
     out = {"repo": repo, "task": task, "base": base, "difficulty": difficulty, "trivial": trivial,
-           "lead_profile": lead, "tests_full": cfg.get("tests", {}).get("full"),
+           "lead_profile": lead, "tests_full": None if "full-test" in defer else cfg.get("tests", {}).get("full"),
            "roles_may_share_lead_profile": loop.get("roles_may_share_lead_profile") is True,
            "disk_min_free_gb": cfg["ops"]["disk_min_free_gb"] if cfg["ops"].get("disk_check", True) else 0,
            "post_answers": cfg.get("post_answers") is True,
@@ -636,13 +658,16 @@ def as_data(cfg, task, difficulty, trivial, resolved, call_name, repo, base, lea
     out["workflow"] = copy.deepcopy({"loop": loop, "skills": resolved, "labels": cfg["labels"], "ops": cfg["ops"],
                                      "workspace": cfg.get("workspace", ""), "tiers": cfg["tiers"],
                                      "profiles": list(cfg["profiles"])})
+    if defer:
+        out["deferred"] = sorted(defer)
     if cfg.get("triage"):
         out["triage"] = cfg["triage"]
     qa = cfg.get("qa_route")
     if qa:
         out["qa"] = {**qa, "profiles": profiles.get("qa", [])}
         out["workflow"]["tests"] = cfg.get("tests", {})
-    if (not qa or qa["timing"] == "before-merge") and cfg.get("tests", {}).get("full_mode") == "qa-replay":
+    if (out["tests_full"] and (not qa or qa["timing"] == "before-merge")
+            and cfg.get("tests", {}).get("full_mode") == "qa-replay"):
         out["tests_full_mode"] = "qa-replay"
     for which in ("work", "check"):
         steps = task_steps(cfg, difficulty, trivial, which)
@@ -892,9 +917,13 @@ def render(cfg, task, difficulty, trivial, resolved, profiles, call_name, which=
     qa = cfg.get("qa_route")
     if qa:
         lines += [f"**Tester**: {qa['timing']} ({qa['reason']}).", ""]
-    if (not qa or qa["timing"] == "before-merge") and cfg.get("tests", {}).get("full_mode") == "qa-replay":
+    defer = deferred(cfg["loop"], cfg.get("base"))
+    if defer:
+        lines += [f"**Deferred to the epic's promotion**: {', '.join(sorted(defer))}.", ""]
+    full = "full-test" not in defer
+    if full and (not qa or qa["timing"] == "before-merge") and cfg.get("tests", {}).get("full_mode") == "qa-replay":
         lines += ["**Full tests**: QA runs the suite. Use `--before-qa` for the draft handoff.", ""]
-    elif qa and qa["timing"] == "after-merge" and cfg.get("tests", {}).get("full"):
+    elif full and qa and qa["timing"] == "after-merge" and cfg.get("tests", {}).get("full"):
         lines += ["**Full tests**: Foreman runs the source suite on the PR head at the merge gate. "
                   "Tester runs the scenario on staging after deployment.", ""]
     ops = cfg["ops"]
@@ -1190,7 +1219,8 @@ def _cli(argv):
             args.trivial = False
         if args.trivial and estimate is not None and estimate.get("trivial_candidate") is False:
             raise ValueError("--trivial needs an estimate that marks the task a trivial candidate")
-        cfg["qa_route"] = task_qa_route(cfg["ops"].get("qa"), cfg["triage"], saved_qa, args.base or "main",
+        cfg["base"] = args.base or "main"
+        cfg["qa_route"] = task_qa_route(cfg["ops"].get("qa"), cfg["triage"], saved_qa, cfg["base"],
                                        args.difficulty)
         if cfg["triage"]:
             if cfg["qa_route"]:

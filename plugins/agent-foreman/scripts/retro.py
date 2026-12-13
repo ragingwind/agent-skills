@@ -553,7 +553,7 @@ def replay_steps(saved, task_loop, active):
         difficulty = ran_at
     route = loops.triage_route(scored, None, difficulty)
     qa = loops.task_qa_route(active["ops"].get("qa"), route, None, task_loop["base"], difficulty)
-    spec = {"triage": route, "loop": active["loop"], "qa_route": qa}
+    spec = {"triage": route, "loop": active["loop"], "qa_route": qa, "base": task_loop["base"]}
     return difficulty, [s["id"] for which in ("work", "check")
                         for s in loops.task_steps(spec, difficulty, task_loop["trivial"], which)]
 

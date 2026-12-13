@@ -156,6 +156,17 @@ class Replay(unittest.TestCase):
         self.assertEqual(r["baseline"]["rules"], r["candidate"]["rules"])
         self.assertEqual(r["baseline"]["difficulty"], {"low": 1, "mid": 1, "high": 1})
 
+    def test_an_epic_deferral_drops_the_checks_of_epic_children_only(self):
+        data = json.loads(Path(self.home.root, TASKS, "22", "loop.json").read_text())
+        self.home.write(f"{TASKS}/22/loop.json", dict(data, base="epic/feature"))
+        candidate = self.home.write("epic.json", {"loop": {"epic": {"branch": "epic/*",
+                                                                    "defer": ["deep-review", "user-scenario"]}}})
+        r = retro.replay("o/r", candidate, now=seconds(at(30)))
+        self.assertNotEqual(r["baseline"]["rules"], r["candidate"]["rules"])
+        dropped = {row["task"]: row["candidate"]["dropped"] for row in r["tasks"]}
+        self.assertEqual(sorted(dropped["22"]), ["redteam-review", "test"])
+        self.assertTrue(all(not d for task, d in dropped.items() if task != "22"))
+
     def test_a_difficulty_the_foreman_raised_stays(self):
         cfg = config.load()
         self.task("28", cfg, "mid", ["src/app.py"], steps(3, ("plan", 1)))

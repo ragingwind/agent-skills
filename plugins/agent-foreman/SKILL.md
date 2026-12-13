@@ -475,7 +475,10 @@ checks, and start the task once they confirm. The red team runs only when
 the checks name `deep-review`, with its focus; QA only when they name
 `user-scenario`, recording what each step shows of its evidence. Put the
 other stages the checks name (such as `contract-check` or
-`migration-check`) in task.md's done-when for the Lead. QA reports every
+`migration-check`) in task.md's done-when for the Lead. A task whose base
+matches the settings' `loop.epic.branch` leaves the stages in
+`loop.epic.defer` to its epic's promotion: `loop.json` lists them under
+`deferred`, and its loop and gate leave them out, so do not `--skip` them. QA reports every
 scenario step as passing and, for `screen` evidence, saves a screenshot of
 each step; the merge gate's `verdict:qa` check refuses an answer without
 them. Never tell QA to skip or reuse scenario steps: the gate counts only

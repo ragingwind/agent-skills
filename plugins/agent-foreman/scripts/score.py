@@ -314,14 +314,14 @@ def triage(scored, labels, cfg, repo, issue=None, approval_reasons=(), complex_t
 def rules_version(active):
     """A short hash of the settings that decide a task's steps: the
     `difficulty` section, each work and check step's id, actor and `run`
-    table (a missing rule is "always"), and `ops.qa`."""
+    table (a missing rule is "always"), `ops.qa` and `loop.epic`."""
     workflow = active.get("loop", {})
     rules = {"difficulty": active.get("difficulty"),
              "loop": {which: [{"id": s.get("id"), "actor": s.get("actor"),
                                "run": {level: (s.get("run") or {}).get(level, "always") for level in LEVELS}}
                               for s in workflow.get(which, []) if isinstance(s, dict)]
                       for which in ("work", "check")},
-             "qa": active.get("ops", {}).get("qa")}
+             "qa": active.get("ops", {}).get("qa"), "epic": workflow.get("epic")}
     text = json.dumps(rules, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
 
