@@ -52,6 +52,7 @@ Usage:
                  [--base BRANCH] [--lead PROFILE] [--triage FILE | --chore] [--loop work|check] [--trivial]
                  [--agent KIND] [--json]
   loop.py prompt --step ID [--task-dir DIR] [--agent NAME]
+  loop.py run --step ID [--task-dir DIR] [--agent NAME]
   loop.py post --step ID --pr N [--task-dir DIR] [--agent NAME]
 
 `render --json` prints the task's loop as data: its work and check steps,
@@ -75,6 +76,10 @@ AF_TASK_DIR, --agent to `<role>-1`. Pair and Redteam review prompts can use
 the verified change since the same agent's previous answer. Each follow-up
 keeps earlier unresolved must-fix findings in scope.
 
+`run` runs one verification step in its role clone and records its outcome.
+Exit 0 means the outcome was recorded, including findings. Exit 5 means
+no profile finished, 6 needs attention. Posting remains a separate action.
+
 `post`, for a project with `post_answers`, posts the latest saved answer of
 the step's role (of --agent, when given) on pull request N, whole, as one
 comment (`gate.py` answer_comment). The verdict checks of the verification
@@ -89,6 +94,7 @@ post, 2 = bad arguments, 3 = setup needed.
 """
 import argparse
 import copy
+import fcntl
 import fnmatch
 import glob
 import json
@@ -778,7 +784,7 @@ def incremental_diff(base, head, previous):
     return scope
 
 
-def role_run(task_loop, task_dir, step_id, agent, head, launch, preview=None):
+def role_run(task_loop, task_dir, step_id, agent, head, launch, preview=None, *, argv=False):
     """One run of a role agent: {"agent", "text", "prompt", "out", "commands"},
     the launch commands in the order to try. Raises ValueError for a step no role agent
     runs, a role with no profile, or a re-check with nothing to check against."""
@@ -895,9 +901,10 @@ def role_run(task_loop, task_dir, step_id, agent, head, launch, preview=None):
     commands = []
     for i, profile in enumerate(preferred[first:] + preferred[:first] + fallback):
         answer = os.path.join(reviews, f"{agent}-{n}-{i + 1}.json") if qa_replay and i else out
-        commands.append(shlex.join(["python3", launch, profile, "--print", "--role", r, "--step", step_id,
-                                    "--name", agent, "--task-dir", task_dir, "--prompt-file", prompt_file,
-                                    "--out", answer] + (["--no-edit"] if no_edit else [])))
+        command = ["python3", launch, profile, "--print", "--role", r, "--step", step_id,
+                   "--name", agent, "--task-dir", task_dir, "--prompt-file", prompt_file,
+                   "--out", answer] + (["--no-edit"] if no_edit else [])
+        commands.append(command if argv else shlex.join(command))
     return {"agent": agent, "text": text, "prompt": prompt_file, "out": out, "commands": commands}
 
 
@@ -963,10 +970,78 @@ def render(cfg, task, difficulty, trivial, resolved, profiles, call_name, which=
     return "\n".join(lines) + "\n"
 
 
+def check_outcome(step, verdict, text):
+    """Only an unambiguous script-only failure goes straight to Verify."""
+    if not verdict or verdict not in step["next"]:
+        raise ValueError(f"unexpected verdict {verdict!r}")
+    if step["actor"] == "qa":
+        if re.search(r"mismatch \(environment\)|\bnot run\b(?!.*no full test command)", text, re.I):
+            raise ValueError("QA needs a decision about its environment or a skipped test")
+        if verdict == "fail" and "script" in step["next"] and "mismatch (script)" in text.lower():
+            items = [line.strip() for line in text.splitlines() if line.strip()]
+            if all(re.match(r"(?:[-*+]\s+)?mismatch \(script\):|[-*] step \d+: pass\b|verdict: fail$", line, re.I)
+                   for line in items):
+                return "script"
+            if "mismatch (product)" not in text.lower():
+                raise ValueError("check whether QA found only script mismatches")
+    return verdict
+
+
+def run_check(task_dir, step, found, lock):
+    """Keep stdout for the recorded outcome. The launcher saves each answer."""
+    journal = os.path.join(task_dir, "status.jsonl")
+    note = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "status.py"),
+            "note", "--file", journal, "--stage", step.get("stage", step["id"]), "--step", step["id"]]
+
+    def record(event, *args):
+        result = subprocess.run([*note, "--event", event, *args], stdout=subprocess.PIPE, text=True)
+        if result.stdout:
+            print(result.stdout, end="", file=sys.stderr)
+        return result.returncode
+
+    def blocked(reason, code=6):
+        print(f"loop.py: {reason}", file=sys.stderr)
+        return record("progress", "--blocked", reason) or code
+
+    code = record("start")
+    if code:
+        return code
+    retried = False
+    for command in found["commands"]:
+        result = subprocess.run(command, stdout=subprocess.PIPE, text=True, pass_fds=(lock.fileno(),))
+        if result.returncode == 5:
+            continue
+        if result.returncode:
+            return blocked(f"launch.py exited {result.returncode}", result.returncode)
+        out = found["out"]
+        try:
+            summary = json.loads(result.stdout)
+            out, verdict = summary["out"], summary["verdict"]
+            with open(out, encoding="utf-8") as answer:
+                text = json.load(answer)["result"]
+            if "fulltest.py: not run" in text:
+                return blocked(f"free disk space before retrying QA, see {out}")
+            if not verdict and not re.search(r"\bverdict\b", text, re.I):
+                if retried:
+                    break
+                retried = True
+                continue
+            outcome = check_outcome(step, verdict, text)
+        except (OSError, ValueError, KeyError, TypeError) as e:
+            return blocked(f"{found['agent']} needs review ({e}), see {out}")
+        done = f"{found['agent']}: Verdict {verdict}, {out}"
+        code = record("end", "--outcome", outcome, "--done", done)
+        if not code:
+            print(json.dumps({"step": step["id"], "agent": found["agent"], "verdict": verdict,
+                              "outcome": outcome, "to": step["next"][outcome], "out": out}))
+        return code
+    return blocked(f"no profile finished {step['id']} with a verdict", 5)
+
+
 def prompt_cli(args):
     task_dir = args.task_dir or os.environ.get("AF_TASK_DIR")
     if not (args.step and task_dir):
-        print("loop.py: prompt needs --step and a task folder (--task-dir or AF_TASK_DIR)", file=sys.stderr)
+        print(f"loop.py: {args.command} needs --step and a task folder (--task-dir or AF_TASK_DIR)", file=sys.stderr)
         return 2
     task_dir = os.path.abspath(os.path.expanduser(task_dir))
     try:
@@ -981,16 +1056,55 @@ def prompt_cli(args):
               file=sys.stderr)
         return 2
     launch = os.path.join(os.path.dirname(os.path.abspath(__file__)), "launch.py")
+    running = args.command == "run"
+    lock = None
     try:
-        found = role_run(task_loop, task_dir, args.step, args.agent, head.stdout.strip(), launch, args.qa_preview)
-    except (ValueError, KeyError) as e:
+        step = next((s for s in task_loop.get("check", []) if s["id"] == args.step), None)
+        if running and (not step or step["actor"] not in ("qa", "redteam")):
+            raise ValueError("run needs a Redteam or QA check step")
+        if running:
+            from status import check_steps, stage_rows
+            from timing import parse_time
+            # One owner per role, including fallback profiles and QA replay.
+            lock = open(os.path.join(task_dir, f".{step['actor']}.lock"), "a")
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                print(f"loop.py: {step['actor']} is already running", file=sys.stderr)
+                return 6
+            checks = check_steps(task_loop)
+            for row in reversed(list(stage_rows(os.path.join(task_dir, "status.jsonl")))):
+                if row["event"] == "start" and row.get("step") == args.step:
+                    agent = args.agent or f"{step['actor']}-1"
+                    for meta, answer in successful_runs(task_dir, agent, step["actor"]):
+                        if (meta.get("step") == args.step and meta.get("round") == row.get("round")
+                                and meta.get("head") == head.stdout.strip() and meta.get("verdict") in step["next"]
+                                and (parse_time(meta.get("started")) or 0) >= (parse_time(row.get("time")) or 0)):
+                            print(f"loop.py: reconcile saved verdict in {answer} before retrying", file=sys.stderr)
+                            return 6
+                    break
+                if row["event"] != "end":
+                    continue
+                if row.get("step") not in checks and row.get("to") == "stop":
+                    break
+                if row.get("step") == args.step:
+                    print(f"loop.py: {args.step} already finished for this handoff", file=sys.stderr)
+                    return 6
+        found = role_run(task_loop, task_dir, args.step, args.agent, head.stdout.strip(), launch,
+                         args.qa_preview, argv=running)
+        os.makedirs(os.path.dirname(found["prompt"]), exist_ok=True)
+        with open(found["prompt"], "x", encoding="utf-8") as f:
+            f.write(found.pop("text") + "\n")
+        if running:
+            return run_check(task_dir, step, found, lock)
+        print(json.dumps({"step": args.step, **found}, indent=2))
+        return 0
+    except (ValueError, KeyError, OSError) as e:
         print(f"loop.py: {e}", file=sys.stderr)
         return 2
-    os.makedirs(os.path.dirname(found["prompt"]), exist_ok=True)
-    with open(found["prompt"], "w", encoding="utf-8") as f:
-        f.write(found.pop("text") + "\n")
-    print(json.dumps({"step": args.step, **found}, indent=2))
-    return 0
+    finally:
+        if lock is not None:
+            lock.close()
 
 
 COMMENT_LIMIT = 65536  # GitHub's longest comment body
@@ -1055,7 +1169,7 @@ def post_cli(args):
 
 def _cli(argv):
     ap = argparse.ArgumentParser(prog="loop.py", description="agent-foreman loops")
-    ap.add_argument("command", choices=["show", "skills", "sources", "render", "prompt", "post"])
+    ap.add_argument("command", choices=["show", "skills", "sources", "render", "prompt", "run", "post"])
     ap.add_argument("--file", help="sources: a skill file, relative to the checkout or absolute")
     ap.add_argument("--heading", help="sources: the heading line of the section to extract")
     ap.add_argument("--project", metavar="OWNER/REPO")
@@ -1071,17 +1185,17 @@ def _cli(argv):
     ap.add_argument("--triage", metavar="FILE", help="render: saved JSON from score.py estimate")
     ap.add_argument("--chore", action="store_true",
                     help="render --json: operational work with no issue, so no triage (a chore in the work record)")
-    ap.add_argument("--step", help="prompt, post: the step a role agent runs")
-    ap.add_argument("--task-dir", help="prompt, post: the task folder (default: AF_TASK_DIR)")
+    ap.add_argument("--step", help="prompt, run, post: the step a role agent runs")
+    ap.add_argument("--task-dir", help="prompt, run, post: the task folder (default: AF_TASK_DIR)")
     ap.add_argument("--agent", help="render: the agent kind; prompt: the role agent's name (default <role>-1); "
                                     "post: only this agent's answer")
     ap.add_argument("--pr", type=int, help="post: the pull request number")
     ap.add_argument("--qa-preview", nargs=2, metavar=("URL", "SHA"),
                     help="prompt: a Preview deployment verified at the QA checkout's head")
     args = ap.parse_args(argv)
-    if args.qa_preview and args.command != "prompt":
-        ap.error("--qa-preview is only for prompt")
-    if args.command == "prompt":
+    if args.qa_preview and args.command not in ("prompt", "run"):
+        ap.error("--qa-preview is only for prompt or run")
+    if args.command in ("prompt", "run"):
         return prompt_cli(args)
     if args.command == "post":
         return post_cli(args)

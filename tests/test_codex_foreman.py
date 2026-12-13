@@ -308,6 +308,12 @@ class CheckTimer(Workspace):
         self.assertFalse(self.alive(started["pid"]))
         self.assertIn("untaken", json.loads(Path(started["state"]).read_text())["error"])
 
+    def test_long_watch_message_retains_ack_fields(self):
+        alert = dict(machine="dev", task="7", reason="reported", alert_id="1:reported:review")
+        output = self.codex_timer.watch_output(json.dumps(dict(alert, done="x" * 5000)))
+        self.assertEqual(json.loads(output.splitlines()[0]), alert)
+        self.assertLessEqual(len(output), 4000)
+
     def test_an_alert_queues_the_watch_output_when_the_watch_returns(self):
         env = {"CODEX_THREAD_ID": THREAD}
         for bad in (["alert"], ["alert", "--"]):

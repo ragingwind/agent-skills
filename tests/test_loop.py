@@ -879,5 +879,95 @@ class Prompt(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(self.task, "reviews")))
 
 
+class RunCheck(unittest.TestCase):
+    def setUp(self):
+        from test_launch import FAKE_CLAUDE
+        self.home = TempHome()
+        self.addCleanup(self.home.close)
+        self.clone, self.head = git_clone(self.home)
+        self.task = os.path.join(self.home.root, "task")
+        self.data = task_loop(difficulty="mid", lead="sonnet")
+        self.data["roles"]["redteam"]["profiles"] = ["opus", "haiku"]
+        self.home.write("task/loop.json", self.data)
+        fake = self.home.write("bin/claude", FAKE_CLAUDE.replace(
+            'mode = os.environ.get("FAKE_MODE", "ok")',
+            'mode = os.environ.get("FAKE_MODE", "ok") if "opus" in sys.argv else "ok"'))
+        os.chmod(fake, 0o700)
+        self.path = os.path.dirname(fake) + os.pathsep + os.environ["PATH"]
+
+    def check(self, text, step="redteam-review", mode="ok"):
+        return run("loop.py", "run", "--step", step, "--task-dir", self.task, workdir=self.clone,
+                   env={"PATH": self.path, "FAKE_RESULT": text, "FAKE_MODE": mode})
+
+    def rows(self):
+        with open(os.path.join(self.task, "status.jsonl")) as f:
+            return [json.loads(line) for line in f]
+
+    def test_fallback_records_findings_once(self):
+        result = self.check("Verdict: changes", mode="error")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["to"], "build")
+        rows = self.rows()
+        self.assertEqual([r["profile"] for r in rows if r["event"] == "role-run-start"], ["opus", "haiku"])
+        self.assertEqual(rows[-1]["outcome"], "changes")
+        self.assertEqual(self.check("Verdict: approved").returncode, 6)
+        self.assertEqual(self.rows(), rows)
+
+    def test_saved_verdict_without_end_requires_reconciliation(self):
+        result = self.check("Verdict: approved")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        rows = self.rows()[:-1]
+        self.home.write("task/status.jsonl", "".join(json.dumps(r) + "\n" for r in rows))
+        retry = self.check("Verdict: changes")
+        self.assertEqual(retry.returncode, 6, retry.stderr)
+        self.assertIn("saved verdict", retry.stderr)
+        self.assertEqual(self.rows(), rows)
+
+    def test_qa_script_only_return(self):
+        result = self.check("- mismatch (script): step 1 — wrong path\nVerdict: fail", "test")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["outcome"], "script")
+        self.assertEqual(self.rows()[-1]["to"], "verify")
+
+    def test_disk_or_bad_verdict_stops_without_a_fallback(self):
+        for text in ("fulltest.py: not run", "Verdict: unclear", "Verdict missing"):
+            result = self.check(text)
+            self.assertEqual(result.returncode, 6, result.stderr)
+            self.assertTrue(self.rows()[-1]["blocked"])
+        rows = self.rows()
+        self.assertFalse(any(r["event"] == "end" for r in rows))
+        self.assertEqual(sum(r["event"] == "role-run-start" for r in rows), 3)
+
+    def test_exhaustion_blocks_without_fabricating_a_verdict(self):
+        result = self.check("unfinished")
+        self.assertEqual(result.returncode, 5, result.stderr)
+        self.assertEqual(sum(r["event"] == "role-run-start" for r in self.rows()), 2)
+        self.assertTrue(self.rows()[-1]["blocked"])
+
+    def test_rejects_work_step_and_concurrent_role_before_prompt(self):
+        import fcntl
+        self.assertEqual(self.check("unused", "review").returncode, 2)
+        with open(os.path.join(self.task, ".redteam.lock"), "a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.assertEqual(self.check("unused").returncode, 6)
+        self.assertFalse(os.path.exists(os.path.join(self.task, "reviews")))
+
+    def test_qa_mixed_findings_go_to_build_and_environment_needs_review(self):
+        qa = {"actor": "qa", "next": {"script": "verify", "fail": "build"}}
+        self.assertEqual(loop.check_outcome(qa, "fail", "mismatch (script): x"), "script")
+        self.assertEqual(loop.check_outcome(qa, "fail", "- mismatch (script): x\n- mismatch (product): y"), "fail")
+        with self.assertRaises(ValueError):
+            loop.check_outcome(qa, "fail", "- mismatch (environment): z")
+
+    def test_new_handoff_allows_new_run(self):
+        first = self.check("Verdict: approved")
+        self.assertEqual(first.returncode, 0, first.stderr)
+        with open(os.path.join(self.task, "status.jsonl"), "a") as journal:
+            journal.write(json.dumps({"event": "end", "step": "publish", "to": "stop", "round": 2}) + "\n")
+        result = self.check("Verdict: approved")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.rows()[-1]["round"], 2)
+
+
 if __name__ == "__main__":
     unittest.main()

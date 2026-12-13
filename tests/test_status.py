@@ -421,6 +421,8 @@ class Summarize(unittest.TestCase):
         timing = status.Timing(status.workflow_steps(self.LOOP), "7")
         timing.add(json.loads(rows[0]))
         handled = [a["alert_id"] for _, a in timing.attention(10**6, self.NOW)]
+        self.assertEqual(len(set(handled)), 2)
+        self.assertEqual(len(alerts(rows, handled[:1])), 1)
         self.assertEqual(alerts(rows, handled), [])  # a rearmed watch does not repeat them
         rows.append(at(99, event="start", stage="test", step="redteam-review", actor="redteam", round=1))
         self.assertEqual(alerts(rows), [("test", "verify-ready")])  # a start answers its own
@@ -547,7 +549,14 @@ class Summarize(unittest.TestCase):
         self.assertTrue(report["stopped"])
         pending, = report["attention"]  # the handoff, at once
         self.assertEqual((pending["step"], pending["reason"], pending["elapsed_seconds"]), ("test", "verify-ready", None))
-        self.assertEqual(status.summarize(ready, 10, self.NOW, {"work": work})["attention"], [])
+        no_checks = {"work": work}
+        report = status.summarize(ready, 10, self.NOW, no_checks)
+        self.assertEqual([(a["step"], a["reason"]) for a in report["attention"]], [("publish", "reported")])
+        explicit = event(29, event="stop", stage="finalize", step="publish", done="waiting")
+        reported, = status.summarize(ready + [explicit], 10, self.NOW, no_checks)["attention"]
+        self.assertEqual((reported["reason"], reported["done"]), ("reported", "waiting"))
+        reopened = event(28, event="start", stage="finalize", step="publish", round=2)
+        self.assertEqual(status.summarize(ready + [reopened], 60, self.NOW, no_checks)["attention"], [])
         waiting = [event(30, event="stop", stage="plan", step="plan-check", done="REPORT: waiting — approval")]
         reported, = status.summarize(waiting, 10, self.NOW)["attention"]  # the report itself, at once
         self.assertEqual((reported["reason"], reported["done"]), ("reported", "REPORT: waiting — approval"))

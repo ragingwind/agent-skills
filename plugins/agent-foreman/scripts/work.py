@@ -816,6 +816,7 @@ def main(argv):
         if args.command == "read":
             doc = load(args.project)
             result = {**schedule(doc, args.batch), "promotions": promotions(doc)}
+            result["runs"] = {item["id"]: item["run"] for item in doc["items"] if item.get("run")}
         elif args.command == "show":
             print(cmd_show(args))
             return 0

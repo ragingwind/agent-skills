@@ -34,6 +34,9 @@ Usage:
                  [--done TEXT] [--blocked TEXT] [--file FILE]
   status.py read --project OWNER/REPO [--machine MACHINE] [--stall MINUTES]
   status.py watch --file FILE --stall MINUTES [--ignore-alert ID ...]
+  status.py ack --file FILE --alert ID [--alert ID ...]
+  status.py watch --project OWNER/REPO [--stall MINUTES]
+  status.py ack --project OWNER/REPO --machine MACHINE --task TASK --alert ID [--alert ID ...]
 
 `dir` prints the task folder and `path` its status file, with `~`, for the
 machine to expand. `note` writes to
@@ -48,23 +51,26 @@ directory's disk, `low` under the settings' ops.disk_min_free_gb. It also
 reports measured step and stage times and each actionable wait. `watch`
 waits on the task journal until an alert (a block, an input request, a stop
 report or a stall) is actionable, then prints every
-actionable alert, one JSON line each. Pass each handled alert ID again when
-rearming a watcher for the same task.
+actionable alert, one JSON line each. After handling a watch alert, pass its
+alert_id to ack on the same task machine. The next watch skips acknowledged
+IDs. --ignore-alert skips an ID for one invocation only.
 
 Exit codes: 2 = bad arguments, 1 = a machine could not be read, 6 = missing step evidence.
 """
 import argparse
 from contextlib import closing
+import fcntl
 import json
 import math
 import os
+from pathlib import Path
 import shlex
 import subprocess
 import sys
 import time
 
-from config import LOCAL, NAME, REPO
-from events import append, cleanup_on_signal, watch
+from config import LOCAL, NAME, REPO, read_json, write_json
+from events import append, cleanup_on_signal, entries, listeners, private, watch
 from timing import Timing, parse_time, workflow_steps
 
 TASKS = "~/.local/state/agent-foreman/tasks"
@@ -263,6 +269,47 @@ def summarize(lines, stall_minutes, now=None, task_loop=None, task=""):
             "stopped": stopped, "stalled": stalled, **measured}
 
 
+def ack_path(path):
+    """Store acknowledgements beside the private listeners, outside the task archive."""
+    directory, key = listeners(Path(path).resolve())
+    directory.mkdir(mode=0o700, exist_ok=True)
+    if not private(directory):
+        raise OSError("event directory must be private and owned by this user")
+    return directory / f"ack-{key}.json"
+
+
+def acknowledged(path):
+    saved = read_json(ack_path(path), [])
+    if not isinstance(saved, list) or not all(isinstance(i, str) for i in saved):
+        raise ValueError(f"invalid alert acknowledgements for {path}")
+    return set(saved)
+
+
+def ack_task(path, alerts):
+    """Verify the requested revisions even if a newer event has resolved the alert."""
+    with open(path, "rb") as journal:
+        fcntl.flock(journal, fcntl.LOCK_EX)
+        stat = os.fstat(journal.fileno())
+        prefix = f"{stat.st_dev}:{stat.st_ino}:"
+        saved = {i for i in acknowledged(path) if i.startswith(prefix)}
+        pending = set(alerts) - saved
+        if not pending:
+            return
+        if any(not i.startswith(prefix) for i in pending):
+            raise ValueError("alert ID does not belong to this journal generation")
+        revisions = {i[len(prefix):].partition(":")[0] for i in pending}
+        timing = Timing(workflow_steps(load_loop(path)), os.path.basename(os.path.dirname(path)))
+        for record in entries(journal):
+            timing.add(record["entry"])
+            if str(timing.revision) in revisions:
+                pending.difference_update(prefix + a["alert_id"] for _, a in timing.attention(0, time.time()))
+                if not pending:
+                    break
+        if pending:
+            raise ValueError(f"unknown alert ID: {min(pending)}")
+        write_json(ack_path(path), sorted(saved.union(alerts)))
+
+
 def watch_task(path, stall_seconds, ignored):
     timing = Timing(workflow_steps(load_loop(path)), os.path.basename(os.path.dirname(path)))
     generation = ""
@@ -279,13 +326,15 @@ def watch_task(path, stall_seconds, ignored):
     def wake_after():
         now = time.time()
         pending = alerts(now)
-        return None if not pending else max(0, pending[0][0] - now)
+        # A writer can exit between appending and notifying the FIFO.
+        return min(30, max(0, pending[0][0] - now)) if pending else 30
 
     cleanup_on_signal()
     with closing(watch(path, after=0, disconnect_fd=sys.stdout.fileno(), wake_after=wake_after)) as stream:
         for event in stream:
             if event["event"] == "subscribed":
                 generation = event["generation"]
+                ignored.update(acknowledged(path))
             elif event["event"] == "record":
                 timing.add(event["entry"])
             elif event["event"] == "checkpoint":
@@ -315,12 +364,13 @@ def read_machine(label, repo, saved):
 
 def main(argv):
     ap = argparse.ArgumentParser(prog="status.py", description="agent-foreman status files")
-    ap.add_argument("command", choices=["dir", "path", "note", "read", "watch"])
+    ap.add_argument("command", choices=["dir", "path", "note", "read", "watch", "ack"])
     ap.add_argument("--project", metavar="OWNER/REPO")
     ap.add_argument("--task")
     ap.add_argument("--machine")
     ap.add_argument("--stall", type=float)
     ap.add_argument("--file")
+    ap.add_argument("--alert", action="append", default=[], metavar="ID")
     ap.add_argument("--ignore-alert", action="append", default=[], metavar="ID")
     ap.add_argument("--stage")
     ap.add_argument("--step", default="")
@@ -330,6 +380,10 @@ def main(argv):
     ap.add_argument("--done", default="")
     ap.add_argument("--blocked", default="")
     args = ap.parse_args(argv)
+    if args.command == "ack" and not args.alert:
+        ap.error("ack needs --alert ID")
+    if args.command != "ack" and args.alert:
+        ap.error("--alert requires ack")
     if args.project and not REPO.match(args.project):
         print(f"status.py: --project must look like owner/name, not {args.project!r}", file=sys.stderr)
         return 2
@@ -458,11 +512,21 @@ def main(argv):
 
     if args.stall is not None and (not math.isfinite(args.stall) or args.stall <= 0):
         ap.error("--stall must be a finite number of minutes greater than zero")
-    if args.command == "watch":
-        if not args.file or args.stall is None:
-            ap.error("watch needs --file and --stall")
-        path = os.path.abspath(os.path.expanduser(args.file))
+    if args.command in ("watch", "ack"):
+        if args.project and not args.file:
+            if (Path(__file__).resolve().parents[1] / "bundle.json").is_file():
+                ap.error("use the foreman installation for --project, or --file in a task bundle")
+            import project_watch
+            return project_watch.main(args)
+        if not args.file or args.project:
+            ap.error(f"{args.command} needs either --file or --project")
+        if args.command == "watch" and args.stall is None:
+            ap.error("watch --file needs --stall")
+        path = os.path.realpath(os.path.expanduser(args.file))
         try:
+            if args.command == "ack":
+                ack_task(path, args.alert)
+                return 0
             return watch_task(path, args.stall * 60, set(args.ignore_alert))
         except (OSError, ValueError) as error:
             print(f"status.py: {error}", file=sys.stderr)

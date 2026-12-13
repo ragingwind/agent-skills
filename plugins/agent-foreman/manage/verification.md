@@ -39,32 +39,29 @@ the staging handoff.
    pr view <N> --repo <repo> --json baseRefOid -q .baseRefOid`. So a change
    the lead made to `.claude/`, `CLAUDE.md` or `AGENTS.md` cannot steer the
    red team and QA. The gate's `tests-weakened` check names such a change.
-2. In that clone (`remote.py <machine> --project <repo> --cwd <clone> --` for a remote):
-   `python3 <bundle>/scripts/loop.py prompt --step <step> --task-dir <task
-   folder>`. It writes the filled prompt into `reviews/` and prints the launch
-   commands in the saved profile order. Use an enabled lead-profile fallback
-   only when earlier candidates are unavailable. A follow-up Redteam prompt can
-   use verified changes since that agent's previous review. The reviewer
-   checks earlier findings as the saved prompt directs.
-3. `status.py note --file <task folder>/status.jsonl --stage <stage> --step <step> --event
-   start` on the task's machine (`remote.py <machine> --project <repo> -- python3
-   <bundle>/scripts/status.py note ...` for a remote), then run the first
-   command in the clone in
-   the background (`terminals/prompt.md`). Exit 5: the next command. Exit
-   0 with an empty `verdict`: read the answer (`result` in the `out` file
-   named by that launch's summary).
-   When it shows `fulltest.py: not run`, the disk was under the floor: free
-   space and start the role again (below); another profile on the same disk
-   would stop the same way. Otherwise, with no `Verdict` anywhere in it, the
-   agent stopped before its end: run the next command, once per step and
-   round. Otherwise the answer goes to the person ("no verdict" below).
-4. The summary's `verdict` is the outcome, except when QA's `fail` comes
-   only from `mismatch (script)` lines: then the outcome is `script`. Write
-   `status.py note --file <task folder>/status.jsonl --stage <stage> --step <step> --event
-   end --outcome <outcome> --done "<agent>: Verdict <verdict>, <its answer
-   file>"`. The `--done` text is the step's evidence. The command prints the
-   next step after checking the answer ("Evidence at every step").
-5. When `loop.json` has `"post_answers": true`, post the answer on the pull
+2. In that clone, start one harness background command per check. For a
+   remote clone, prefix it with `remote.py <machine> --project <repo> --cwd
+   <clone> --`.
+
+   ```bash
+   python3 <bundle>/scripts/loop.py run --step <step> --task-dir <task folder>
+   ```
+
+   The command writes the role prompt, records the start, tries profiles
+   in the saved order on launch exit 5, and retries an interrupted answer
+   with no mention of a verdict once. It records the checked outcome and
+   returns JSON with the answer path and next step. Exit 0 includes a
+   valid failing verdict. Read the answer for the exceptions below before
+   acting on `to`. A QA failure containing only script mismatches goes to
+   Verify. Use `loop.py prompt` to inspect launch commands separately.
+3. Exit 5 means no profile finished with a verdict. Exit 6 needs attention.
+   Inspect the journal and saved answer before retrying. Free disk first
+   for `fulltest.py: not run`. For an ambiguous QA answer, check whether
+   only script mismatches caused the failure. If so, use `status.py note`
+   to record the end with outcome `script` and the answer as evidence.
+   For other unclear outcomes, ask the person. Never start a second run
+   while the role is busy or repeat a completed handoff.
+4. When `loop.json` has `"post_answers": true`, post the answer on the pull
    request, on the task's machine: `python3 <bundle>/scripts/loop.py post
    --step <step> --task-dir <task folder> --pr <N>`. It posts the saved
    answer whole, once. The merge gate counts the role's verdict only when

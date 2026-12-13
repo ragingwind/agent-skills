@@ -1,0 +1,94 @@
+import asyncio
+import json
+from pathlib import Path
+import time
+import unittest
+from unittest.mock import AsyncMock, patch
+
+from helpers import TempHome, run
+import config
+import events
+import project_watch as project
+from timing import stamp
+
+
+class ProjectWatch(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.home = TempHome()
+        self.addCleanup(self.home.close)
+        self.path = Path(self.home.root, "task with spaces", "status.jsonl")
+        self.item = dict(id="7", kind="chore", state="active", evidence="started",
+                         claim=dict(id="claim", owner="me"),
+                         run=dict(machine="local", task_folder=str(self.path.parent)))
+        self.save()
+
+    def save(self, *items):
+        config.write_json(config.work_path("o/r"), dict(repo="o/r", items=items))
+
+    def report(self, text):
+        events.append(self.path, dict(time=stamp(time.time()), event="stop", step="review",
+                                     stage="review", actor="pair", done=text))
+
+    async def test_discovery_ack_and_rearm(self):
+        with patch.object(project, "DISCOVERY_SECONDS", 0.02):
+            watcher = asyncio.create_task(project.watch("o/r", 30, 5))
+            await asyncio.sleep(0.04)
+            self.report("REPORT: waiting for approval")
+            self.save(self.item)
+            alert, = await watcher
+        self.assertEqual((alert["task"], alert["machine"], alert["reason"]), ("7", "local", "reported"))
+        args = ["ack", "--project", "o/r", "--task", "7", "--alert", alert["alert_id"], "--machine"]
+        wrong = await asyncio.to_thread(run, "status.py", *args, "wrong")
+        self.assertNotEqual(wrong.returncode, 0)
+        result = await asyncio.to_thread(run, "status.py", *args, "local")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(await project.watch("o/r", 30, 0.4), [dict(project="o/r", reason="project-check")])
+        self.report("REPORT: waiting for a new decision")
+        again, = await project.watch("o/r", 30, 4)
+        self.assertNotEqual(again["alert_id"], alert["alert_id"])
+
+    async def test_removed_task_cancels_wait_and_verifying_has_no_run(self):
+        self.save(self.item)
+        listening, cancelled = asyncio.Event(), asyncio.Event()
+
+        async def wait(*args):
+            listening.set()
+            try:
+                await asyncio.sleep(10)
+            finally:
+                cancelled.set()
+
+        with patch.object(project, "DISCOVERY_SECONDS", 0.01), patch.object(project, "follow", wait):
+            watcher = asyncio.create_task(project.watch("o/r", 30, 0.2))
+            await asyncio.wait_for(listening.wait(), 1)
+            self.item.pop("run")
+            self.item["state"] = "verifying"
+            self.save(self.item)
+            await asyncio.wait_for(cancelled.wait(), 1)
+            self.assertEqual((await watcher)[0]["reason"], "project-check")
+
+    async def test_current_bundle_shared_by_remote_tasks(self):
+        execute = AsyncMock(side_effect=[['{"path":"/current","target":"host"}'], ['{"alert_id":"a","reason":"blocked"}'],
+                                         ['{"alert_id":"b","reason":"reported"}']])
+        with patch.object(project, "execute", execute):
+            monitors = {}
+            for task in ("7", "8"):
+                await project.follow("o/r", task, ("dev", f"/tasks/{task}/status.jsonl"), 15, monitors)
+        push, first, second = [c.args[0] for c in execute.call_args_list]
+        self.assertEqual(push[-4:], ["push", "dev", "--project", "o/r"])
+        for ssh in (first, second):
+            self.assertIn("/current/scripts/status.py", ssh[-1])
+            self.assertIn("watch --stall 15", ssh[-1])
+
+    async def test_retry_and_surface_failure(self):
+        with patch.object(project, "file_command", side_effect=RuntimeError("offline")) as cmd, \
+                patch.object(project.asyncio, "sleep", AsyncMock()):
+            error, = await project.follow("o/r", "7", ("local", "/task/status.jsonl"), 30, {})
+        self.assertEqual(cmd.await_count, 3)
+        self.assertEqual((error["reason"], error["error"]), ("watch-error", "offline"))
+
+    async def test_invalid_folder(self):
+        self.item["run"]["task_folder"] = "relative"
+        self.save(self.item)
+        with self.assertRaisesRegex(ValueError, "absolute"):
+            project.targets("o/r")

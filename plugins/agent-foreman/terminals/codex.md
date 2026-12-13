@@ -76,12 +76,7 @@ confirm the result of the intended prompt. A timeout or lost connection
 calls for inspecting the same machine and pane, and reconciling the journal
 and transcript before any retry.
 
-Use a separate execution session for the one-shot `status.py watch`
-command in **Watch**. Read its result from that session handle and rearm
-with its alert ID. The journal waiter owns the inactivity deadline, so an
-alert can arrive between normal project status checks.
-
-**Check timer.** Where the main skill starts the check timer, run
+**Optional recovery timer.** If a fallback is needed, run
 `codex_timer.py start --project <repo>` from this conversation's shell. It
 starts a background process that queues a "Check timer:" message into this
 conversation every `ops.check_minutes` (`codex queue`). The message starts a
@@ -94,10 +89,10 @@ holds `pending`, `taken`, `error` and `stopped`; at **Resume**, tell the
 person an `error` and start the timer again.
 
 **Watch alerts.** Codex starts no turn when a background command ends, so
-start each task's status watcher through `codex_timer.py alert --
+start each project's status watcher through `codex_timer.py alert --
 <watch command>`, the command **Watch** gives. When the watcher returns, it
 queues its alerts into this conversation as a "Watch alert:" message, which
-starts a turn at once. Act on them, then arm the watcher again the same way.
+starts a turn at once. Act on them, ACK handled task alerts, then arm the watcher again the same way.
 
 Follow **Watch** and **Resume** in the main skill for pane tasks. Use the
 saved machine, pane, and bundle for each task. Reattach to working panes.

@@ -95,6 +95,20 @@ class WorkRecord(unittest.TestCase):
         self.assertNotIn("waits_on", self.item("10"))
         self.assertIn("11", done["ready"])
 
+    def test_read_returns_only_recorded_run_fields_by_id(self):
+        self.claim()
+        key = self.claim_id("10")
+        self.assertEqual(self.call("read")["runs"], {})
+        run = {"machine": "isla-001", "clone": "/c/10", "task_folder": "/t/10", "base": "main",
+               "pr": 1683, "gate_hash": "a" * 64}
+        self.call("update", "--id", "10", "--claim-id", key, "--data", json.dumps({**run, "waits_on": "review"}))
+        self.assertEqual(self.call("read")["runs"], {"10": run})
+        self.call("update", "--id", "10", "--claim-id", key, "--data", '{"gate_hash": null}')
+        del run["gate_hash"]
+        self.assertEqual(self.call("read")["runs"], {"10": run})
+        self.done("10")
+        self.assertEqual(self.call("read")["runs"], {})
+
     def test_after_merge_qa_holds_dependents_until_done(self):
         self.claim()
         self.claim("--batch", "2")

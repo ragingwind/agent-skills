@@ -269,24 +269,25 @@ list --project <repo>` shows them.
    an item whose pane agent is gone or whose pull request merged (Cleanup),
    and adopt a running lead the record does not list (`work.py adopt`).
    Reconcile a prompt lead from its saved launch event, result and journal.
-7. **Check timer**: a recurring `CronCreate` every `ops.check_minutes`. It
-   lives only in this session and expires after 7 days; start it again then.
-   A Codex Foreman has no `CronCreate`: run `codex_timer.py start --project
-   <repo>` from its shell instead (`terminals/codex.md`).
+7. **Project watch**: arm one background `status.py watch --project <repo>`
+   as in **Watch**. Keep a `pr_wait.py` wait for each open PR you follow.
+   A recurring `CronCreate` at `ops.check_minutes` is optional recovery for
+   a lost watch. In Codex the optional fallback is `codex_timer.py start
+   --project <repo>`. Avoid duplicate checks when the watcher is healthy.
 
 ## Resume
 
 In Codex Foreman, identify legacy worker rows as described in
 `terminals/codex.md` before reconciling saved panes.
 
-When this session ends, what ran inside it ends too: the check timer, the
+When this session ends, what ran inside it ends too: the project watcher, the
 waits on the agents, and the red team's and QA's runs. Leads and pairs run
 in their own panes and keep going. The work record and the task folders hold the
 rest. A new session opens with the earlier foreman's last exchanges (the
 plugin's start hook adds them, `scripts/session.py`): read them first, for
 what the person asked and what waits on them; the whole conversation is in
 the file they name. Then, at the start of every session, one resumed with
-`--resume` included, and whenever the check timer is gone:
+`--resume` included, and after losing the project watcher:
 
 1. `config.py projects`. For each project with a work record, or an old
    `ledger.md` or `issue-graph.json`, run "Preflight, per project": it
@@ -310,14 +311,17 @@ the file they name. Then, at the start of every session, one resumed with
      the original clone and conversation.
    - **A check step has a `start` line and no `end`** (the verification
      session): when `reviews/` holds that role's answer at the head (its
-     `.json` and `.meta.json`), write the `end` line from it ("Verification
-     session" 4). Otherwise its run ended with the old session: run that step
-     again; `loop.py prompt` writes the next prompt.
+     `.json` and `.meta.json`), verify the agent, head, step, round and
+     evidence before recording its outcome with `status.py note --file
+     <journal> --event end --stage <stage> --step <step> --outcome <outcome>
+     --done <evidence>`. Follow **Verification session** for posting.
+     If no answer exists, confirm the previous run exited before retrying
+     with `loop.py run`.
    - **It waits on the person**: ask again.
 3. Run `log.py pending-testers --project <repo>` for unresolved staging handoffs,
    including projects with no active item. When a handoff is
    pending, load `assign-tester` and follow **Test a merged change**.
-4. Start the check timer again (Preflight 7).
+4. Restore the project and PR watches (Preflight 7).
 5. Report once: each task, where it was, and what you resumed.
 6. Reclaim the items your earlier session held (`work.py claim --reclaim`)
    and continue the queue under **Sequence issues from a work guide**.
@@ -427,40 +431,45 @@ value.
   verification session on a checked `ready`; handle a `decision`, `waiting`
   or `blocked` result as a stop point. Use the pane exit check only for a
   lead with a pane.
-- Every `ops.check_minutes` (the check timer): `status.py read --project
+- On `project-check`, or when `ops.check_minutes` have elapsed during other alerts, run `status.py read --project
   <repo>`, the recorded terminal events,
   and `gh` for the pull requests. Update each item's `waits_on`
   and `next_action` with `work.py update`, run `work.py check --project
   <repo> --batch <ops.batch> --gh`,
   reconcile Tester handoffs as in **Resume**, and report queued or blocked work.
-- Without a check timer, see merges and head changes through the
+- Detect merges and head changes through the
   `pr_wait.py` waits that **Merge** and **Coordinate** start. Keep one per
   open pull request you wait on, and start it again after it returns.
   Never poll `gh` in a loop of your own.
-- When a task starts or resumes, also arm one background status watcher
-  on its machine. Use the current bundle's monitoring scripts and the
-  task's saved journal path. For a remote task use
-  `remote.py <machine> --project <repo> --`. Use the project's `ops.stall_minutes`.
+- From the current installation on the foreman machine, start one background wait per project.
+  In Codex wrap the command in `codex_timer.py alert -- <command>` to wake the conversation.
 
   ```bash
-  python3 <bundle>/scripts/status.py watch --file <task folder>/status.jsonl --stall <minutes>
+  python3 <skill>/scripts/status.py watch --project <repo>
   ```
 
-  The watcher returns as soon as a step requests input, writes a stop
-  report (reason `reported`, with the report in `done`), reports a block,
-  loses a reviewer, reaches a handoff (`verify-ready`, `sent-back`,
-  `merge-ready` in the table below), or reaches its deadline without an
-  update. In Codex, start the watcher through `codex_timer.py alert --
-  <watch command>` so its return starts a turn (terminals/codex.md). Handle a
-  `reported` alert like the `report` event in the table below. It prints
-  every alert due at that moment, one JSON line each. For each alert, tell
-  the person which step and actor need attention,
-  how long it has been since the last update, and what the evidence shows.
-  Include any recovery already in progress. Record this update as a
-  `status-report` as described in **Reporting**. Rearm with
-  `--ignore-alert <alert_id>` for every alert already handled on that task.
-  Repeat the option for several IDs. Cancel the watcher at task cleanup.
-  A watcher error calls for reconciling the journal and the machine.
+  The watch follows active items as their machine and task folder appear in
+  the work record. It pushes the current monitoring bundle to remote machines.
+  Keep the lead's saved bundle for the lead. For a separate role journal
+  outside those runs, use `status.py watch --file <journal> --stall <minutes>`
+  on its machine and `status.py ack --file <journal> --alert <id>` there.
+  After-merge Tester handoffs use the periodic review above.
+- Read every JSON line returned. A `project-check` requests the periodic
+  review. For `watch-error`, report the affected machine and reconcile its
+  journal and access before retrying. These two events need no ACK.
+  For a task alert, tell the person the step, actor, elapsed time, evidence
+  and any recovery. Handle `reported` like a report, and handle each handoff
+  in the table separately. Record the update as a `status-report` under
+  **Reporting**. Only after handling an alert, acknowledge it while the
+  task is still active. Use the task and machine in the alert.
+
+  ```bash
+  python3 <skill>/scripts/status.py ack --project <repo> --task <task> --machine <machine> --alert <alert_id>
+  ```
+
+  Repeat `--alert` only for handled IDs on that task. Reconcile any failed
+  ACK. Rearm the project wait after every return. Unacknowledged actionable
+  alerts can return again. Check current state before repeating an action.
 - Attribute a role failure to the stage, step, role, profile and harness
   recorded by its launch. Read the linked evidence if more detail is
   needed. For a usage limit, quote only the recorded reset time, including
@@ -489,7 +498,7 @@ value.
 | stalled | The task watcher returns a stall alert for its last recorded step update | Check the named step and role. Inspect its evidence before deciding whether it can continue |
 | exited | the backend no longer lists the agent and its task row is active | Renames the tab with the `exited` label and tells the person; with their yes, starts it again as "Resume" says |
 | merged | `gh` shows the pull request merged, or its `pr_wait.py` wait returns `merged` | First run `log.py compare merge-gate --project <repo> --task <task> --head <merged head>`. Exit 1 means no passing `merge-gate` event names that head: unless the person merged a high task, the merge did not pass the gate, so tell the person first. Then do the cleanup, in every case |
-| all-ready | every task is at a stop point and no agent works | Print the work overview once, then check less often: one-shot checks, the first after `ops.backoff.first_hours`, each next `ops.backoff.factor` times as far; back to the timer when work moves |
+| all-ready | every task is at a stop point and no agent works | Print the work overview once, then check less often: one-shot checks, the first after `ops.backoff.first_hours`, each next `ops.backoff.factor` times as far; resume normal checks when work moves |
 
 ### Talk with the agents
 

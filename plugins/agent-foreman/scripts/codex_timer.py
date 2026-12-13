@@ -20,7 +20,7 @@ starts nothing. The state is <state>/foreman/codex/timer-<thread>.json:
 `pid`, `pending` (the untaken tag), `taken`, `error`, `stopped`. Stop a timer
 early with `kill <pid>`.
 
-`alert` starts COMMAND in the background, such as a task's `status.py
+`alert` starts COMMAND in the background, such as a project's `status.py
 watch`, and when it exits queues its output into the conversation as a
 "Watch alert:" message, so an alert starts a turn at once rather than at the
 next check. It prints the background process's pid.
@@ -130,11 +130,31 @@ class Timer:
 ALERT = "Watch alert: act on it as the agent-foreman skill's **Watch** says, then arm the watch again."
 
 
+def watch_output(output):
+    """Keep ACK coordinates intact when the watch exceeds the queue message budget."""
+    if len(output) <= 4000:
+        return output
+    lines = []
+    try:
+        for line in output.splitlines():
+            alert = json.loads(line)
+            if not isinstance(alert, dict) or "reason" not in alert:
+                return output[-4000:]
+            keys = ("project", "task", "machine", "alert_id", "reason", "step", "actor")
+            brief = json.dumps({k: alert[k] for k in keys if k in alert}, ensure_ascii=False)
+            if len(brief) + sum(len(s) + 1 for s in lines) > 3890:
+                break
+            lines.append(brief)
+    except ValueError:
+        return output[-4000:]
+    return "\n".join(lines + ["Inspect the journal before ACK. Rearm for remaining alerts."])
+
+
 def relay(thread, command, env=None):
     """Run `command`; when it exits, queue what it printed. Returns the queue's exit code."""
     try:
         done = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, text=True, env=env)
-        output = (done.stdout.strip() or done.stderr.strip())[-4000:]
+        output = watch_output(done.stdout.strip() or done.stderr.strip())
         text = output if done.returncode == 0 else f"{command[0]} exited {done.returncode}: {output}"
     except OSError as error:
         text = f"cannot run {command[0]}: {error}"

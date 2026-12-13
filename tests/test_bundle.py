@@ -47,6 +47,13 @@ class Bundle(unittest.TestCase):
         h3, _, _, _ = bundle.build("o/r", [])
         self.assertNotEqual(h1, h3)
 
+    def test_project_watch_requires_the_foreman_installation(self):
+        digest, files, _, _ = bundle.build("o/r", [])
+        folder, _ = bundle.write_local(digest, files)
+        result = run("status.py", "watch", "--project", "o/r", cwd=os.path.join(folder, "scripts"))
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("foreman installation", result.stderr)
+
     def test_every_script_starts_from_the_bundle(self):
         h, files, _, _ = bundle.build("o/r", [])
         path, _ = bundle.write_local(h, files)

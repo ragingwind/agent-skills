@@ -101,7 +101,7 @@ class Timing:
         self.live = {}
         self.passed = {}  # check step -> the commit its last run passed, if any
         self.checks_ok = {}  # check step -> whether its last end passed
-        self.merge_ready = None  # the handoff to the merge, while nothing reopens the task
+        self.end_alert = None  # a finished step can still need a report or merge
         self.history = []
         self.revision = 0
         self.updated = None
@@ -196,8 +196,8 @@ class Timing:
                           and s.state in ("pending", "waiting") and s.started is None
                           and not (phase == "check" and self.steps.get(s.step, {}).get("phase") == "check")]:
                 self.close(other, at, "superseded")
-        if event == "start" and phase == "work":
-            self.merge_ready = None
+        if event == "stop" or (event in ("start", "end") and phase == "work"):
+            self.end_alert = None
         if event == "end":
             self.close(step, at, "finished")
             target = row.get("to")
@@ -207,17 +207,21 @@ class Timing:
             if isinstance(target, str) and target and target != "stop":
                 opened = self.open_step(target, round_number, at)
                 if phase == "check" and self.steps.get(target, {}).get("phase") == "work":
-                    self.merge_ready = None
+                    self.end_alert = None
                     self.handoff(opened, at, "sent-back", sent_by=name)
             elif target == "stop" and phase == "work":
                 head = row.get("head")
+                if not any(settings["phase"] == "check" for settings in self.steps.values()):
+                    self.end_alert = (step, {"revision": self.revision, "at": at, "reason": "reported",
+                                             "done": str(row.get("done") or ""), "evidence": "status.jsonl"})
                 for successor, settings in self.steps.items():
                     # A check that passed at the commit handed on keeps its verdict.
                     if settings["phase"] == "check" and not (head and self.passed.get(successor) == head):
                         self.handoff(self.open_step(successor, round_number, at), at, "verify-ready")
             if (phase == "check" and target == "stop" and self.checks_ok and all(self.checks_ok.values())
                     and not any(self.steps.get(s, {}).get("phase") == "check" for s in self.live)):
-                self.merge_ready = {"revision": self.revision, "at": at, "step": step}
+                self.end_alert = (step, {"revision": self.revision, "at": at, "reason": "merge-ready",
+                                         "evidence": "status.jsonl"})
         elif blocked:
             self.block(step, at, {"reason": "blocked", "evidence": "status.jsonl"}, preserve=True)
         elif event == "stop":
@@ -313,25 +317,21 @@ class Timing:
 
     def attention(self, stall_seconds, now, ignore=()):
         pending = []
+
+        def add(step, problem):
+            # A single work end can open several checks at the same revision.
+            identifier = f"{problem['revision']}:{problem['reason']}:{step.step}"
+            if identifier not in ignore:
+                fields = {k: v for k, v in problem.items() if k not in ("at", "revision")}
+                pending.append((problem["at"], {"alert_id": identifier, **step.report(now), **fields}))
+
         for step in self.live.values():
             if step.problem:
-                due = step.problem["at"]
-                problem = {key: value for key, value in step.problem.items() if key not in ("at", "revision")}
-                revision = step.problem["revision"]
+                add(step, step.problem)
             elif step.state in ("running", "pending"):
-                problem, due = {"reason": "stalled"}, step.updated + stall_seconds
-                revision = step.revision
-            else:
-                continue
-            identifier = f"{revision}:{problem['reason']}"
-            if identifier not in ignore:
-                pending.append((due, {"alert_id": identifier, **step.report(now), **problem}))
-        if self.merge_ready and not self.cancelled:
-            ready = self.merge_ready
-            identifier = f"{ready['revision']}:merge-ready"
-            if identifier not in ignore:
-                pending.append((ready["at"], {"alert_id": identifier, **ready["step"].report(now),
-                                              "reason": "merge-ready", "evidence": "status.jsonl"}))
+                add(step, {"revision": step.revision, "reason": "stalled", "at": step.updated + stall_seconds})
+        if self.end_alert and not self.cancelled:
+            add(*self.end_alert)
         return sorted(pending, key=lambda item: item[0])
 
     def report(self, now, stall_seconds):

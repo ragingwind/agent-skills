@@ -88,6 +88,41 @@ class JournalEvents(unittest.TestCase):
         rearmed = self.watcher(0.01, *[arg for a in alerts for arg in ("--ignore-alert", a["alert_id"])])
         self.assertFalse(select.select([rearmed.stdout], [], [], 1)[0], "repeated a handled alert")
 
+    def test_ack_persists_per_step_and_only_for_the_same_journal(self):
+        loop = {"work": [{"id": "publish", "stage": "finalize", "actor": "lead"}],
+                "check": [{"id": name, "stage": "test", "actor": name} for name in ("qa", "redteam")]}
+        self.path.with_name("loop.json").write_text(json.dumps(loop))
+        end = {"time": stamp(time.time()), "event": "end", "step": "publish", "to": "stop"}
+        events.append(self.path, end)
+
+        def pending():
+            watch = self.watcher(30)
+            self.assertEqual(watch.wait(timeout=3), 0)
+            return {a["step"]: a["alert_id"] for a in map(json.loads, watch.stdout.read().splitlines())}
+
+        def ack(*ids):
+            return run("status.py", "ack", "--file", str(self.path), *[arg for i in ids for arg in ("--alert", i)])
+
+        first = pending()
+        self.assertEqual(set(first), {"qa", "redteam"})
+        self.assertEqual(ack().returncode, 2)
+        self.assertNotEqual(ack(first["qa"], "bad-id").returncode, 0)
+        self.assertNotEqual(ack(first["qa"] + "-unknown").returncode, 0)
+        self.assertEqual(pending(), first)
+        self.assertEqual(ack(first["qa"]).returncode, 0)
+        self.assertEqual(pending(), {"redteam": first["redteam"]})
+        # An action can resolve the alert before its acknowledgement arrives.
+        events.append(self.path, {"time": stamp(time.time()), "event": "start", "step": "redteam"})
+        self.assertEqual(ack(*first.values()).returncode, 0)
+        rearmed = self.watcher(30)
+        self.assertFalse(select.select([rearmed.stdout], [], [], 0.5)[0])
+        self.stop(rearmed)
+        self.assertEqual({p.name for p in self.path.parent.iterdir()}, {"status.jsonl", "loop.json"})
+        self.path.rename(self.path.with_suffix(".old"))
+        events.append(self.path, end)
+        self.assertNotEqual(ack(first["qa"]).returncode, 0)
+        self.assertEqual(set(pending()), {"qa", "redteam"})
+
     def test_status_watcher_skips_obsolete_failure_on_attach_and_cleans_up_on_exit(self):
         review = {"time": stamp(time.time()), "step": "review"}
         events.append(self.path, {**review, "event": "start", "stage": "review", "actor": "pair"})

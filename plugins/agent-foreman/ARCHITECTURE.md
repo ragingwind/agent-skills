@@ -633,7 +633,14 @@ Pass conditions are code, not prose (`scripts/gate.py`).
 - **Order**: `work.py` orders ready items by priority milestone (a
   prerequisite takes the priority of the work it unblocks), then by the
   length of the chain of remaining work each heads, then by record order.
-- **Immediate alerts**: `status.py watch` follows the task journal on the
+- **Immediate alerts**: `status.py watch --project` runs on the foreman's
+  machine. It refreshes active locations every three seconds, sharing a
+  current bundle per remote machine. It returns on the first ready batch,
+  on repeated failure, or at the project review deadline. The foreman
+  acknowledges handled task alerts with `status.py ack` before rearming.
+  Private journal sidecars store IDs by generation, revision, reason and
+  step. A pending check for one role survives an ACK for another.
+  `status.py watch --file` follows the task journal on the
   machine that writes it. It waits for a recorded block or input request,
   a stop report, a failed role launch, or an active step's
   `ops.stall_minutes` deadline. A stop report alerts once, at once, on

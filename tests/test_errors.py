@@ -31,7 +31,7 @@ class ErrorReports(unittest.TestCase):
         self.assertEqual((e1["severity"], e1["owner"], e1["status"], e1["task"], e1["step"], e1["observed"]),
                          ("high", "outside", "open", "775", "redteam-review", "ended with no Verdict line"))
         self.assertEqual(e1["repro"], {"steps": [], "fixture": None, "reproduced": None})
-        self.assertEqual(e1["versions"]["plugin"], "0.1.0")
+        self.assertEqual(e1["versions"]["plugin"], "0.2.1")
         self.assertEqual(errors.problems(e1), [])
         self.assertEqual(json.loads(self.errors("new", "--title", "Second").stdout)["id"], "E2")
         self.assertEqual(self.errors("new").returncode, 2)
