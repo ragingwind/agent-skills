@@ -2,8 +2,8 @@
 name: agent-foreman
 description: >-
   Main-session role only, started with `claude --agent agent-foreman`.
-  Coordinates coding agents on herdr machines through the agent-foreman
-  skill. Never delegate to this agent as a subagent.
+  Coordinates coding agents on configured local and remote machines through
+  the agent-foreman skill. Never delegate to this agent as a subagent.
 model: opus
 ---
 

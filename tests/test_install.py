@@ -307,3 +307,9 @@ class TestInstall(unittest.TestCase):
                 patch.object(installer.shutil, "which", side_effect=lambda name: name if name == "codex" else None):
             self.assertIn("Git is required", self.run_installer("--harness", "codex", status=1))
         self.assertEqual(list(self.home.iterdir()), [])
+
+    def test_plugin_manifest_versions_match(self):
+        plugin = Path(ROOT) / "plugins" / "agent-foreman"
+        claude_manifest = json.loads((plugin / ".claude-plugin" / "plugin.json").read_text())
+        antigravity_manifest = json.loads((plugin / "antigravity" / "plugin.json").read_text())
+        self.assertEqual(antigravity_manifest["version"], claude_manifest["version"])
