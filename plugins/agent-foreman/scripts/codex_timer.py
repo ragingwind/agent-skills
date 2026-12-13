@@ -38,15 +38,11 @@ import sys
 import time
 
 from adapters import codex
+from common import state_dir, utc_now as now, write_json
 import config
-from config import state_dir, write_json
 
 CHECK = ("Check timer: run the periodic check in the agent-foreman skill's **Watch** for each project with "
          "active work, act on what it shows, and report only what changed or waits on the person.")
-
-
-def now():
-    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def paths(thread):

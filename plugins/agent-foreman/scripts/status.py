@@ -69,7 +69,7 @@ import subprocess
 import sys
 import time
 
-from config import LOCAL, NAME, REPO, read_json, write_json
+from common import LOCAL, NAME, REPO, read_json, utc_now, write_json
 from events import append, cleanup_on_signal, entries, listeners, private, watch
 from timing import Timing, parse_time, workflow_steps
 
@@ -231,7 +231,7 @@ def show_stage(label, stage, round_number, status_path):
 
 
 def now_iso():
-    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    return utc_now()
 
 
 def summarize(lines, stall_minutes, now=None, task_loop=None, task=""):

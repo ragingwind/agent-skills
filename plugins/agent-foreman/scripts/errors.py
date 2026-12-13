@@ -67,7 +67,7 @@ import subprocess
 import sys
 import tempfile
 
-from config import LOCAL, REPO, SKILL_DIR, log_path, project_dir
+from common import LOCAL, REPO, SKILL_DIR, log_path, project_dir, utc_now as now
 
 SEVERITIES = ["high", "medium", "low"]
 OWNERS = ["foreman", "project", "outside"]
@@ -88,10 +88,6 @@ def folder(repo):
 
 def path_of(repo, rid):
     return os.path.join(folder(repo), f"{rid}.json")
-
-
-def now():
-    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def plugin_versions():

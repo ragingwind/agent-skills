@@ -75,7 +75,7 @@ import subprocess
 import sys
 from uuid import uuid4
 
-from config import NAME, REPO, project_dir, read_json, work_path, write_json
+from common import NAME, REPO, project_dir, read_json, work_path, write_json
 from score import DEFERRABLE
 
 KINDS = ("issue", "chore")
@@ -462,7 +462,6 @@ def promoted_defer(repo, base):
 
 def promotions(doc):
     """Each promotion item's children and what they left to it (module docstring)."""
-    from config import project_dir
     out = {}
     for item in doc["items"]:
         if "promotes" not in item:

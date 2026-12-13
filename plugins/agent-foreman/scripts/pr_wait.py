@@ -17,13 +17,9 @@ import subprocess
 import sys
 import time
 
-from config import REPO
+from common import REPO, utc_now as now
 
 FIELDS = "{state: .state, merged: .merged, head: .head.sha, merged_at: .merged_at, closed_at: .closed_at}"
-
-
-def now():
-    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
 
 def read(repo, pr):

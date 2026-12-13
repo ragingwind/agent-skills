@@ -44,7 +44,7 @@ import subprocess
 import sys
 
 from adapters.codex import native_id
-from config import state_dir, write_json
+from common import state_dir, utc_now as now, write_json
 
 RECORDS = re.compile(r"(?:work\.json|ledger\.md|issue-graph\.json)(?!\.migrated)")
 
@@ -88,10 +88,6 @@ def register(name, entry):
         os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "a", encoding="utf-8") as f:
         f.write(json.dumps(entry, ensure_ascii=False) + "\n")
-
-
-def now():
-    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def codex_record_path(cwd):

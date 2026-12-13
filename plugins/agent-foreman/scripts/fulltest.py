@@ -42,7 +42,7 @@ import sys
 import time
 
 from clone import INSTRUCTIONS
-from config import cache_dir, write_json
+from common import cache_dir, utc_now as _utc_now, write_json
 
 EXIT_LOW_DISK = 75
 QA_RESULTS = "full-tests"
@@ -157,8 +157,7 @@ def check_worktree(scope):
 
 
 def utc_now():
-    from datetime import datetime, timezone
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+    return _utc_now(microsecond=True)
 
 
 def run_qa(command, min_free_gb, *, reuse_only=False):
@@ -241,7 +240,7 @@ def machine_lock(path):
         lock.truncate()
         lock.write(json.dumps({"pid": os.getpid(), "cwd": os.getcwd(),
                                "task": os.environ.get("AF_TASK") or os.environ.get("AF_TASK_DIR") or "",
-                               "since": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}))
+                               "since": _utc_now()}))
         lock.flush()
         yield
 

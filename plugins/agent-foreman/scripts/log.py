@@ -34,19 +34,19 @@ import os
 import sys
 import time
 
-from config import REPO, log_path
+from common import REPO, log_path, utc_now
 from timing import delta, parse_time
 
 
 def add(repo, event, task="", text="", data=None):
-    row = {"time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "event": event, "task": task,
+    row = {"time": utc_now(), "event": event, "task": task,
            "text": text, "data": data or {}}
     path = log_path(repo)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "a", encoding="utf-8") as f:
         if event == "status-report":
             fcntl.flock(f, fcntl.LOCK_EX)
-            row["time"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+            row["time"] = utc_now()
             previous = tail(repo, 1, event="status-report")
             last = previous[-1].get("time") if previous else None
             row["data"] = {**(data if isinstance(data, dict) else {}), "previous_at": last,

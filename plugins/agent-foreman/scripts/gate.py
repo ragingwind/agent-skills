@@ -116,6 +116,8 @@ import sys
 import tempfile
 import time
 
+from common import utc_now, write_json
+
 EXIT_GATE_FAILED = 6
 TEST_PATHS = ["**/tests/**", "**/test/**", "**/__tests__/**", "**/*_test.*", "**/test_*.*", "**/*.test.*",
               "**/*.spec.*", "**/spec/**"]
@@ -1372,8 +1374,7 @@ def template(task_loop, loop_sha=None, pr=None):
 
 
 def append_gate_run(task_dir, report, before_ready, skip=(), sha_checked=False, before_qa=False):
-    import datetime
-    row = {"time": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    row = {"time": utc_now(),
            "head": report["head"], "before_ready": before_ready or before_qa, "pass": report["pass"],
            "blocked": report["blocked"],
            "warned": [r["check"] for r in report["checks"] if not r["ok"] and r["severity"] == "warn"],
@@ -1475,7 +1476,6 @@ def main(argv):
     pr = fetch(gate["repo"], gate["pr"], comments)
     report = evaluate(pr, gate, cwd, skip, task_dir, args.before_ready, args.before_qa)
     if args.before_qa and report["pass"]:
-        from config import write_json
         from fulltest import QA_RESULTS
         scope = qa_test_scope(pr, replay, gate)
         try:

@@ -11,6 +11,7 @@ import os
 import sys
 import time
 
+from common import utc_now
 from events import append
 from timing import parse_time
 
@@ -21,7 +22,7 @@ EVENTS = {"post": "heartbeat", "stop": "turn-end", "start": "session-start",
 
 
 def line(event, data):
-    entry = {"time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "event": event,
+    entry = {"time": utc_now(), "event": event,
              "agent": os.environ.get("AF_AGENT", ""), "tool": data.get("tool_name")}
     for key in ("session_id", "turn_id"):
         if isinstance(data.get(key), str):

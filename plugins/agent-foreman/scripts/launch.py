@@ -289,8 +289,8 @@ def head_commit():
 
 def now_iso():
     """UTC time to the microsecond, so two runs in one second still sort."""
-    import datetime
-    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+    from common import utc_now
+    return utc_now(microsecond=True)
 
 
 def meta_path(out):
