@@ -330,85 +330,7 @@ merge, cleanup. Each is a section below.
 
 ### Sequence issues from a work guide
 
-All work runs through the work record, one per project. A single request
-is one item; a guide, several issues or named milestones are many. For a
-guide, read it and the matching GitHub issues first. Take the remaining
-issue set from that scope and use the guide to identify each issue's
-milestone. Add each issue with `--from-issue`: it links the items its
-"Depends on" lines name. Its `from_issue` output lists what it could not
-link. Add a `missing` prerequisite as an item (blocked, with evidence, when
-it is outside the requested scope) and `link` it; settle `external` and
-`unread` lines with the person or the guide. Add the guide's own order with
-`link`. Use the guide's completion criteria and the
-issue's scope in each brief. Resolve conflicting requirements before
-starting the affected issue.
-
-Pass the guide with `--guide` and the priority milestones in the requested
-order with `--priority` (repeat it) on the first `add`. The order items were
-added breaks ties within a milestone. Prerequisites inherit the highest
-milestone priority they unblock. Priority only ranks eligible items, so
-dependencies still go first.
-
-```bash
-python3 <skill>/scripts/work.py add --project <repo> --id 42 --kind issue --from-issue \
-  --milestone 'M5 Observability and Monitoring' --guide docs/work-guide.md \
-  --priority 'M5 Observability and Monitoring' --priority 'M7 External channels'
-python3 <skill>/scripts/work.py add --project <repo> --id 57 --kind issue \
-  --milestone 'M7 External channels' --from-issue
-python3 <skill>/scripts/work.py read --project <repo> --batch <ops.batch or none>
-python3 <skill>/scripts/work.py claim --project <repo> --owner <foreman-session> \
-  --batch <ops.batch or none> [--id <item>]
-python3 <skill>/scripts/work.py update --project <repo> --id 42 --claim-id <claim ID> \
-  --data '{"machine": "<machine>", "clone": "<clone>", "task_folder": "<task folder>", "base": "main"}'
-python3 <skill>/scripts/work.py record --project <repo> --id 42 --claim-id <claim ID> \
-  --state done --evidence '<merged PR URL and verified base, or guide acceptance link>'
-python3 <skill>/scripts/work.py link --project <repo> --id 57 --depends-on 42 \
-  --evidence '<ruling, PR or file overlap that orders them>'
-```
-
-`read` shows the projected remaining order, the active, verifying, ready
-and waiting items, and the claims. `claim` stores the next eligible item as
-active and returns it as `claimed`; `--id` claims a named ready item. Pass
-the project's `ops.batch` as `--batch` (`none` for `null`): `claim` takes
-items until that many are active, and `next` is empty when the batch is
-full. Claim again for each further lead, and start a lead only for a claimed
-item. Use a stable identifier for your Foreman session as `--owner`. On
-resume, take over your earlier session's claims with `claim --owner
-<your-session> --reclaim <prior-claim-id>`. A lead that started outside a
-claim enters the record with `work.py adopt --id <item> --owner
-<your-session> --evidence '<what started it>'`.
-
-Change the record only through `work.py`. `link` refuses an item outside
-the record and an edge that makes a cycle, and leaves the file unchanged.
-An edge that already exists is left as it is. When **Place** finds that a
-claimed item must wait for a running one, release the claim and add the
-edge in one command: `record --id 57 --claim-id <its claim ID> --state
-pending --depends-on 42 --evidence '<the overlap>'`.
-
-Send the lead the work guide reference, when there is one, and the
-applicable requirements in its task brief. Run each item through Register,
-Triage, Launch, Watch and its configured verification and handoff. Record
-`done` after verifying merge to the intended base or another completion
-rule in the guide, with evidence. For a merge, **Cleanup** records it. With
-after-merge QA, record `verifying` at the merge and `done` after the
-Tester's passing result; dependents wait until then. A failed staging
-result keeps the item `verifying` and its dependents waiting; add the
-issue the Tester opens with `work.py add --from-issue` and `link` the item
-to it. A draft, a ready PR, an
-unmerged closed PR or an issue closure alone leaves prerequisites
-unresolved. Record `blocked` only when the task has stood down and include
-what must change. Return it to `pending` when the blocker is cleared. Keep
-claiming and completing items without a new request until the record is
-`complete` or a real blocker prevents progress. Report each blocker with its
-issue or PR link and continue on its resolution.
-
-Example request:
-
-```text
-Follow our work guide. Prioritize issues aligned with M5 Observability and Monitoring
-and M7 External channels. Build the dependency graph for everything remaining in
-scope, then assign and finish eligible issues.
-```
+Read `manage/work-guide.md` when the person gives a work guide or asks to sequence issues.
 
 ### Register
 
@@ -443,82 +365,7 @@ lead, and the foreman merges.
 
 ### Triage
 
-Before starting the lead, read the issue, its GitHub labels and expected
-scope. Use the project's `difficulty.importance_labels` and
-`difficulty.approval_labels`. Critical or high importance, an approval
-label, or high-impact work such as critical infrastructure or a database
-change requires a pane and the person's plan approval. A task that scores
-high also uses a pane. Use `--approval-reason` for risks the labels and
-path patterns miss. Use `--plan-check` when the person only wants to approve
-the plan. This opens a pane and adds the checkpoint while preserving the
-measured difficulty and the project's merge policy. Use prompt
-mode for other work when the launch settings permit unattended operations.
-Delegate it through
-pull request creation and the ready handoff. Resolve a failed issue lookup
-before classifying it. Every issue item is triaged; a chore item has no
-issue and skips triage (Brief passes `--chore`).
-
-```bash
-python3 <skill>/scripts/score.py estimate --project <repo> --issue <N> \
-  [--paths <comma-separated paths>] [--lines <estimate>] [--files <estimate>] \
-  [--bug] [--plan-check] [--approval-reason <reason>] [--complex] [--qa-timing <route>] [--qa-reason <reason>] \
-  [--kind <kind>]
-```
-
-The output names the repository and issue. `loop.py render --triage`
-refuses a file written for another issue or repository, and a file from
-before this binding: run the estimate again for that issue.
-Save the JSON as `triage.json` in the task folder and log a `triage` event
-for every task with its importance, difficulty, matching labels, mode and
-reason. When no priority label matches, record `normal`. Large estimates and `--complex` enable the
-`implementation-graph` step under `plan`. Use `--complex` when work needs an
-explicit dependency order even if the estimated diff is small.
-Mark the task **trivial** only for docs or text only, a typo, or a rename
-that changes no behavior: a trivial task skips the scenario steps.
-Pass `--kind` for each kind of change the task makes (`score.py checks
---help` lists them; for example `ui` and `api-contract`). The triage records
-the kinds, and the estimate prints `checks`: the check stages those kinds
-need at the difficulty. Show the person the kinds, the difficulty and the
-checks, and start the task once they confirm. The red team runs only when
-the checks name `deep-review`, with its focus; QA only when they name
-`user-scenario`, recording what each step shows of its evidence. Put the
-other stages the checks name (such as `contract-check` or
-`migration-check`) in task.md's done-when for the Lead. A task into an epic
-branch leaves the stages its epic defers to the promotion: `loop.json` lists
-them under `deferred`, and its loop and gate leave them out, so do not
-`--skip` them. QA reports every
-scenario step as passing and, for `screen` evidence, saves a screenshot of
-each step; the merge gate's `verdict:qa` check refuses an answer without
-them. Never tell QA to skip or reuse scenario steps: the gate counts only
-steps QA ran and reported in that answer.
-
-Before briefing the Lead, choose the Builder roles and Tester route.
-For a project with `ops.qa` settings, load `agent-foreman:assign-tester`
-with the Skill tool in Claude Code or `$assign-tester` in Codex. Follow
-**Choose the route**. The saved loop's `qa` entry gives the
-timing, reason and Tester profiles. Tell both teams which evidence they
-must supply. Recheck the route whenever planning or the diff raises risk.
-
-When build ends ("Evidence at every step"), and again when the pull request
-exists, measure the real change in the lead's clone, on its machine:
-
-```bash
-python3 <skill>/scripts/remote.py <machine> --project <repo> --cwd <lead's clone> -- \
-  python3 <bundle>/scripts/score.py diff --cwd <lead's clone> --base origin/<base> --previous <difficulty>
-```
-
-(`local`: run the `score.py` part there directly.) When the difficulty rises
-or the change expands beyond a trivial edit, write `loop.json`,
-`gate.json` and the brief's loop again (Brief) with the new difficulty and the
-same `--lead`, keep the checks you added, record the new gate hash, and tell
-the lead to read the brief's loop again. For a newly requested plan pause,
-let the prompt run end, re-estimate with `--plan-check`, and use the measured
-difficulty in the new brief. For newly discovered high risk, record the risk
-with `--approval-reason` and rebrief at high. Continue in a pane in the same clone. Send it
-back to plan for the person's approval before it resumes implementation.
-If planning only uncovers a need for a graph, re-run the estimate with
-`--complex` and keep the same approval route unless the risk also changed.
-Rebrief the lead and start a new plan round with the updated loop.
+Read `manage/triage.md` before you triage a task.
 
 ### Place
 
@@ -541,56 +388,7 @@ Rebrief the lead and start a new plan round with the updated loop.
 
 ### Brief
 
-Write the files in the task folder on the lead's machine. For a remote
-machine, follow the CLI guide's brief delivery procedure.
-
-- `task.md` from "Register".
-- `loop.json`: `loop.py render --project <repo> --task <task> --difficulty
-  <d> --machine <machine> --base <base> --lead <profile> --triage
-  <triage.json> [--trivial] --json`. A chore has no issue to triage: pass
-  `--chore` instead of `--triage`. Without either, `render --json` refuses.
-  The task's whole loop, the lead's profile and each role's prompt and
-  profiles: `status.py note`, `loop.py prompt` and the gate read it, so the
-  task keeps the settings it started with.
-- `gate.json`: `gate.py template --loop <loop.json>`. It holds the steps the
-  lead must end, the verdicts required by roles in the task's
-  work and check steps, the task's saved profile-sharing policy, the
-  project's own checks (`gate` in its settings), and the hash of
-  `loop.json`. Add a `command` check for what must pass that the gate
-  does not know, and an `allow` on `tests-weakened` only for what the task
-  asks. Then `gate.py hash <gate.json>`: the hash goes in the item's `run`
-  (`work.py update --data '{"gate_hash": "<hash>"}'`), and
-  every gate run of yours passes it with `--sha`. The lead can write in its
-  task folder; the hash is how a changed gate or loop file is caught.
-- `brief.md`, in this order:
-  1. The removal rule: "Run commands from outside any directory you remove;
-     a refused removal is reported, never retried or worked around."
-  2. The task: "Read `<task folder>/task.md`.", the base branch, the
-     importance and difficulty with their reasons, launch mode, graph
-     requirement, and trivial or not.
-  3. `repo`, `task` and the task folder, as `clone.py` and `status.py` take
-     them.
-  4. "Follow `<bundle>/loop.md`." (absolute path)
-  5. The loop: `loop.py render` with the same arguments, without `--json`,
-     as printed.
-  6. The gate: "In finalize, run `<bundle>/scripts/gate.py run <task
-     folder>/gate.json --pr <N> --cwd <your clone> --task-dir <task folder>
-     --before-ready`." Use `--before-qa` for a task that saved
-     `"tests_full_mode": "qa-replay"`.
-  7. "This brief confirms the whole loop."
-
-For a rebrief, keep the base and bundle path from the old brief. The
-renderer keeps the approved workflow but not the trivial mark: pass
-`--trivial` again only when the revised diff still changes no behavior.
-A task that lost the mark cannot get it back.
-Pass `--from-task <old loop.json>` to both render commands. Use a
-temporary copy of the old snapshot until both succeed, so a newly enabled
-step uses the approved instructions captured when the task started. The
-saved triage follows the task. Pass `--triage <triage.json>` when updating
-the decision; an older `triage.json` with no repository is refused, so
-estimate the issue again. Preserve any task-specific checks when replacing the gate and
-record its new hash. If the old snapshot has no saved `workflow`, rebrief
-it with the release and settings that started the task.
+Read `manage/brief.md` before you write a task's brief.
 
 ### Launch
 
@@ -723,225 +521,19 @@ value.
 
 ### Verification session
 
-On `REPORT: ready`, check the claim first. Run the command in "Merge gate"
-with the flag the lead used:
-
-- With `tests_full_mode: qa-replay` in `loop.json`, the report gives a draft
-  PR and a checked head. Run `--before-qa` and use the head and base in the
-  request it writes to `<task folder>/full-tests/request.json`. If the report
-  and request name different heads, reconcile the draft and confirm the
-  current head before starting QA. Run only one QA attempt at a time for
-  the task. Use the generated full-test command, which records QA's run
-  under the machine's full-test lock.
-  With a saved `qa.timing: before-merge` route, start QA while CI runs.
-  The ready and merge gates still require passing CI.
-- For other tasks, run `--before-ready`.
-
-When the gate blocks, send the lead what it lists. When it passes and the task's
-`loop.json` has no check steps, proceed to the merge gate. Otherwise read the free disk of
-the task's machine (`status.py read`, `disk`). When it is `low`, free space
-first, as for a `low` machine in "Watch", and start the roles after it is
-above the floor. Start the steps in the task's `check` list in parallel. Use each entry's `stage` for `<stage>` and its `id` for `<step>`
-when recording status. By default both steps belong to the `test` stage.
-A role that runs on another machine records there: check its end in the
-task folder on the machine it runs on, not only in this machine's
-`status.py read`.
-For a PR tested on Preview, load `assign-tester` and follow **Test a pull
-request** before starting the Tester. For `qa.timing: after-merge`, the saved
-check steps contain only the pre-merge review roles. The Tester starts from
-the staging handoff.
-
-1. A clone at the lead's head, whose agent-instruction files come from the
-   base: `clone.py make --project <repo> --task <task> --agent <role>-1
-   --from <lead's clone> --ref <head SHA> --fresh --no-push --machine
-   <machine> --instructions-from <base SHA>`. The base SHA is GitHub's: `gh
-   pr view <N> --repo <repo> --json baseRefOid -q .baseRefOid`. So a change
-   the lead made to `.claude/`, `CLAUDE.md` or `AGENTS.md` cannot steer the
-   red team and QA. The gate's `tests-weakened` check names such a change.
-2. In that clone (`remote.py <machine> --project <repo> --cwd <clone> --` for a remote):
-   `python3 <bundle>/scripts/loop.py prompt --step <step> --task-dir <task
-   folder>`. It writes the filled prompt into `reviews/` and prints the launch
-   commands in the saved profile order. Use an enabled lead-profile fallback
-   only when earlier candidates are unavailable. A follow-up Redteam prompt can
-   use verified changes since that agent's previous review. The reviewer
-   checks earlier findings as the saved prompt directs.
-3. `status.py note --file <task folder>/status.jsonl --stage <stage> --step <step> --event
-   start` on the task's machine (`remote.py <machine> --project <repo> -- python3
-   <bundle>/scripts/status.py note ...` for a remote), then run the first
-   command in the clone in
-   the background (`terminals/prompt.md`). Exit 5: the next command. Exit
-   0 with an empty `verdict`: read the answer (`result` in the `out` file
-   named by that launch's summary).
-   When it shows `fulltest.py: not run`, the disk was under the floor: free
-   space and start the role again (below); another profile on the same disk
-   would stop the same way. Otherwise, with no `Verdict` anywhere in it, the
-   agent stopped before its end: run the next command, once per step and
-   round. Otherwise the answer goes to the person ("no verdict" below).
-4. The summary's `verdict` is the outcome, except when QA's `fail` comes
-   only from `mismatch (script)` lines: then the outcome is `script`. Write
-   `status.py note --file <task folder>/status.jsonl --stage <stage> --step <step> --event
-   end --outcome <outcome> --done "<agent>: Verdict <verdict>, <its answer
-   file>"`. The `--done` text is the step's evidence. The command prints the
-   next step after checking the answer ("Evidence at every step").
-5. When `loop.json` has `"post_answers": true`, post the answer on the pull
-   request, on the task's machine: `python3 <bundle>/scripts/loop.py post
-   --step <step> --task-dir <task folder> --pr <N>`. It posts the saved
-   answer whole, once. The merge gate counts the role's verdict only when
-   that comment is there. On exit 1, tell the person what it printed.
-
-Under the default review policy, ask the person about any proposed
-Redteam `should-fix` deferral as described in "Defer a should-fix" in
-`loop.md`. When the person approves, record the decision on the task
-machine. If the deferrals cover all Redteam blockers and the pull request
-head is unchanged, rerun the same Redteam agent on that head using the
-steps above. Use the new verdict as evidence and keep any QA pass at
-that head. Add approved deferrals that Redteam confirms are still open to
-the same follow-up issue the lead uses for the pair.
-
-When a ruling or a pull request defers scope to another issue, link that
-issue to the task at once (`work.py link --id <that issue's item>
---depends-on <task> --evidence '<the ruling or PR>'`) and add the deferred
-item to that issue's body, naming the task's issue or pull request. Until
-then a claim could take the deferred work before the task merges.
-
-When all enabled steps print `stop`, run the merge gate. For
-`tests_full_mode: qa-replay`, first run the hashed gate with `--before-ready`
-after posting QA's answer if required. If CI is still running, wait for the
-checks on that head and rerun the gate. Check the deferred scope:
-`gh pr view <N> --repo <repo> --json body -q .body | work.py followups
---project <repo> --id <task> --file - --gh`, and the same with the task
-folder's `handoff.md`. Exit 1 lists a named issue that does not wait on the
-task, with the `link` command that fixes it, or one whose body does not
-name the deferred item: fix each before going on. Confirm the PR still has the checked
-head with `gh pr view <N> --repo <repo> --json headRefOid,isDraft`, then run
-`gh pr ready <N> --repo <repo>` and check its head again. If the head moved,
-return the PR to draft and repeat the draft handoff for that head.
-
-When a step sends the task back, copy the blocking findings with their evidence to
-`<task folder>/reviews/findings-r<round>.md`. Under the default policy,
-send Redteam `must-fix` findings, `should-fix` findings without approved
-deferrals, and QA failures or mismatches that require another pass. For
-older snapshots and custom checks, follow the saved prompts and outcomes.
-Tell the lead which file to read, which step to return to, and the next
-`--round`. When two checks name different steps, send the earlier one in
-the build session. After the lead is ready again, start only the roles
-whose verdict check remains blocked.
-For a QA `script` return with an unchanged product head, send the Lead to
-Verify (`loop.md`, "When the verification session finds something").
-Rerun independent QA and check the PR head before accepting the result.
-
-A `not run` full test because the disk was under the floor (`fulltest.py:
-not run`) is not QA's finding: free space on the machine and start QA
-again.
-
-These go to the person instead, with the answer's lines: no verdict, an
-`environment` mismatch, any other `not run` test (other than `no full test
-command`), or a failure that also fails on the base. When the person says
-to merge anyway, run the merge gate with `--skip verdict:<role>` for that
-role only and log the person's words. When a lead waits on a must-fix
-that stood at three heads (`reviews/rootcause-<role>-<id>.md`), ask the
-person about it with the root cause, and add their decision to that file as
-a `Person:` line.
+Read `manage/verification.md` when a lead reports ready, and when a check answers.
 
 ### Merge gate
 
-When a review cites an approved deferral, run `log.py compare deferral
---project <repo> --task <task> --file -` with the task machine's
-`reviews/deferred.md` on stdin before accepting the verdict. Exit 1 means
-the file differs from your `deferral` events: write it again from `log.py
-deferred` and tell the person.
-
-Run the gate again, every check included, in the lead's clone on its
-machine:
-
-```bash
-python3 <skill>/scripts/remote.py <machine> --project <repo> --cwd <lead's clone> -- \
-  python3 <bundle>/scripts/gate.py run <task folder>/gate.json --pr <N> --cwd <lead's clone> \
-  --task-dir <task folder> --sha <the gate hash in the work record>
-```
-
-(`local`: run it there directly.) Exit 6 lists what blocks; send it to the
-lead, except in two cases. `gate-file` or `loop-file` blocked means the lead
-changed a file it must not: tell the person, and merge nothing.
-
-For staging QA, the merge gate runs the configured source suite in the clean
-PR checkout. Tester later runs the scenario on the deployed version. For
-pre-merge QA with `tests_full_mode: qa-replay`, the ready and merge gates reuse the
-successful full-test log for the exact PR head, base and command. The
-accepted QA answer must match the execution or a reuse recorded by that QA
-attempt. QA runs the scenario as usual. The lead can write to the task
-folder, so the log digest and QA linkage support reuse but provide no
-independent proof. If evidence is missing or mismatched, return the PR
-to draft and repeat the QA handoff. A new head requires new QA, except after
-a clean rebase: with `--cwd`, QA's record carries to the new head when the
-change is the same by `git patch-id` and the base commits gained since QA
-touch none of the PR's files. The gate's evidence names both heads. Keep other still-valid role answers when only QA needs a retry.
-
-In the default mode, the full tests run one at a time on a machine
-(`scripts/fulltest.py`), so
-the gate may wait for another task's run. When `command` blocks with
-`fulltest.py: not run`, the disk is under the floor: free space on the
-machine, as for a `low` machine in "Watch", and run the gate again. Do not
-send it to the lead.
-
-In the default mode, when the full tests (`command`) fail, find the failed tests in the log named
-in the gate's evidence. Read it on the task's machine and rerun those tests
-alone at the head in the lead's clone. Send repeat failures to the lead.
-When the tests pass alone, tell the person
-the test and both results. When the person says to merge anyway, run the
-merge gate with `--skip command` and log the person's words. Do not run the
-whole suite again yourself: each run is another full build on the machine's
-disk.
-
-When the task's loop has `plan-check`, run `log.py compare plan-check
---project <repo> --task <task> --file -` with the task folder's
-`status.jsonl` on stdin before the merge. It passes when the last
-`plan-check` `end` line there and your last `plan-check` event both say
-`go` for the same round. Exit 1 means the lead went on to build without
-your plan-check: tell the person, and merge nothing.
-
-Exit 0: before you merge, log the pass: `log.py add --project <repo> --event
-merge-gate --task <task> --data '{"head": "<head SHA>", "pass": true,
-"gate_hash": "<the work record's hash>"}'`.
-This log is yours, and the lead cannot write it. The lead can write the task
-folder's `gates.jsonl`. A clean rebase after approval keeps eligible
-review verdicts when the change is the same. The gate compares patches with
-`--cwd`. QA replay also needs the gained base commits to leave the PR's
-files alone.
+Read `manage/merge.md` when every check passed, through merge and cleanup. It holds **Merge gate**, **Merge**, **Cleanup**.
 
 ### Merge
 
-For `qa.timing: after-merge`, load `assign-tester` and follow **Save the
-staging handoff** after the gate passes and before the PR is merged.
-
-- **Low and mid**: merge as the project's memory says, once the gate
-  passes.
-- **High** (`person_approves_merge`): the person merges. Report the pull
-  request ready with its gate result, then start one background wait on it
-  from the head you reported:
-
-  ```bash
-  python3 <skill>/scripts/pr_wait.py --repo <repo> --pr <N> --head <head SHA>
-  ```
-
-  `merged` starts **Cleanup**. `closed` goes to the person. `head-changed`
-  means the checked head is gone: return the PR to draft and run the
-  verification session again for the new head.
+See `manage/merge.md`.
 
 ### Cleanup
 
-First record the item `done` with the merged PR URL and merge commit as
-evidence (`work.py record --claim-id <its claim ID>`), or `verifying` for
-after-merge QA ("Sequence issues from a work guide"); `clone.py` refuses to
-archive an active item. The output has the same fields as `read`. Tell the
-person which `ready` items depended on the merged one, and claim the next
-ones up to `ops.batch`.
-
-Then run `ops.after_merge` in order (`config.py show --project <repo>`): it
-is the whole cleanup, and its last step logs the `cleanup` event that
-`work.py check` looks for. Use **Terminal operations** for the agent and tab
-steps. Write nothing into `memory.md` here; a finding that recurs goes to
-the next **Retro**.
+See `manage/merge.md`.
 
 ### Stop a task
 
@@ -956,124 +548,15 @@ only when the person asks to resume it.
 
 ## Retro
 
-The foreman improves the loop a little at a time, from what the finished
-tasks show. When an epic or a batch of tasks has merged, offer a retro. When
-the person asks, run one.
-
-1. **Facts**: `retro.py facts --project <repo> --escapes [--since <the
-   last retro's time>]`. It reads the archived task folders and the log,
-   and lists each task's escapes: fix or revert pull requests merged within
-   14 days on the files it changed. Its output also holds the open items
-   the setup left and what the last retro changed, with the rules version
-   it adopted, and `handoffs`: how long each handoff waited for you.
-   Then the foreman's own token use: `usage.py collect --project <repo>`,
-   then `usage.py report --project <repo> [--days <days since the last
-   retro>]`.
-2. **Judge them against the loop** (`loop.py show --project <repo>`, and
-   `--loop check`):
-   - **A missing step, check or skill**: the same kind of finding, QA
-     mismatch or gate block in several tasks. The fix is something earlier
-     that catches it: a step, a skill added to a step, a project gate check,
-     or a rule in `memory.md`.
-   - **A skill that does not do its step**: in many tasks, the task goes back
-     to its step, or the step stalls. The fix is another skill, or the setup's
-     fit for that step again (`setup/loop.md`).
-   - **A step that finds nothing**: its role approves at once in every task
-     of a difficulty. Run it less there (`run`). A step whose verdict the
-     gate reads always stays.
-   - **Time and stops**: the slowest steps, the stalls, the decision stops
-     a brief could have settled.
-   - **The foreman's own context**: the report's top candidates, the
-     largest categories and tool or command families with their share and
-     evidence. The fix keeps the source out of later calls: a script that
-     prints less, a narrower read, fewer wake-ups. The shares are an
-     estimate; give the fit's error with them.
-   - **The setup's open items**, and the last retro's changes: check
-     whether each change moved the fact it was expected to move. If it did
-     not, propose to keep it or to undo it.
-3. **Propose** each change with its evidence (task ids and counts). A
-   change is the settings it writes (`config.py save project --dry-run`), a
-   line for `memory.md`, or a note for a skill's owner. Name the fact each
-   change should move by the next retro. The project and personal skill files belong to their owners.
-   For a change to the `difficulty` settings, a step's `run` or `ops.qa`,
-   write the project settings it would leave to a scratch file and run
-   `retro.py replay --project <repo> --settings <file> [--since <time>]`.
-   Put its numbers with the proposal: the baseline's and the candidate's
-   changed tasks, misses (task ids and must-fix counts), minutes saved and
-   added, and escapes. Leave `hindsight` out of the case for it.
-4. **Ask** with AskUserQuestion, one question per change, up to four per
-   call, the recommended option first. Save the ones the person picks
-   ("Setup" saves).
-5. **Log** it: `log.py add --project <repo> --event retro --text "<one
-   line>" --data '{"changes": [...], "expect": [...], "rules": "<version>"}'`,
-   with `rules` the version the step rules now have: the replay's
-   `candidate.rules` when the person adopted it, else `baseline.rules`. The
-   next retro reads it as `previous` and compares tasks scored under that
-   version (`rules` in each triage.json) with the ones before.
+Read `manage/retro.md` when the person asks for a retro or one is due.
 
 ## Report to the person
 
-- For each project, run `config.py report --project <repo> --language <code>`.
-  Pass the language of the person's latest message, such as `en` or `ko`.
-  Use the latest message for timer-triggered reports too. The
-  command uses that language when the setting is `auto` and honors a
-  fixed language or a custom template in the settings. Write in the
-  returned language and use the returned address when set.
-- Query `work.py read --batch <ops.batch>` first: its active, verifying,
-  ready and waiting items are the work to report. Then query `status.py
-  read`, the task's terminal events, and `gh pr view` in the same turn.
-- On every check, print one report per project using the returned
-  template's headings and columns.
-- In the status column, show the current stage or step, its state, and
-  its elapsed time from `status.py read`. Show each active step's time
-  when steps run in parallel. If the start time is unknown, show the
-  stage or step and state.
-- Before sending each project status report, run `log.py add --project
-  <repo> --event status-report` once. Use its `seconds_since_previous`
-  for the report interval. The first report has no previous interval.
-
-1. **Milestone or epic.** Use each milestone or epic name as a heading
-   and list its work in the table from the template.
-   Use the project name for work without a group. Give each work item one
-   row. Put the whole work item's elapsed time and recorded estimate in
-   the elapsed and estimate column. Use `-` before work starts and for an
-   unknown estimate. In the notes column, give a short note and link its
-   PR, issue, or other relevant record. When work is taking longer, use
-   `status.py read` to report the latest update or its age. Include the
-   reason when known.
-2. **Foreman did.** List what the foreman did or decided since the last
-   report. State the result or the decision.
-3. **For you.** List the PRs, ADRs, issues, reviews, status updates, and
-   decisions that need the person's attention now. For each entry, say what
-   needs attention and why, then give the full URL for that context. For a
-   PR action, include the gate result or the check that blocks it. For a
-   local prompt or dialog, name its tab and link the related PR, issue, or
-   project.
-- If either list has no entries, say so in the returned language. For other
-  answers, give the result first and refer to PRs by number.
+Read `manage/person.md` before you report to the person or ask them. It holds **Report to the person**, **Ask the person**.
 
 ## Ask the person
 
-Every decision that is the person's goes to the person with the
-AskUserQuestion tool. A review request or a question on GitHub is the record
-of a decision, never the way to ask for it.
-
-1. **Gather**: collect the pending decisions from the tasks' `REPORT:
-   decision` lines and any `should-fix` deferrals proposed during
-   verification. Read the saved finding or issue so the person can decide
-   from the question.
-2. **Write**: one question per decision, up to four per call. Each question
-   stands on its own: what is decided, for which issue, and the facts the
-   choice rests on. The recommended option comes first, marked
-   "(Recommended)", with its reason; every option names its cost.
-3. **Before asking**: handle every waiting event and start every waiter,
-   because an open question holds the checks until the person answers.
-4. **Relay**: send each answer to its lead in the person's own words and
-   scope, and log it. For an approved `should-fix` deferral, log it as
-   `log.py add --event deferral --task <task> --data '{"answer": "<saved
-   answer file>", "finding": "<the finding>", "reason": "<the person's
-   reason>"}'`, then write `reviews/deferred.md` on the task machine from
-   `log.py deferred --project <repo> --task <task>`. The lead records other decisions on the issue.
+See `manage/person.md`.
 
 ## Change a setting
 
@@ -1083,39 +566,7 @@ settings and bundle they started with.
 
 ## Work record
 
-The work record (`work.json`, from `config.py paths`) holds every item of
-work in the project and what a new foreman needs to resume it: its order,
-state and claim, where it runs, what it waits on and the next action. Change
-it only with `work.py` on the Foreman's machine, in the same turn as the
-event, and record the event with `log.py add`. Keep decisions, specs,
-findings and briefs in the task folder, the step and round in the task's
-journal, the tab, pane and session in the terminal record, and free disk in
-`status.py read`.
-
-```bash
-python3 <skill>/scripts/work.py show --project <repo>
-python3 <skill>/scripts/work.py update --project <repo> --id 1228 --claim-id <claim ID> \
-  --data '{"pr": 1234, "waits_on": "the person: plan approval", "next_action": "Read the QA result"}'
-python3 <skill>/scripts/work.py check --project <repo> --batch <ops.batch or none> --gh
-```
-
-`show` prints the items not yet done as a table for the person. `update`
-sets the `run` fields (`machine`, `clone`, `task_folder`, `base`, `pr`,
-`gate_hash`) of an active item and the notes `waits_on` and `next_action`;
-`null` clears one. `check` exits 1 with a list when work runs off the DAG: a
-lead outside the record, an item started before its dependencies were done,
-a ready item left unclaimed with room in the batch, a finished item whose
-lead ran but whose cleanup was never logged, or, with `--gh`, an active
-item whose pull request merged. Fix each with the command it names.
-Run it on Preflight, on each `pr_wait.py` result, when a task stops, and on
-the check timer where the project has one.
-
-The plugin holds you to this. Its PreToolUse hook refuses a tool call that
-touches `work.json`, or the `ledger.md` and `issue-graph.json` it replaced,
-outside `work.py`. Its Stop hook runs the local part of `check` at the end
-of each turn and keeps the turn going once with what is off the DAG: fix it,
-or tell the person why it stays. `clone.py archive` and `clone.py remove`
-refuse a task whose item is still active, so record its state first.
+Read `manage/work-record.md` before you change the work record.
 
 ## Rules
 

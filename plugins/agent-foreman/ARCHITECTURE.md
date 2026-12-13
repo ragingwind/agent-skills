@@ -449,7 +449,7 @@ overlap, is added with `work.py link`. Before a pull request goes ready,
 `work.py followups` checks that every issue named under its `## Follow-ups`
 or after `until` waits on the task.
 Each item still runs through the management loop. See the
-[sequence and recovery procedure](SKILL.md#sequence-issues-from-a-work-guide).
+[sequence and recovery procedure](manage/work-guide.md).
 
 ## 7. Skills
 
@@ -822,6 +822,7 @@ into `~/.claude/skills/agent-foreman` as a user skill.
 | Path | Holds |
 | --- | --- |
 | `SKILL.md` | The foreman, and the entry to setup |
+| `manage/*.md` | The foreman's steps it reads when it reaches them (triage, brief, verification, merge, retro, the person, the work record, a work guide) |
 | `setup/` | Setup: `setup.md` runs the parts in order; `models.md`, `project.md`, `loop.md`, `other.md` |
 | `loop.md` | The lead's guide to its loop; every bundle carries it |
 | `scripts/`, `terminals/`, `adapters/`, `defaults.json` | The scripts, the terminal layer, the agent kinds, the standard settings |

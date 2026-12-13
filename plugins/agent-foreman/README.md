@@ -161,7 +161,7 @@ M7 External channels. Map the remaining issue dependencies, then assign
 and finish eligible issues.
 ```
 
-See [how Foreman sequences issues](SKILL.md#sequence-issues-from-a-work-guide).
+See [how Foreman sequences issues](manage/work-guide.md).
 
 ### Check progress
 
