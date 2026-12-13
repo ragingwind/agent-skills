@@ -1,6 +1,7 @@
 import json
 import os
 import subprocess
+import tempfile
 import sys
 import unittest
 from unittest.mock import Mock, patch
@@ -239,7 +240,18 @@ class Clone(Repo):
             self.assertEqual(self.clone(*args)[0], 2, args)
         code, _, err = self.clone("make", "--project", "o/other", "--task", "t", "--agent", "a", "--ref", "main")
         self.assertEqual(code, 3, err)
-        self.assertEqual(self.clone("check", "/x", "--machine", "ghost")[0], 1)
+        bin_dir = tempfile.mkdtemp(dir=self.home.root)
+        herdr = os.path.join(bin_dir, "herdr")
+        with open(herdr, "w") as f:
+            f.write("#!/bin/sh\n")  # `herdr machine list` lists no machine
+        os.chmod(herdr, 0o755)
+        paths = {"with herdr": bin_dir + os.pathsep + "/usr/bin:/bin", "without herdr": "/usr/bin:/bin"}
+        self.env["PATH"] = paths["with herdr"]
+        self.assertEqual(self.clone("check", "/x", "--machine", "ghost")[0], 1)  # not a saved machine
+        self.env["PATH"] = paths["without herdr"]
+        code, _, err = self.clone("check", "/x", "--machine", "ghost")
+        self.assertEqual(code, 3)  # only herdr knows the machines' SSH targets
+        self.assertIn("herdr is not on PATH", err)
 
     def test_runs_alone_as_it_does_on_a_remote_machine(self):
         path = self.make()[1]["path"]
