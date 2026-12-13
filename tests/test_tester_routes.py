@@ -191,6 +191,21 @@ class TesterRoutes(unittest.TestCase):
         child = self.render(triage, base="epic/issue-7")
         self.assertEqual([s["actor"] for s in child["check"]], ["redteam"])
         self.assertNotIn("replay", self.checks(child)["command"])
+        work = lambda *a: run("work.py", *a, "--project", "o/r")
+        self.assertEqual(work("add", "--id", "p7", "--kind", "chore", "--promotes", "epic/issue-7",
+                              "--defer", "none").returncode, 0)
+        child = self.render(triage, base="epic/issue-7")  # this epic chose to defer nothing
+        self.assertNotIn("deferred", child)
+        self.assertEqual([s["actor"] for s in child["check"]], ["redteam", "qa"])
+        self.assertEqual(work("defer", "--id", "p7", "--defer", "deep-review").returncode, 0)
+        child = self.render(triage, base="epic/issue-7")
+        self.assertEqual((child["deferred"], [s["actor"] for s in child["check"]]), (["deep-review"], ["qa"]))
+        saved = self.home.write("saved.json", child)
+        self.assertEqual(work("defer", "--id", "p7", "--defer", "none").returncode, 0)
+        again = self.render(previous=saved, base="epic/issue-7")  # a started task keeps what it deferred
+        self.assertEqual(again["deferred"], ["deep-review"])
+        self.assertNotEqual(work("defer", "--id", "p7", "--defer", "review").returncode, 0)
+        self.assertNotEqual(work("defer", "--id", "p7", "--defer", "none", "--defer", "full-test").returncode, 0)
         for bad in ({"branch": "epic/*", "defer": ["review"]}, {"branch": "", "defer": []},
                     {"branch": "epic/*"}, {"branch": "epic/*", "defer": ["full-test", "full-test"]}):
             self.assertTrue(any("loop: epic" in p for p in loop.validate_loop({"epic": bad})), bad)

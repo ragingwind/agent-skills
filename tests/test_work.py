@@ -172,6 +172,11 @@ class WorkRecord(unittest.TestCase):
 
     def test_a_promotion_collects_what_its_epic_children_left_to_it(self):
         self.add("40", "--promotes", "epic/40", "--depends-on", "11", "--evidence", "into epic/40")
+        self.assertIn("promotion item", self.cli("add", "--id", "42", "--kind", "chore", "--defer",
+                                                 "full-test").stderr)
+        self.assertIn("on a promotion item only", self.cli("defer", "--id", "30", "--defer", "full-test").stderr)
+        self.call("defer", "--id", "40", "--defer", "full-test")
+        self.assertEqual(json.loads(self.path.read_text())["items"][-1]["defer"], ["full-test"])
         self.assertIn("same branch", self.cli("add", "--id", "41", "--kind", "issue", "--promotes",
                                               "epic/40").stderr)
         self.assertIn("does not take --promotes", self.cli("link", "--id", "40", "--depends-on", "30",

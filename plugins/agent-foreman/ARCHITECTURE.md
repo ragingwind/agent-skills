@@ -605,9 +605,12 @@ Pass conditions are code, not prose (`scripts/gate.py`).
   relevant update. Stage time is the union of its step spans. Concurrent
   review and QA time overlaps, and a step without a recorded start has
   unknown elapsed time.
-- **Epic deferral**: `loop.epic` (`{"branch": pattern, "defer": [stages]}`,
-  none deferred by default) lets a task whose base matches the branch
-  pattern leave those check stages to the epic's promotion into main. Its
+- **Epic deferral**: a task into an epic branch leaves check stages to the
+  epic's promotion into main. Each epic sets them on its promotion item
+  (`work.py add --promotes B --defer ...`, or `none`); with no choice there,
+  `loop.epic` (`{"branch": pattern, "defer": [stages]}`, none deferred by
+  default) gives the default for a base matching the pattern. A task keeps
+  the stages it deferred at launch when it is rendered again. Its
   `loop.json` lists them as `deferred`; a deferred role does not run, and a
   deferred `full-test` leaves the gate without the full test. The setting
   is part of the rules version, so a replay shows the change.

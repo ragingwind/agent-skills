@@ -87,6 +87,9 @@ CHECKS = {
     "ci": {"area": False, "deep": {"attack-surface": "high"}},
     "dependency": {"full": "mid", "own": {"supply-check": "low"}, "deep": {"attack-surface": "high"}},
 }
+# The stages a task into an epic branch may leave to the epic's promotion into main.
+DEFERRABLE = ("area-test", "full-test", "deep-review", "user-scenario", "contract-check", "migration-check",
+              "deploy-check", "supply-check")
 
 
 def checks(kinds, level):

@@ -6,7 +6,8 @@ order, its state and where it runs, in one file with one writer.
   work.py show     --project R
   work.py add      --project R --id ID --kind issue|chore [--issue N ...] [--milestone M]
                    [--depends-on ID ... --evidence TEXT] [--from-issue] [--guide G] [--priority M ...]
-                   [--promotes BRANCH]
+                   [--promotes BRANCH [--defer STAGE ...|none]]
+  work.py defer    --project R --id ID --defer STAGE ...|none
   work.py link     --project R --id ID --depends-on ID --evidence TEXT
   work.py claim    --project R --owner SESSION [--batch N|none] [--id ID] [--reclaim CLAIM_ID]
   work.py adopt    --project R --id ID --owner SESSION --evidence TEXT
@@ -44,6 +45,10 @@ that heads the longest chain of remaining work; then the record's order.
 An item with `promotes` (add --promotes BRANCH) merges an epic branch into
 main. It depends on every item that goes into that branch, so it starts
 after them, and it runs the check stages they left to it (loop.epic.defer).
+Which stages its tasks leave to it is decided per epic, before they start:
+`--defer` on the promotion item (`none` defers nothing; `work.py defer`
+changes it, for tasks launched after the change). With no `--defer`, the
+settings' loop.epic default applies to a base that matches its pattern.
 `read` lists each promotion's `children`, the `deferred` stages and the
 `kinds` of change from their archived task folders (to pass as --kind when
 the promotion is triaged), and `unread` children whose folder holds no
@@ -71,6 +76,7 @@ import sys
 from uuid import uuid4
 
 from config import NAME, REPO, project_dir, read_json, work_path, write_json
+from score import DEFERRABLE
 
 KINDS = ("issue", "chore")
 STATES = ("pending", "active", "verifying", "blocked", "done")
@@ -136,6 +142,11 @@ def validate(doc):
             raise ValueError(f"{key}: run holds {', '.join(RUN_FIELDS)} of an active item only")
         if "promotes" in item and not text(item["promotes"]):
             raise ValueError(f"{key}: promotes must name an epic branch")
+        defer = item.get("defer", [])
+        if ("defer" in item and "promotes" not in item) or not isinstance(defer, list) \
+                or not set(defer) <= set(DEFERRABLE) or len(set(defer)) != len(defer):
+            raise ValueError(f"{key}: defer lists distinct stages from {', '.join(DEFERRABLE)}, "
+                             "on a promotion item only")
         for field in NOTE_FIELDS:
             if item.get(field) is not None and (not text(item[field]) or state == "done"):
                 raise ValueError(f"{key}: {field} must be text, and a done item has none")
@@ -302,7 +313,8 @@ def cmd_add(args):
         if any(item["id"] == args.id for item in doc["items"]):
             raise ValueError(f"{args.id} is already in the work record")
         item = {"id": args.id, "kind": args.kind, "issues": issues, "milestone": args.milestone,
-                "depends_on": [], "state": "pending", **({"promotes": args.promotes} if args.promotes else {})}
+                "depends_on": [], "state": "pending", **({"promotes": args.promotes} if args.promotes else {}),
+                **({"defer": stages(args.defer)} if args.defer else {})}
         doc["items"].append(item)
         for prerequisite in args.depends_on or ():
             add_edge(doc, args.id, prerequisite, args.evidence)
@@ -424,6 +436,28 @@ def open_terminals(repo):
 def merged(repo, pr):
     out = subprocess.run(["gh", "api", f"repos/{repo}/pulls/{pr}", "--jq", ".merged"], capture_output=True, text=True)
     return None if out.returncode != 0 else out.stdout.strip() == "true"
+
+
+def stages(values):
+    return [] if values == ["none"] else values
+
+
+def cmd_defer(args):
+    with Locked(args.project) as rec:
+        item = item_of(rec.doc, args.id)
+        item["defer"] = stages(args.defer)
+        return rec.save()
+
+
+def promoted_defer(repo, base):
+    """The stages the promotion item of branch `base` defers, or None when no
+    item promotes it or the item leaves the choice to the settings."""
+    if not os.path.exists(work_path(repo)):
+        return None
+    for item in load(repo).get("items", []):
+        if item.get("promotes") == base:
+            return item.get("defer")
+    return None
 
 
 def promotions(doc):
@@ -706,18 +740,19 @@ NEEDS = {
     "read": (), "show": (), "check": (), "migrate": (), "followups": ("id", "file"),
     "add": ("id", "kind"), "link": ("id", "depends_on", "evidence"), "claim": ("owner",),
     "adopt": ("id", "owner", "evidence"), "update": ("id", "data"), "record": ("id", "state", "evidence"),
+    "defer": ("id", "defer"),
 }
 ALLOWED = {
     "read": {"batch"}, "show": set(), "check": {"batch", "gh"}, "migrate": {"resolve", "write"},
     "followups": {"id", "file", "gh"},
     "add": {"id", "kind", "issue", "milestone", "depends_on", "evidence", "guide", "priority", "from_issue",
-            "promotes"},
+            "promotes", "defer"}, "defer": {"id", "defer"},
     "link": {"id", "depends_on", "evidence"}, "claim": {"owner", "batch", "id", "reclaim"},
     "adopt": {"id", "owner", "evidence"}, "update": {"id", "claim_id", "data"},
     "record": {"id", "state", "evidence", "claim_id", "depends_on"},
 }
 OPTIONS = ("id", "kind", "issue", "milestone", "depends_on", "evidence", "guide", "priority", "owner", "batch",
-           "reclaim", "claim_id", "data", "state", "gh", "resolve", "write", "from_issue", "file", "promotes")
+           "reclaim", "claim_id", "data", "state", "gh", "resolve", "write", "from_issue", "file", "promotes", "defer")
 DEFAULTS = {"batch": 1, "gh": False, "write": False, "from_issue": False}
 
 
@@ -735,6 +770,8 @@ def main(argv):
     ap.add_argument("--from-issue", action="store_true", help="add: link what the issues' Depends on lines name")
     ap.add_argument("--guide")
     ap.add_argument("--promotes", metavar="BRANCH", help="add: the epic branch this item merges into main")
+    ap.add_argument("--defer", action="append", metavar="STAGE",
+                    help="add, defer: a stage the epic's tasks leave to the promotion, or none")
     ap.add_argument("--priority", action="append", help="add: a priority milestone, in order")
     ap.add_argument("--owner", help="the Foreman session")
     ap.add_argument("--batch", type=batch_limit, default=1, help="most items active at once, or none (default 1)")
@@ -766,6 +803,11 @@ def main(argv):
         ap.error("record takes --depends-on only with --state pending")
     if args.command == "add" and args.kind == "issue" and not args.issue and not args.id.isdigit():
         ap.error("an issue item whose id is not its issue number needs --issue")
+    if args.defer and (not set(args.defer) <= set(DEFERRABLE) | {"none"}
+                       or ("none" in args.defer and len(args.defer) > 1)):
+        ap.error(f"--defer takes stages from {', '.join(DEFERRABLE)}, or none alone")
+    if args.command == "add" and args.defer and not args.promotes:
+        ap.error("--defer goes on a promotion item (--promotes)")
     if args.from_issue and args.kind != "issue":
         ap.error("--from-issue reads an issue; a chore has none")
     path = work_path(args.project)

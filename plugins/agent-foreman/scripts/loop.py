@@ -98,7 +98,7 @@ import shlex
 import subprocess
 import sys
 
-from score import QA_TIMINGS
+from score import DEFERRABLE, QA_TIMINGS
 
 LEVELS = ["low", "mid", "high"]
 LOOPS = ["work", "check", "manage"]
@@ -333,13 +333,14 @@ def plan(loop, difficulty, trivial=False, which="work", complex_task=False, pane
 
 # The check stage each verification role performs (score.py STAGES).
 ROLE_CHECK = {"redteam": "deep-review", "qa": "user-scenario"}
-# The stages a task into an epic branch may leave to the epic's promotion into main.
-DEFERRABLE = ("area-test", "full-test", "deep-review", "user-scenario", "contract-check", "migration-check",
-              "deploy-check", "supply-check")
 
 
-def deferred(loop, base):
-    """The stages loop.epic leaves to the promotion when the task's base is an epic branch."""
+def deferred(loop, base, promoted=None):
+    """The stages a task into an epic branch leaves to the epic's promotion:
+    `promoted`, the list the promotion item sets for that branch (work.py
+    promoted_defer), else loop.epic's default when the base matches its pattern."""
+    if promoted is not None:
+        return frozenset(promoted)
     epic = loop.get("epic")
     if not epic or not isinstance(base, str) or not fnmatch.fnmatchcase(base, epic["branch"]):
         return frozenset()
@@ -435,7 +436,7 @@ def task_steps(cfg, difficulty, trivial, which):
             for step in workflow.get("check", [])]}
     return plan(workflow, difficulty, trivial, which, complex_task=bool(route and route["dag_required"]),
                 pane=bool(route and route["mode"] == "pane"), kinds=(route or {}).get("kinds", ()),
-                defer=deferred(cfg["loop"], cfg.get("base")))
+                defer=deferred(cfg["loop"], cfg.get("base"), cfg.get("promoted_defer")))
 
 
 def task_qa_route(policy, route, previous, base, difficulty):
@@ -647,7 +648,7 @@ def as_data(cfg, task, difficulty, trivial, resolved, call_name, repo, base, lea
     and check steps that run, and what the role prompts and the gate need.
     profiles: role -> candidate profiles in order (config.role_candidates)."""
     loop = cfg["loop"]
-    defer = deferred(loop, base)
+    defer = deferred(loop, base, cfg.get("promoted_defer"))
     out = {"repo": repo, "task": task, "base": base, "difficulty": difficulty, "trivial": trivial,
            "lead_profile": lead, "tests_full": None if "full-test" in defer else cfg.get("tests", {}).get("full"),
            "roles_may_share_lead_profile": loop.get("roles_may_share_lead_profile") is True,
@@ -917,7 +918,7 @@ def render(cfg, task, difficulty, trivial, resolved, profiles, call_name, which=
     qa = cfg.get("qa_route")
     if qa:
         lines += [f"**Tester**: {qa['timing']} ({qa['reason']}).", ""]
-    defer = deferred(cfg["loop"], cfg.get("base"))
+    defer = deferred(cfg["loop"], cfg.get("base"), cfg.get("promoted_defer"))
     if defer:
         lines += [f"**Deferred to the epic's promotion**: {', '.join(sorted(defer))}.", ""]
     full = "full-test" not in defer
@@ -1120,6 +1121,7 @@ def _cli(argv):
                        gate=previous["gate"],
                        post_answers=previous["post_answers"])
             cfg["difficulty"] = {"lines": previous["max_lines"]}
+            cfg["promoted_defer"] = previous.get("deferred", [])  # a started task keeps what it deferred
             if args.base and args.base != previous["base"]:
                 raise ValueError("--base must match the task's saved base")
             args.base = previous["base"]
@@ -1220,6 +1222,9 @@ def _cli(argv):
         if args.trivial and estimate is not None and estimate.get("trivial_candidate") is False:
             raise ValueError("--trivial needs an estimate that marks the task a trivial candidate")
         cfg["base"] = args.base or "main"
+        if "promoted_defer" not in cfg:
+            from work import promoted_defer
+            cfg["promoted_defer"] = promoted_defer(args.project, cfg["base"])
         cfg["qa_route"] = task_qa_route(cfg["ops"].get("qa"), cfg["triage"], saved_qa, cfg["base"],
                                        args.difficulty)
         if cfg["triage"]:
