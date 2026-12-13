@@ -311,7 +311,7 @@ class Summarize(unittest.TestCase):
                 row(280, self.NOW, event="end", stage="finalize", step="finalize", actor="lead", round=3, to="stop",
                     head="aaa")]
         report = status.summarize(rows, 30, self.NOW, self.LOOP)
-        self.assertEqual([(a["step"], a["reason"]) for a in report["attention"]], [("test", "stalled")])
+        self.assertEqual([(a["step"], a["reason"]) for a in report["attention"]], [("test", "verify-ready")])
         rows[-1] = json.dumps({**json.loads(rows[-1]), "head": "bbb"})  # a new head needs every check again
         report = status.summarize(rows, 30, self.NOW, self.LOOP)
         self.assertEqual(sorted(a["step"] for a in report["attention"]), ["redteam-review", "test"])
@@ -369,7 +369,46 @@ class Summarize(unittest.TestCase):
         report = status.summarize(rows, 30, self.NOW, self.LOOP)
         self.assertEqual({s["step"]: s["state"] for s in report["step_timings"]},
                          {"finalize": "finished", "test": "finished", "redteam-review": "finished"})
-        self.assertEqual(report["attention"], [])
+        ready, = report["attention"]  # every check passed: the merge, at once
+        self.assertEqual((ready["reason"], ready["step"]), ("merge-ready", "redteam-review"))
+
+    def test_handoffs_alert_once_at_once_until_the_foreman_acts(self):
+        def at(minutes, **fields):
+            return row(minutes, self.NOW, **fields)
+
+        def alerts(rows, ignore=()):
+            timing = status.Timing(status.workflow_steps(self.LOOP), "7")
+            for r in rows:
+                timing.add(json.loads(r))
+            return [(a["step"], a["reason"]) for due, a in timing.attention(10**6, self.NOW, ignore) if due <= self.NOW]
+
+        rows = [at(100, event="end", stage="finalize", step="finalize", actor="lead", round=1, to="stop")]
+        self.assertEqual(sorted(alerts(rows)), [("redteam-review", "verify-ready"), ("test", "verify-ready")])
+        timing = status.Timing(status.workflow_steps(self.LOOP), "7")
+        timing.add(json.loads(rows[0]))
+        handled = [a["alert_id"] for _, a in timing.attention(10**6, self.NOW)]
+        self.assertEqual(alerts(rows, handled), [])  # a rearmed watch does not repeat them
+        rows.append(at(99, event="start", stage="test", step="redteam-review", actor="redteam", round=1))
+        self.assertEqual(alerts(rows), [("test", "verify-ready")])  # a start answers its own
+        rows.append(at(98, event="start", stage="test", step="test", actor="qa", round=1))
+        rows.append(at(90, event="end", stage="test", step="test", actor="qa", round=1, outcome="pass", to="stop"))
+        self.assertEqual(alerts(rows), [])  # the red team still runs: no merge yet
+        rows.append(at(80, event="end", stage="test", step="redteam-review", actor="redteam", round=1,
+                        outcome="changes", to="build"))
+        self.assertEqual(alerts(rows), [("build", "sent-back")])
+        rows.append(at(79, event="start", stage="build", step="build", actor="lead", round=2))
+        self.assertEqual(alerts(rows), [])
+        rows.append(at(60, event="end", stage="finalize", step="finalize", actor="lead", round=2, to="stop"))
+        rows.append(at(59, event="start", stage="test", step="redteam-review", actor="redteam", round=2))
+        rows.append(at(58, event="start", stage="test", step="test", actor="qa", round=2))
+        rows.append(at(50, event="end", stage="test", step="test", actor="qa", round=2, outcome="pass", to="stop"))
+        rows.append(at(40, event="end", stage="test", step="redteam-review", actor="redteam", round=2,
+                        outcome="approved", to="stop"))
+        self.assertEqual(alerts(rows), [("redteam-review", "merge-ready")])
+        rows.append(at(30, event="start", stage="build", step="build", actor="lead", round=3))
+        self.assertEqual(alerts(rows), [])  # the task reopened: no merge
+        rows = rows[:-1] + [at(30, event="task-cancelled")]
+        self.assertEqual(alerts(rows), [])
 
     def test_stage_beat_and_stall(self):
         rows = [row(50, self.NOW, stage="build", step="implement", event="start", round=None),
@@ -472,8 +511,8 @@ class Summarize(unittest.TestCase):
         ready = [event(30, event="end", stage="finalize", step="publish", to="stop", round=1)]
         report = status.summarize(ready, 10, self.NOW, {"work": work, "check": check})
         self.assertTrue(report["stopped"])
-        pending, = report["attention"]
-        self.assertEqual((pending["step"], pending["reason"], pending["elapsed_seconds"]), ("test", "stalled", None))
+        pending, = report["attention"]  # the handoff, at once
+        self.assertEqual((pending["step"], pending["reason"], pending["elapsed_seconds"]), ("test", "verify-ready", None))
         self.assertEqual(status.summarize(ready, 10, self.NOW, {"work": work})["attention"], [])
         waiting = [event(30, event="stop", stage="plan", step="plan-check", done="REPORT: waiting — approval")]
         reported, = status.summarize(waiting, 10, self.NOW)["attention"]  # the report itself, at once

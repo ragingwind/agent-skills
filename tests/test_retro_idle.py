@@ -86,3 +86,19 @@ class Idle(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Handoffs(unittest.TestCase):
+    def test_minutes_from_each_handoff_to_the_foremans_next_action(self):
+        rows = [row("01:00", "finalize", "end", to="stop"),
+                row("01:12", "redteam-review", "start"), row("01:15", "test", "start"),
+                row("01:40", "test", "end", to="stop"),
+                row("01:50", "redteam-review", "end", to="build"),  # sent back: no merge wait
+                row("02:00", "build", "start"), row("02:30", "finalize", "end", to="stop"),
+                row("02:32", "redteam-review", "start"), row("02:50", "redteam-review", "end", to="stop")]
+        events = [{"event": "merge-gate", "time": "2026-11-27T01:45:00Z"},
+                  {"event": "merged", "time": "2026-11-27T03:10:00Z"}]
+        out = retro._handoffs(rows, {"build", "finalize"}, {"redteam-review", "test"}, events)
+        self.assertEqual(out, {"to_verify": [12.0, 2.0], "to_merge": [20.0]})
+        self.assertEqual(retro._spread([12.0, 2.0, 5.0]), {"count": 3, "median": 5.0, "p90": 12.0})
+        self.assertEqual(retro._spread([]), {"count": 0, "median": None, "p90": None})

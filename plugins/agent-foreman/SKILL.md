@@ -639,7 +639,10 @@ value.
 
   The watcher returns as soon as a step requests input, writes a stop
   report (reason `reported`, with the report in `done`), reports a block,
-  loses a reviewer, or reaches its deadline without an update. Handle a
+  loses a reviewer, reaches a handoff (`verify-ready`, `sent-back`,
+  `merge-ready` in the table below), or reaches its deadline without an
+  update. In Codex, start the watcher through `codex_timer.py alert --
+  <watch command>` so its return starts a turn (terminals/codex.md). Handle a
   `reported` alert like the `report` event in the table below. It prints
   every alert due at that moment, one JSON line each. For each alert, tell
   the person which step and actor need attention,
@@ -669,6 +672,9 @@ value.
 | started | the first wait after launch returns idle | Records readiness. Sends the brief when it is still pending |
 | stage | a new stage line in the status file | Updates the row's stage and step. For an `end` line, first check its evidence ("Evidence at every step") |
 | report | `status.py watch` returns a `reported` alert, `status.py read` shows the task `stopped`, or a wait returns idle and the last lines hold `REPORT:` | The stop line's `done` holds the report. `ready`: check finalize's evidence, then the verification session. `waiting`: `plan-check` ("Evidence at every step"), or what you told the lead to wait for ("Coordinate"). `decision`: gather it with the other pending decisions and ask the person ("Ask the person"). `blocked`: fix what it needs or ask the person. A cut report is read from the transcript |
+| verify-ready | the watcher's `verify-ready` alert on each check step: the work loop ended | Start the verification session now ("Verification session") |
+| sent-back | the watcher's `sent-back` alert on the work step a check returned the task to | Send the lead the check's findings now and resume it ("Verification session") |
+| merge-ready | the watcher's `merge-ready` alert: every check step passed | Run the merge gate now ("Merge gate") |
 | question | the agent asks inside the task's scope | Answer with the recommended option; only a choice that changes behavior, an interface, a schema or a core module goes to the person |
 | blocked | a dialog on screen | A permission prompt goes to the person with the agent and the command; never answer it. A trust question: the adapter page. A question dialog is closed only when the person already answered it |
 | stalled | The task watcher returns a stall alert for its last recorded step update | Check the named step and role. Inspect its evidence before deciding whether it can continue |
@@ -946,7 +952,7 @@ the person asks, run one.
    and lists each task's escapes: fix or revert pull requests merged within
    14 days on the files it changed. Its output also holds the open items
    the setup left and what the last retro changed, with the rules version
-   it adopted.
+   it adopted, and `handoffs`: how long each handoff waited for you.
    Then the foreman's own token use: `usage.py collect --project <repo>`,
    then `usage.py report --project <repo> [--days <days since the last
    retro>]`.

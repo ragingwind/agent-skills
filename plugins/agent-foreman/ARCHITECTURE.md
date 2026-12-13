@@ -610,7 +610,12 @@ Pass conditions are code, not prose (`scripts/gate.py`).
   a stop report, a failed role launch, or an active step's
   `ops.stall_minutes` deadline. A stop report alerts once, at once, on
   the step it names, and holds that step until its next start, progress
-  or end line.
+  or end line. A handoff the foreman acts on alerts the same way:
+  `verify-ready` on each check step the ended work loop opens and
+  `sent-back` on the work step a check returns the task to, each until
+  that step starts, and `merge-ready` once every check step's last end
+  passed, until a work step starts again. In Codex, `codex_timer.py alert`
+  runs the watch and queues what it returns, so the alert starts a turn.
   It returns every alert due at that moment, one JSON line each. A work
   step handed on but not yet started closes when a work step starts or
   ends or a check starts, a `stop` after a handoff holds the step handed

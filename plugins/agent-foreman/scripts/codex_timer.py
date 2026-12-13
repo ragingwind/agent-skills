@@ -3,6 +3,7 @@
 
 Usage:
   codex_timer.py start --project OWNER/REPO [--thread ID]
+  codex_timer.py alert [--thread ID] -- COMMAND...
 
 `start`, run from the Foreman's own shell, starts a background process that
 queues a "Check timer:" message into the Foreman's conversation every
@@ -18,6 +19,11 @@ One timer runs per conversation: `start` when one runs prints its state and
 starts nothing. The state is <state>/foreman/codex/timer-<thread>.json:
 `pid`, `pending` (the untaken tag), `taken`, `error`, `stopped`. Stop a timer
 early with `kill <pid>`.
+
+`alert` starts COMMAND in the background, such as a task's `status.py
+watch`, and when it exits queues its output into the conversation as a
+"Watch alert:" message, so an alert starts a turn at once rather than at the
+next check. It prints the background process's pid.
 
 Exit codes: 2 = bad arguments, 3 = no conversation or transcript found.
 """
@@ -121,22 +127,52 @@ class Timer:
                 return
 
 
+ALERT = "Watch alert: act on it as the agent-foreman skill's **Watch** says, then arm the watch again."
+
+
+def relay(thread, command, env=None):
+    """Run `command`; when it exits, queue what it printed. Returns the queue's exit code."""
+    try:
+        done = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, text=True, env=env)
+        output = (done.stdout.strip() or done.stderr.strip())[-4000:]
+        text = output if done.returncode == 0 else f"{command[0]} exited {done.returncode}: {output}"
+    except OSError as error:
+        text = f"cannot run {command[0]}: {error}"
+    queued = subprocess.run(["codex", "queue", "--thread", thread, "--message", f"{ALERT}\n\n{text}"],
+                            capture_output=True, text=True, env=env, timeout=60)
+    return queued.returncode
+
+
 def check_seconds(repo):
     return 60 * config.load(repo).get("ops", {}).get("check_minutes", 10)
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=["start", "run"])
-    parser.add_argument("--project", required=True)
+    parser.add_argument("command", choices=["start", "run", "alert", "relay"])
+    parser.add_argument("--project")
     parser.add_argument("--thread", default=os.environ.get("CODEX_THREAD_ID"))
     parser.add_argument("--seconds", type=float, help=argparse.SUPPRESS)  # tests
-    args = parser.parse_args(argv)
+    argv = list(sys.argv[1:] if argv is None else argv)
+    cut = argv.index("--") if "--" in argv else len(argv)
+    args, watched = parser.parse_args(argv[:cut]), argv[cut + 1:]
+    if args.command in ("start", "run") and (not args.project or watched):
+        parser.error(f"{args.command} needs --project and no command")
+    if args.command in ("alert", "relay") and not watched:
+        parser.error(f"{args.command} needs a command after --")
     thread = codex.native_id(args.thread)
     if not thread:
         print("codex_timer.py: no conversation: run it from the Foreman's Codex shell or pass --thread",
               file=sys.stderr)
         return 3
+    if args.command == "relay":
+        return relay(thread, watched, env=dict(os.environ))
+    if args.command == "alert":
+        proc = subprocess.Popen([sys.executable, os.path.abspath(__file__), "relay", "--thread", thread, "--",
+                                 *watched], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL, start_new_session=True)
+        print(json.dumps({"alert": True, "pid": proc.pid, "command": watched}))
+        return 0
     transcript = transcript_of(thread)
     if not transcript:
         print(f"codex_timer.py: no transcript for {thread} under the Codex sessions folder", file=sys.stderr)

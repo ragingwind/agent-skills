@@ -93,6 +93,12 @@ unchanged for two intervals. Its state file, named in `start`'s output,
 holds `pending`, `taken`, `error` and `stopped`; at **Resume**, tell the
 person an `error` and start the timer again.
 
+**Watch alerts.** Codex starts no turn when a background command ends, so
+start each task's status watcher through `codex_timer.py alert --
+<watch command>`, the command **Watch** gives. When the watcher returns, it
+queues its alerts into this conversation as a "Watch alert:" message, which
+starts a turn at once. Act on them, then arm the watcher again the same way.
+
 Follow **Watch** and **Resume** in the main skill for pane tasks. Use the
 saved machine, pane, and bundle for each task. Reattach to working panes.
 If a pane's agent exited, get the person's approval to resume the recorded

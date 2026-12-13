@@ -1,4 +1,9 @@
-"""Measure work and actionable waits from a task's status journal."""
+"""Measure work and actionable waits from a task's status journal.
+
+Besides stops, blocks and stalls, a handoff the foreman acts on alerts at
+once: `verify-ready` on each check step the ended work loop opens,
+`sent-back` on the work step a check returns the task to, and
+`merge-ready` when every check step that ran passed."""
 
 from __future__ import annotations
 
@@ -95,6 +100,8 @@ class Timing:
         self.task = task
         self.live = {}
         self.passed = {}  # check step -> the commit its last run passed, if any
+        self.checks_ok = {}  # check step -> whether its last end passed
+        self.merge_ready = None  # the handoff to the merge, while nothing reopens the task
         self.history = []
         self.revision = 0
         self.updated = None
@@ -189,19 +196,28 @@ class Timing:
                           and s.state in ("pending", "waiting") and s.started is None
                           and not (phase == "check" and self.steps.get(s.step, {}).get("phase") == "check")]:
                 self.close(other, at, "superseded")
+        if event == "start" and phase == "work":
+            self.merge_ready = None
         if event == "end":
             self.close(step, at, "finished")
             target = row.get("to")
             if phase == "check":
                 self.passed[name] = step.head if target == "stop" else None
+                self.checks_ok[name] = target == "stop"
             if isinstance(target, str) and target and target != "stop":
-                self.open_step(target, round_number, at)
+                opened = self.open_step(target, round_number, at)
+                if phase == "check" and self.steps.get(target, {}).get("phase") == "work":
+                    self.merge_ready = None
+                    self.handoff(opened, at, "sent-back", sent_by=name)
             elif target == "stop" and phase == "work":
                 head = row.get("head")
                 for successor, settings in self.steps.items():
                     # A check that passed at the commit handed on keeps its verdict.
                     if settings["phase"] == "check" and not (head and self.passed.get(successor) == head):
-                        self.open_step(successor, round_number, at)
+                        self.handoff(self.open_step(successor, round_number, at), at, "verify-ready")
+            if (phase == "check" and target == "stop" and self.checks_ok and all(self.checks_ok.values())
+                    and not any(self.steps.get(s, {}).get("phase") == "check" for s in self.live)):
+                self.merge_ready = {"revision": self.revision, "at": at, "step": step}
         elif blocked:
             self.block(step, at, {"reason": "blocked", "evidence": "status.jsonl"}, preserve=True)
         elif event == "stop":
@@ -217,6 +233,12 @@ class Timing:
                 "blocked", "reported", "permission-requested", "input-needed",
             ):
                 step.state, step.problem = "running", None
+
+    def handoff(self, step, at, reason, **fields):
+        """A step the foreman must start now: it alerts once, at once, until the step starts."""
+        if step.started is None:
+            step.problem = {"revision": self.revision, "at": at, "reason": reason, "evidence": "status.jsonl",
+                            **fields}
 
     def reported(self, step, at, row):
         """A stop report: the foreman acts on it, so it alerts once, at once."""
@@ -304,6 +326,12 @@ class Timing:
             identifier = f"{revision}:{problem['reason']}"
             if identifier not in ignore:
                 pending.append((due, {"alert_id": identifier, **step.report(now), **problem}))
+        if self.merge_ready and not self.cancelled:
+            ready = self.merge_ready
+            identifier = f"{ready['revision']}:merge-ready"
+            if identifier not in ignore:
+                pending.append((ready["at"], {"alert_id": identifier, **ready["step"].report(now),
+                                              "reason": "merge-ready", "evidence": "status.jsonl"}))
         return sorted(pending, key=lambda item: item[0])
 
     def report(self, now, stall_seconds):

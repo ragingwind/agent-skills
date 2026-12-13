@@ -32,6 +32,11 @@ Prints one JSON object:
               their lines and tasks
   gate        per check: how many runs it blocked and warned in
   idle        the tasks' idle time, summed
+  handoffs    the foreman's handoff waits over the tasks: `to_verify`, minutes
+              from the work loop's end to the next check step's start, and
+              `to_merge`, from a passing check's end that closes the checks
+              to the next `merge-gate` or `merged` log event; each with its
+              count, median and 90th percentile (per task under `handoffs`)
   events      the log events of those tasks, counted (stall, exited, ...)
   open        the open items the last setup left (the `setup` log event)
   previous    the last retro (the `retro` log event): what it changed and
@@ -273,6 +278,36 @@ def _gate_runs(folder, unreadable):
     return gates
 
 
+def _handoffs(rows, work, checks, events):
+    """A task's handoff waits in minutes (module docstring)."""
+    timed = [(at, r) for at, r in ((parse_time(r.get("time")), r) for r in rows) if at is not None]
+    merges = sorted(t for t in (parse_time(e.get("time")) for e in events
+                                if e.get("event") in ("merge-gate", "merged")) if t is not None)
+    to_verify, to_merge, live = [], [], set()
+    for i, (at, r) in enumerate(timed):
+        step = _step(r)
+        if r["event"] == "start" and step in checks:
+            live.add(step)
+        if r["event"] != "end" or r.get("to") != "stop":
+            continue
+        if step in work:
+            start = next((t for t, n in timed[i + 1:] if n["event"] == "start" and _step(n) in checks), None)
+            if start is not None:
+                to_verify.append(round((start - at) / 60, 1))
+        elif step in checks:
+            live.discard(step)
+            merge = next((t for t in merges if t >= at), None)
+            if not live and merge is not None:
+                to_merge.append(round((merge - at) / 60, 1))
+    return {"to_verify": to_verify, "to_merge": to_merge}
+
+
+def _spread(values):
+    values = sorted(values)
+    return {"count": len(values), "median": round(statistics.median(values), 1) if values else None,
+            "p90": values[min(len(values) - 1, int(len(values) * 0.9))] if values else None}
+
+
 def task_facts(folder, events, unreadable):
     task = os.path.basename(folder)
     loop = read_json(os.path.join(folder, "loop.json"), unreadable)
@@ -307,7 +342,9 @@ def task_facts(folder, events, unreadable):
             "gate_runs": [{"before_ready": g.get("before_ready"), "pass": g.get("pass"),
                            "blocked": g.get("blocked", []), "warned": g.get("warned", [])} for g in gates],
             "events": dict(Counter(e.get("event") for e in events if e.get("task") == task)),
-            "idle": _idle(rows, work)}
+            "idle": _idle(rows, work),
+            "handoffs": _handoffs(rows, work, set(order) - work,
+                                  [e for e in events if e.get("task") == task])}
 
 
 def pr_kind(title, labels):
@@ -491,6 +528,8 @@ def facts(repo, tasks=None, since=None, escapes=False, now=None):
         "idle": {"minutes": round(idle["minutes"], 1), "span_minutes": round(idle["span_minutes"], 1),
                  "by_event": {k: round(v, 1) for k, v in idle["by_event"].most_common()}},
         "events": dict(events),
+        "handoffs": {key: _spread([m for t in per_task for m in t["handoffs"][key]])
+                     for key in ("to_verify", "to_merge")},
         "open": last_setup["data"]["open"] if last_setup else [],
         "previous": {k: last_retro.get(k) for k in ("time", "text", "data")} if last_retro else None,
         "unreadable": unreadable,

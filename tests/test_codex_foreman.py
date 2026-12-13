@@ -308,6 +308,33 @@ class CheckTimer(Workspace):
         self.assertFalse(self.alive(started["pid"]))
         self.assertIn("untaken", json.loads(Path(started["state"]).read_text())["error"])
 
+    def test_an_alert_queues_the_watch_output_when_the_watch_returns(self):
+        env = {"CODEX_THREAD_ID": THREAD}
+        for bad in (["alert"], ["alert", "--"]):
+            self.assertIn("needs a command", self.timer_cli(*bad, env=env, status=2).stderr)
+        self.assertIn("no command", self.timer_cli("start", "--project", PROJECT, "--", "ls", env=env,
+                                                   status=2).stderr)
+        marker = self.root / "go"
+        watch = [sys.executable, "-c", "import os, sys, time\n"
+                 "while not os.path.exists(sys.argv[1]): time.sleep(0.05)\n"
+                 "print('{\"reason\": \"verify-ready\"}')", str(marker)]
+        started = json.loads(self.timer_cli("alert", "--", *watch, env=env).stdout)
+        self.addCleanup(lambda: os.kill(started["pid"], signal.SIGTERM) if self.alive(started["pid"]) else None)
+        time.sleep(0.3)
+        self.assertEqual(self.queued(), [])  # nothing until the watch returns
+        marker.write_text("")
+        deadline = time.time() + 10
+        while not self.queued() and time.time() < deadline:
+            time.sleep(0.05)
+        [message] = self.queued()
+        self.assertEqual(message[:3], ["queue", "--thread", THREAD])
+        text = message[message.index("--message") + 1]
+        self.assertTrue(text.startswith("Watch alert:"))
+        self.assertIn('{"reason": "verify-ready"}', text)
+        self.assertEqual(self.codex_timer.relay(THREAD, [sys.executable, "-c", "import sys; sys.exit(4)"],
+                                                env=self.env), 0)
+        self.assertIn("exited 4", self.queued()[-1][-1])
+
     @staticmethod
     def alive(pid):
         try:
