@@ -414,15 +414,15 @@ None of them runs on the lead's profile (section 4).
 | A decision for the person | Lead | A choice the task does not settle that changes what a user or caller sees, an interface, a schema or file format, or a core module | A prompt (`loop.md`); the lead writes the stop line with `status.py note --event stop` |
 | Blocked | Lead | Something it cannot get or do, after trying once more | A prompt; the stop line with `--blocked` |
 | Waiting for the foreman | Lead | After plan when triage requires a checkpoint or the person requests one | `status.py note` tells the Lead to wait. Foreman records the decision and returns the next step. |
-| The third recheck still says `changes` | Lead | fix and recheck repeat | A prompt only (`loop.md`); no script counts rechecks |
-| Ask the person | Foreman | No verdict, an `environment` mismatch, a `not run` test, a failure that also fails on the base, 3 rounds that still find something | A prompt (`SKILL.md`). Merging anyway takes `gate.py run --skip verdict:<role>`; the gate refuses a bare `verdict` |
+| The third recheck still says `changes` | Lead | fix and recheck repeat | `status.py note` counts `recheck` `changes` per round and routes the third to `stop` (`cap_reached: "recheck"`) |
+| Ask the person | Foreman | No verdict, an `environment` mismatch, a `not run` test, a failure that also fails on the base, 3 rounds that still find something | `status.py note` routes a check failure at round 3 to `stop` (`cap_reached: "rounds"`); other triggers are held by `SKILL.md`. Merging anyway takes `gate.py run --skip verdict:<role>`; the gate refuses a bare `verdict` |
 | Merge blocked | Foreman | The merge gate exits 6 | A script (`gate.py`). A `gate-file` or `loop-file` block: tell the person and merge nothing |
 | High difficulty | Person | The merge gate passed | A prompt (`SKILL.md`) |
 | Done | Foreman | cleanup ended | — |
 
-A script holds that every loop can reach `stop` (`config.py check`). Only
-prompts hold that a cycle ends: fix and recheck, and the rounds of the
-verification session.
+A script holds that every loop can reach `stop` (`config.py check`), and
+`status.py note` caps repeated `recheck` changes (3 per round) and
+verification send-backs (at round 3), routing both to `stop` for the person.
 
 ### Management loop
 

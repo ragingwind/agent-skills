@@ -163,8 +163,9 @@ For a new review or a recheck after changes, including simplify edits:
    outcome (`approved` or `changes`). No verdict: run it once more; then stop
    as blocked.
 
-After the third `recheck` that still says `changes`, stop at a decision
-point.
+After the third `recheck` that still says `changes` in the same round,
+`status.py note` routes to `stop`; stop at a decision point and escalate to
+the person.
 
 ## Finalize and the gate
 

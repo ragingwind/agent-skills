@@ -77,6 +77,8 @@ TASKS = "~/.local/state/agent-foreman/tasks"
 EVENTS = ["start", "end", "progress", "stop"]
 STOP = "stop"
 BEATS = ["heartbeat", "turn-end"]
+MAX_RECHECKS = 3
+MAX_ROUNDS = 3
 
 # Runs on the task machine, where both the journals and their clock live.
 READER = """
@@ -172,6 +174,21 @@ def stage_rows(path):
 def check_steps(task_loop):
     """The ids of the verification session's steps."""
     return {s["id"] for s in (task_loop or {}).get("check", []) if isinstance(s, dict) and "id" in s}
+
+
+def cap_reason(task_loop, rows, step, outcome, target, round_number):
+    """Return a cap key when a retry or verification cycle must stop for the person."""
+    if not target or target == STOP:
+        return None
+    current_round = round_number or 1
+    if step == "recheck" and outcome == "changes":
+        prior = sum(1 for r in rows if r.get("event") == "end" and r.get("step") == "recheck"
+                    and r.get("outcome") == "changes" and (r.get("round") or 1) == current_round)
+        if prior + 1 >= MAX_RECHECKS:
+            return "recheck"
+    if step in check_steps(task_loop) and current_round >= MAX_ROUNDS:
+        return "rounds"
+    return None
 
 
 def active_round(rows, step, checks=()):
@@ -433,16 +450,22 @@ def main(argv):
                 print(f"status.py: {problem}", file=sys.stderr)
                 return 2
         step = args.step or (entry or {}).get("id", "")
+        prior_rows = list(stage_rows(path))
         round_number = args.round
         if round_number is None and entry is not None:
-            round_number = active_round(list(stage_rows(path)), step, check_steps(task_loop)) or 1
+            round_number = active_round(prior_rows, step, check_steps(task_loop)) or 1
+        cap = None
+        if task_loop is not None and args.event == "end" and args.outcome:
+            cap = cap_reason(task_loop, prior_rows, step, args.outcome, target, round_number)
+            if cap:
+                target = STOP
         if (entry and args.event == "start" and entry["actor"] == "lead"
                 and (args.stage != "plan" or step in ("build", "finalize"))):
             from gate import finding_problems, planning_problems
             problems = finding_problems(os.path.dirname(path))
             if task_loop.get("triage"):
                 problems += planning_problems({"task_dir": os.path.dirname(path)}, task_loop["triage"],
-                                              list(stage_rows(path)))
+                                              prior_rows)
             if problems:
                 print(f"status.py: {'; '.join(problems)}", file=sys.stderr)
                 return 2
@@ -459,6 +482,8 @@ def main(argv):
                     row["head"] = head_commit()
         if args.outcome:
             row.update(outcome=args.outcome, to=target)
+            if cap:
+                row["cap_reached"] = cap
             if entry and entry["actor"] == "qa" and args.outcome == "script" and target == "verify":
                 from gate import sha256_file
                 try:
@@ -501,7 +526,12 @@ def main(argv):
                 print("now: " + describe(task_loop, entry["id"]))
             elif args.event == "end":
                 target_step = step_of(task_loop, target)
-                if target == STOP:
+                if cap == "recheck":
+                    print(f"next: stop: recheck reached the {MAX_RECHECKS}-attempt cap in round {round_number or 1}; "
+                          "write a stop line and escalate to the person.")
+                elif cap == "rounds":
+                    print(f"next: stop: verification reached the {MAX_ROUNDS}-round cap; escalate to the person.")
+                elif target == STOP:
                     print("next: stop: no step follows; this is a stop point.")
                 elif target_step is not None and target_step["actor"] == "foreman" and not args.file:
                     print("next: " + describe(task_loop, target) + " This step is the foreman's: write a stop "

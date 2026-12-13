@@ -201,10 +201,16 @@ class Timing:
         if event == "end":
             self.close(step, at, "finished")
             target = row.get("to")
+            capped = bool(row.get("cap_reached"))
             if phase == "check":
-                self.passed[name] = step.head if target == "stop" else None
-                self.checks_ok[name] = target == "stop"
-            if isinstance(target, str) and target and target != "stop":
+                passed = target == "stop" and not capped
+                self.passed[name] = step.head if passed else None
+                self.checks_ok[name] = passed
+            if capped:
+                self.end_alert = (step, {"revision": self.revision, "at": at, "reason": "reported",
+                                         "done": str(row.get("done") or ""), "cap_reached": row["cap_reached"],
+                                         "evidence": "status.jsonl"})
+            elif isinstance(target, str) and target and target != "stop":
                 opened = self.open_step(target, round_number, at)
                 if phase == "check" and self.steps.get(target, {}).get("phase") == "work":
                     self.end_alert = None
@@ -218,7 +224,8 @@ class Timing:
                     # A check that passed at the commit handed on keeps its verdict.
                     if settings["phase"] == "check" and not (head and self.passed.get(successor) == head):
                         self.handoff(self.open_step(successor, round_number, at), at, "verify-ready")
-            if (phase == "check" and target == "stop" and self.checks_ok and all(self.checks_ok.values())
+            if (phase == "check" and target == "stop" and not capped and self.checks_ok
+                    and all(self.checks_ok.values())
                     and not any(self.steps.get(s, {}).get("phase") == "check" for s in self.live)):
                 self.end_alert = (step, {"revision": self.revision, "at": at, "reason": "merge-ready",
                                          "evidence": "status.jsonl"})

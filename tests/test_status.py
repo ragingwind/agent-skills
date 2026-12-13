@@ -199,6 +199,91 @@ class Note(unittest.TestCase):
                 env={"AF_STATUS_FILE": ""})  # the foreman, for a check step
         self.assertIn("next: verify (verify, lead): Check it.", r.stdout)
 
+    def test_recheck_cap_stops_on_third_changes_per_round(self):
+        task_loop = {
+            "lead_profile": "sonnet",
+            "work": [
+                {"id": "fix", "stage": "review", "label": "7 review", "actor": "lead", "does": "Fix it.",
+                 "skills": [], "next": {"done": "recheck"}},
+                {"id": "recheck", "stage": "review", "label": "7 review", "actor": "pair", "does": "Recheck it.",
+                 "skills": [], "next": {"changes": "fix", "approved": "stop"}},
+            ],
+            "check": [{"id": "redteam-review", "stage": "test", "label": "7 test", "actor": "redteam",
+                       "does": "Break it.", "skills": [], "next": {"changes": "fix", "approved": "stop"}}],
+        }
+        self.home.write("loop.json", task_loop)
+        checkout = os.path.join(self.home.root, "checkout")
+        os.makedirs(checkout)
+        for args in (["init", "-q"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty",
+                                      "-m", "x"]):
+            subprocess.run(["git", *args], cwd=checkout, check=True)
+        head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=checkout, capture_output=True, text=True).stdout.strip()
+
+        def save_pair(idx, rnd):
+            self.home.write(f"reviews/pair-{idx}.json", {"result": "- must-fix [F1]: still broken\n\nVerdict: changes"})
+            self.home.write(f"reviews/pair-{idx}.meta.json",
+                            {"role": "pair", "agent": f"pair-{idx}", "profile": "opus", "head": head, "ok": True,
+                             "step": "recheck", "round": rnd, "ended": f"2026-12-14T00:0{idx}:00Z"})
+
+        env = {"AF_STATUS_FILE": self.file, "HERDR_TAB_ID": ""}
+        for attempt in (1, 2):
+            save_pair(attempt, 1)
+            r = run("status.py", "note", "--stage", "review", "--step", "recheck", "--event", "end",
+                    "--outcome", "changes", "--round", "1", "--done", f"pair recheck #{attempt}",
+                    env=env, workdir=checkout)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("next: fix", r.stdout)
+            self.assertEqual(lines(self.file)[-1]["to"], "fix")
+            self.assertNotIn("cap_reached", lines(self.file)[-1])
+        save_pair(3, 1)
+        r = run("status.py", "note", "--stage", "review", "--step", "recheck", "--event", "end",
+                "--outcome", "changes", "--round", "1", "--done", "pair recheck #3", env=env, workdir=checkout)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("next: stop: recheck reached the 3-attempt cap", r.stdout)
+        third = lines(self.file)[-1]
+        self.assertEqual((third["to"], third["cap_reached"]), ("stop", "recheck"))
+        # Timing treats a capped work stop as an escalation report, not verify-ready.
+        with open(self.file, encoding="utf-8") as f:
+            summary = status.summarize(f.read().splitlines(), 30, task_loop=task_loop, task="7")
+        reasons = [a["reason"] for a in summary["attention"]]
+        self.assertIn("reported", reasons)
+        self.assertNotIn("verify-ready", reasons)
+        # Round 2 resets the per-round recheck count.
+        save_pair(4, 2)
+        r = run("status.py", "note", "--stage", "review", "--step", "recheck", "--event", "end",
+                "--outcome", "changes", "--round", "2", "--done", "round 2 recheck #1", env=env, workdir=checkout)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("next: fix", r.stdout)
+        self.assertEqual(lines(self.file)[-1]["to"], "fix")
+
+    def test_verification_round_cap_stops_at_round_three(self):
+        task_loop = {
+            "work": [{"id": "build", "stage": "build", "label": "7 build", "actor": "lead", "does": "Build it.",
+                      "skills": [], "next": {"done": "stop"}}],
+            "check": [{"id": "redteam-review", "stage": "test", "label": "7 test", "actor": "redteam",
+                       "does": "Break it.", "skills": [], "next": {"changes": "build", "approved": "stop"}}],
+        }
+        self.home.write("loop.json", task_loop)
+        env = {"AF_STATUS_FILE": ""}
+        for rnd in (1, 2):
+            r = run("status.py", "note", "--file", self.file, "--stage", "test", "--step", "redteam-review",
+                    "--event", "end", "--outcome", "changes", "--round", str(rnd), "--done", f"findings r{rnd}", env=env)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("next: build", r.stdout)
+            self.assertEqual(lines(self.file)[-1]["to"], "build")
+        r = run("status.py", "note", "--file", self.file, "--stage", "test", "--step", "redteam-review",
+                "--event", "end", "--outcome", "changes", "--round", "3", "--done", "findings r3", env=env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("next: stop: verification reached the 3-round cap", r.stdout)
+        capped = lines(self.file)[-1]
+        self.assertEqual((capped["to"], capped["cap_reached"]), ("stop", "rounds"))
+        # Timing must not treat a capped check failure as merge-ready.
+        with open(self.file, encoding="utf-8") as f:
+            summary = status.summarize(f.read().splitlines(), 30, task_loop=task_loop, task="7")
+        reasons = [a["reason"] for a in summary["attention"]]
+        self.assertIn("reported", reasons)
+        self.assertNotIn("merge-ready", reasons)
+
     def test_only_the_foreman_ends_its_own_step(self):
         self.home.write("loop.json", {"work": [
             {"id": "plan", "stage": "plan", "label": "7 plan", "actor": "lead", "does": "Plan it.", "skills": [],
