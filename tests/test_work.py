@@ -160,6 +160,34 @@ class WorkRecord(unittest.TestCase):
         self.assertIn(("10", "pull request #7 merged but the item is still active"),
                       {(v["id"], v["problem"]) for v in json.loads(r.stdout)["violations"]})
 
+    def test_a_promotion_collects_what_its_epic_children_left_to_it(self):
+        self.add("40", "--promotes", "epic/40", "--depends-on", "11", "--evidence", "into epic/40")
+        self.assertIn("same branch", self.cli("add", "--id", "41", "--kind", "issue", "--promotes",
+                                              "epic/40").stderr)
+        self.assertIn("does not take --promotes", self.cli("link", "--id", "40", "--depends-on", "30",
+                                                           "--evidence", "x", "--promotes", "b").stderr)
+        tasks = "state/agent-foreman/projects/o-r/tasks"
+        self.home.write(f"{tasks}/11/loop.json", {"deferred": ["full-test", "user-scenario"],
+                                                  "triage": {"kinds": ["ui", "api-contract"]}})
+        read = self.call("read")
+        self.assertEqual(read["promotions"], {"40": {"branch": "epic/40", "children": ["11"],
+                                                     "deferred": ["full-test", "user-scenario"],
+                                                     "kinds": ["api-contract", "ui"], "unread": []}})
+        self.assertNotIn("40", read["ready"])  # it waits for its children
+        self.call("adopt", "--id", "30", "--owner", "f", "--evidence", "started")
+        self.call("update", "--id", "30", "--claim-id", self.claim_id("30"), "--data", '{"base": "epic/40"}')
+        gh = self.home.write("bin/gh", "#!/bin/sh\necho 1\n")
+        Path(gh).chmod(0o755)
+        env = {"PATH": str(Path(gh).parent) + os.pathsep + os.environ["PATH"]}
+        problems = {(v["id"], v["problem"]) for v in json.loads(self.cli("check", "--gh", env=env).stdout)["violations"]}
+        self.assertIn(("30", "goes into epic/40, but its promotion 40 does not depend on it"), problems)
+        self.assertIn(("40", "epic/40 merged into main before its promotion ran the deferred checks"), problems)
+        self.call("link", "--id", "40", "--depends-on", "30", "--evidence", "base epic/40")
+        read = self.call("read")["promotions"]["40"]
+        self.assertEqual((read["children"], read["unread"]), (["11", "30"], ["30"]))
+        problems = {v["problem"] for v in json.loads(self.cli("check").stdout)["violations"]}
+        self.assertFalse(any("goes into" in p for p in problems))
+
     def test_check_finds_a_finished_item_with_no_cleanup(self):
         self.claim()
         claim = self.claim_id("10")

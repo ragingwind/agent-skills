@@ -6,6 +6,7 @@ order, its state and where it runs, in one file with one writer.
   work.py show     --project R
   work.py add      --project R --id ID --kind issue|chore [--issue N ...] [--milestone M]
                    [--depends-on ID ... --evidence TEXT] [--from-issue] [--guide G] [--priority M ...]
+                   [--promotes BRANCH]
   work.py link     --project R --id ID --depends-on ID --evidence TEXT
   work.py claim    --project R --owner SESSION [--batch N|none] [--id ID] [--reclaim CLAIM_ID]
   work.py adopt    --project R --id ID --owner SESSION --evidence TEXT
@@ -35,6 +36,16 @@ that has an item must depend on the task, so no claim takes deferred
 scope early. With --gh it also checks that each such issue's body names
 the task's issue or pull request. A named issue with no item is listed as
 `outside`. Exit 1 when something must be fixed.
+
+An item with `promotes` (add --promotes BRANCH) merges an epic branch into
+main. It depends on every item that goes into that branch, so it starts
+after them, and it runs the check stages they left to it (loop.epic.defer).
+`read` lists each promotion's `children`, the `deferred` stages and the
+`kinds` of change from their archived task folders (to pass as --kind when
+the promotion is triaged), and `unread` children whose folder holds no
+loop.json. `check` reports an active item going into the branch that the
+promotion does not depend on, and with --gh a branch merged into main
+before its promotion is done.
 
 Facts kept elsewhere are not stored: step, round and stops (the task's
 status.jsonl), profile, pane and session (the terminal record), difficulty
@@ -119,10 +130,15 @@ def validate(doc):
         if run is not None and (state != "active" or not isinstance(run, dict) or not set(run) <= set(RUN_FIELDS)
                                 or not all(v is None or isinstance(v, (str, int)) for v in run.values())):
             raise ValueError(f"{key}: run holds {', '.join(RUN_FIELDS)} of an active item only")
+        if "promotes" in item and not text(item["promotes"]):
+            raise ValueError(f"{key}: promotes must name an epic branch")
         for field in NOTE_FIELDS:
             if item.get(field) is not None and (not text(item[field]) or state == "done"):
                 raise ValueError(f"{key}: {field} must be text, and a done item has none")
         items[key] = item
+    branches = [item["promotes"] for item in items.values() if "promotes" in item]
+    if len(set(branches)) != len(branches):
+        raise ValueError("two items promote the same branch")
     for key, item in items.items():
         if unknown := set(item.get("depends_on", [])) - items.keys():
             raise ValueError(f"{key}: unknown dependencies {', '.join(sorted(unknown))}")
@@ -274,7 +290,7 @@ def cmd_add(args):
         if any(item["id"] == args.id for item in doc["items"]):
             raise ValueError(f"{args.id} is already in the work record")
         item = {"id": args.id, "kind": args.kind, "issues": issues, "milestone": args.milestone,
-                "depends_on": [], "state": "pending"}
+                "depends_on": [], "state": "pending", **({"promotes": args.promotes} if args.promotes else {})}
         doc["items"].append(item)
         for prerequisite in args.depends_on or ():
             add_edge(doc, args.id, prerequisite, args.evidence)
@@ -398,6 +414,34 @@ def merged(repo, pr):
     return None if out.returncode != 0 else out.stdout.strip() == "true"
 
 
+def promotions(doc):
+    """Each promotion item's children and what they left to it (module docstring)."""
+    from config import project_dir
+    out = {}
+    for item in doc["items"]:
+        if "promotes" not in item:
+            continue
+        deferred, kinds, unread = set(), set(), []
+        for child in item.get("depends_on", []):
+            path = os.path.join(project_dir(doc["repo"]), "tasks", child, "loop.json")
+            try:
+                with open(path, encoding="utf-8") as f:
+                    saved = json.load(f)
+                deferred.update(saved.get("deferred", []))
+                kinds.update((saved.get("triage") or {}).get("kinds", []))
+            except (OSError, ValueError, AttributeError, TypeError):
+                unread.append(child)
+        out[item["id"]] = {"branch": item["promotes"], "children": item.get("depends_on", []),
+                           "deferred": sorted(deferred), "kinds": sorted(kinds), "unread": unread}
+    return out
+
+
+def branch_merged(repo, branch):
+    out = subprocess.run(["gh", "pr", "list", "--repo", repo, "--head", branch, "--base", "main", "--state",
+                          "merged", "--json", "number", "--jq", "length"], capture_output=True, text=True)
+    return None if out.returncode != 0 else out.stdout.strip() not in ("", "0")
+
+
 def violations(doc, batch, use_gh):
     plan = schedule(doc, batch)
     items = {item["id"]: item for item in doc["items"]}
@@ -420,6 +464,13 @@ def violations(doc, batch, use_gh):
         if item["state"] in ("done", "verifying") and item["id"] in launched - cleaned:
             found.append({"id": item["id"], "problem": f"{item['state']} after a lead ran, but the log has no cleanup",
                           "fix": "run Cleanup (ops.after_merge), which logs the cleanup event"})
+    promoted = {item["promotes"]: item for item in doc["items"] if "promotes" in item}
+    for key in plan["active"]:
+        target = promoted.get((items[key].get("run") or {}).get("base"))
+        if target is not None and key not in target.get("depends_on", []):
+            found.append({"id": key, "problem": f"goes into {target['promotes']}, but its promotion "
+                                                f"{target['id']} does not depend on it",
+                          "fix": f"work.py link --id {target['id']} --depends-on {key} --evidence <its base>"})
     if plan["next"] is not None:
         found.append({"id": plan["next"]["id"], "problem": "ready with room in the batch, and nobody claimed it",
                       "fix": "work.py claim, or tell the person why it waits"})
@@ -429,6 +480,11 @@ def violations(doc, batch, use_gh):
             if pr is not None and merged(doc["repo"], pr):
                 found.append({"id": key, "problem": f"pull request #{pr} merged but the item is still active",
                               "fix": "run Cleanup, which records it done"})
+        for branch, item in promoted.items():
+            if item["state"] != "done" and branch_merged(doc["repo"], branch):
+                found.append({"id": item["id"], "problem": f"{branch} merged into main before its promotion ran "
+                                                          "the deferred checks",
+                              "fix": "tell the person, and run the promotion's checks on main"})
     return found
 
 
@@ -642,13 +698,14 @@ NEEDS = {
 ALLOWED = {
     "read": {"batch"}, "show": set(), "check": {"batch", "gh"}, "migrate": {"resolve", "write"},
     "followups": {"id", "file", "gh"},
-    "add": {"id", "kind", "issue", "milestone", "depends_on", "evidence", "guide", "priority", "from_issue"},
+    "add": {"id", "kind", "issue", "milestone", "depends_on", "evidence", "guide", "priority", "from_issue",
+            "promotes"},
     "link": {"id", "depends_on", "evidence"}, "claim": {"owner", "batch", "id", "reclaim"},
     "adopt": {"id", "owner", "evidence"}, "update": {"id", "claim_id", "data"},
     "record": {"id", "state", "evidence", "claim_id", "depends_on"},
 }
 OPTIONS = ("id", "kind", "issue", "milestone", "depends_on", "evidence", "guide", "priority", "owner", "batch",
-           "reclaim", "claim_id", "data", "state", "gh", "resolve", "write", "from_issue", "file")
+           "reclaim", "claim_id", "data", "state", "gh", "resolve", "write", "from_issue", "file", "promotes")
 DEFAULTS = {"batch": 1, "gh": False, "write": False, "from_issue": False}
 
 
@@ -665,6 +722,7 @@ def main(argv):
     ap.add_argument("--file", help="followups: the handoff or pull request body; - reads stdin")
     ap.add_argument("--from-issue", action="store_true", help="add: link what the issues' Depends on lines name")
     ap.add_argument("--guide")
+    ap.add_argument("--promotes", metavar="BRANCH", help="add: the epic branch this item merges into main")
     ap.add_argument("--priority", action="append", help="add: a priority milestone, in order")
     ap.add_argument("--owner", help="the Foreman session")
     ap.add_argument("--batch", type=batch_limit, default=1, help="most items active at once, or none (default 1)")
@@ -702,7 +760,8 @@ def main(argv):
     code = 0
     try:
         if args.command == "read":
-            result = schedule(load(args.project), args.batch)
+            doc = load(args.project)
+            result = {**schedule(doc, args.batch), "promotions": promotions(doc)}
         elif args.command == "show":
             print(cmd_show(args))
             return 0

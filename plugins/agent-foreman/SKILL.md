@@ -426,6 +426,11 @@ files it is expected to touch.
 - **Dependencies**: `--from-issue` links what the issue's "Depends on"
   lines name. Add others, from the epic plan or the planner setup bound to
   `register`, with `link` and their evidence.
+- **Epic promotion**: for work merged into an epic branch, add the item that
+  merges the branch into main with `--promotes <branch>`, and link it to
+  every item that goes into the branch. `work.py read` lists under
+  `promotions` the stages they deferred and their kinds of change: triage
+  the promotion with those kinds and run the deferred stages there.
 
 The project may plan many issues itself: an epic's sub-issue list and its
 dependency order, from the issue or from the project's planning skill. When

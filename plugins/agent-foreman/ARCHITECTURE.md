@@ -611,6 +611,11 @@ Pass conditions are code, not prose (`scripts/gate.py`).
   `loop.json` lists them as `deferred`; a deferred role does not run, and a
   deferred `full-test` leaves the gate without the full test. The setting
   is part of the rules version, so a replay shows the change.
+  A work item with `promotes` names the epic branch it merges into main and
+  depends on every item that goes into it; `work.py read` collects their
+  deferred stages and kinds, and `work.py check` reports an item going into
+  the branch that the promotion does not depend on, and with `--gh` a branch
+  merged into main before its promotion is done.
 - **Immediate alerts**: `status.py watch` follows the task journal on the
   machine that writes it. It waits for a recorded block or input request,
   a stop report, a failed role launch, or an active step's
