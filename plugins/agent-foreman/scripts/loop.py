@@ -8,7 +8,7 @@ Settings shape (`loop` in the settings):
                    "accept": [passing verdicts]}; no_edit takes the edit tools from the role's agent
   prompts  key -> fixed prompt text a role gets; `loop.py prompt` fills in
            <task>, <repo>, <base>, <head>, <diff>, <task folder>, <skill>,
-           <skills>, <full test command> and <trivial>
+           <skills>, <full test command>, <scenario command> and <trivial>
   work     the build session's steps (one task, one pull request), run by a lead
   check    the verification session's steps, started by the foreman once the
            lead is ready; an outcome may send the task back to a work step
@@ -842,6 +842,9 @@ def role_run(task_loop, task_dir, step_id, agent, head, launch, preview=None):
     values = {"task": task_loop["task"], "repo": task_loop["repo"], "base": base, "head": head, "diff": diff,
               "task folder": task_dir, "skill": skills or "none", "skills": skills or "none",
               "full test command": full_test_command(task_loop, r),
+              "scenario command": "python3 " + shlex.quote(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                                                        "scenario.py"))
+                                  + " run " + shlex.quote(os.path.join(task_dir, "scenario.md")) + " --dir .",
               "trivial": "yes" if task_loop.get("trivial") else "no"}
     for key, value in values.items():
         text = text.replace(f"<{key}>", value)

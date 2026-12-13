@@ -313,7 +313,13 @@ hash.
 A **scenario** (`scenario.md`) drives the change end to end through whatever
 surface it reaches, as a user or caller would: an API, a CLI, a UI, a job.
 The lead writes it in plan and runs it in verify in a fresh clone; QA runs it
-again without reading the diff.
+again without reading the diff. `scenario.py run` runs it: every step's
+commands in one bash shell with `set -eo pipefail`, each step's Expect lines
+matched in order against its output (`{n}` a number, `{*}` any text), and
+with `--write` the Agent blocks, the verdict and the commit it ran at
+(`Ran at:`) written back. The plan record refuses a step a machine cannot
+run (no command, no Expect line, a `<...>` placeholder); the verify record
+needs the `Ran at:` line.
 
 ### Check loop: the verification session (foreman)
 

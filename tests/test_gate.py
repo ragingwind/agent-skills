@@ -29,8 +29,8 @@ def pr(**over):
 PLAN = ("# Plan: x\n\n## Work breakdown\n\n| id | goal | done when | files | test | status | commit |\n"
         "|---|---|---|---|---|---|---|\n| W1 | a | b | c | test-first | done | abc1234 |\n\n## Decisions\n- none\n")
 HANDOFF = "# Handoff: x\n\n## Purpose\na\n\n## Decisions\nb\n\n## Tests\nc\n\n## Not touched\nd\n\n## Follow-ups\ne\n"
-SCENARIO = ("# Scenario: x\n\n### 1 · run it\nWhy.\n\n**Expect** — `ok`\n\n**Do**\n\n```bash\nrun\n```\n\n"
-            "**Agent**\n\n```\nok\n```\n\n## Closing\nVerdict: pass\nNothing left up.\n")
+SCENARIO = ("# Scenario: x\n\n### 1 · run it\nWhy.\n\n**Expect**\n\n```expect\nok\n```\n\n**Do**\n\n```bash\nrun\n```\n\n"
+            "**Agent**\n\n```\nok\n```\n\n## Closing\nVerdict: pass\nRan at: 0123abcd\nNothing left up.\n")
 
 
 def task_folder(home, answers=(), plan=PLAN, handoff=HANDOFF, scenario=SCENARIO):

@@ -331,11 +331,23 @@ its own, following the project's commit format.
 
 ### Scenario and verification
 
-For a nontrivial task, write `scenario.md` during planning. In Verify,
-run the scenario in a fresh clone, fill the Agent blocks, and record
-the last run's verdict. Write each expected result before running its
-command. Include environment setup and cleanup as steps. Run every step
-as written in order and restart from step 1 if you change the script.
+For a nontrivial task, write `scenario.md` during planning. A machine runs
+it, so every step is commands: no step a person does by hand, no `<...>`
+placeholder in a command. The steps run in order in one bash shell with
+`set -eo pipefail`, so a variable or directory from one step holds in the
+next. Write each step's Expect lines before running it: each must appear in
+the step's output, in order; write `{n}` for a number and `{*}` for any text
+that changes from run to run (ids, times, ports, versions). Include
+environment setup and cleanup as steps.
+
+In Verify, run it in a fresh clone at your head:
+
+```bash
+python3 <bundle>/scripts/scenario.py run <task folder>/scenario.md --dir <fresh clone> --write
+```
+
+It fills the Agent blocks and the closing `Verdict:` and `Ran at:` lines.
+After you change the script or the code, run it again from step 1.
 
 ````markdown
 # Scenario: <task title>
@@ -347,23 +359,27 @@ Environment: <the one command that brings it up>
 
 <One line: why this step is here.>
 
-**Expect** — <a quoted line, a count, a named result>
+**Expect**
+
+```expect
+<a line the output must hold, with {n} or {*} where it changes>
+```
 
 **Do**
 
 ```bash
-<the command>
+<the commands>
 ```
 
 **Agent**
 
 ```
-<what the last full run printed>
+<filled by scenario.py>
 ```
 
 ## Closing
 
-Verdict: <pass or fail>
+Verdict: <filled by scenario.py>
 - Brought up: <what>. Brought down: <how; it is gone>.
 - Not verified: <what no step checks, or "nothing">.
 ````

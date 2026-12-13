@@ -72,10 +72,10 @@ class RecordsMeetTheGate(unittest.TestCase):
         self.assertIn("work items not done: W1", evidence)
         self.assertIn("closing verdict is not pass", evidence)  # the template is not a pass
         done = plan.replace("| todo |", "| done |")
-        passed = scenario.replace("Verdict: <pass or fail>", "Verdict: pass")
+        passed = scenario.replace("Verdict: <filled by scenario.py>", "Verdict: pass")
         ok, evidence = self.docs(done, handoff, passed)
         self.assertIn("1 Agent block(s) with no output", evidence)  # the template's Agent block is not output
-        ok, evidence = self.docs(done, handoff, passed.replace("<what the last full run printed>", "ok"))
+        ok, evidence = self.docs(done, handoff, passed.replace("```\n<filled by scenario.py>\n```", "```\nok\n```"))
         self.assertTrue(ok, evidence)
 
 

@@ -12,11 +12,11 @@ Usage:
 `record` checks one step's evidence when it ends, before the task goes on:
 the evidence its end line gives (--done), and the checks listed by the step:
   work-breakdown  plan.md's work breakdown with test, status and commit columns
-  scenario-plan   scenario.md's numbered steps and their expected results
+  scenario-plan   scenario.md's steps, each with commands and Expect lines a machine can run
   commits         every done row has a commit in the clone and in HEAD's history
   focused-tests   a "Tests near the change" entry under plan.md's Checks
   smoke           a "Smoke" entry under plan.md's Checks
-  scenario-run    scenario.md's Agent outputs and closing verdict
+  scenario-run    scenario.md's Agent outputs, closing verdict and Ran at line (scenario.py run --write)
   handoff         handoff.md with its required sections
   a role's step   the role's latest completed answer in reviews/ and its verdict
 It prints one JSON object. Exit 0 means every record is present. Exit 6
@@ -1027,20 +1027,19 @@ def _breakdown_problems(plan_text):
 def _scenario_plan_problems(scenario):
     if scenario is None:
         return ["no scenario.md"]
-    problems = []
-    if not re.search(r"^###\s+\d+", scenario, re.M):
-        problems.append("scenario.md has no numbered step (### 1 · ...)")
-    if "**Expect**" not in scenario:
-        problems.append("scenario.md has no Expect line")
-    return problems
+    import scenario as scenarios
+    return [f"scenario.md: {p}" for p in scenarios.plan(scenario)[1]]
 
 
 def _scenario_run_problems(scenario):
     if scenario is None:
         return ["no scenario.md"]
     problems = []
-    if not re.match(r"Verdict:\s*\w+", (section(scenario, "Closing") or "").strip(), re.I):
+    closing = (section(scenario, "Closing") or "").strip()
+    if not re.match(r"Verdict:\s*\w+", closing, re.I):
         problems.append("scenario.md has no closing verdict")
+    if not re.search(r"^Ran at:\s*[0-9a-f]{7,}", closing, re.M):
+        problems.append("scenario.md has no Ran at line: run it with scenario.py run --write")
     empty = empty_agent_blocks(scenario)
     if empty:
         problems.append(f"scenario.md has {empty} Agent block(s) with no output")

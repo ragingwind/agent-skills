@@ -126,7 +126,8 @@ class Triage(unittest.TestCase):
         snapshot = self.home.write("task/loop.json", task_loop)
         self.home.write("task/plan.md", "## Work breakdown\n\n| ID | Test | Status | Commit |\n"
                         "| --- | --- | --- | --- |\n| W1 | tests | todo | |\n| W2 | tests | todo | |\n")
-        self.home.write("task/scenario.md", "### 1 · Submit the change\n\n**Expect** It appears in the list.\n")
+        self.home.write("task/scenario.md", "### 1 · Submit the change\n\n**Expect**\n\n```expect\nlisted\n```\n\n"
+                        "**Do**\n\n```bash\nsubmit\n```\n")
         status_path = str(Path(snapshot).with_name("status.jsonl"))
 
         def note(stage, step, event, *args):
