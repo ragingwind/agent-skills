@@ -1,6 +1,6 @@
 # Work record
 
-Part of the agent-foreman skill (`SKILL.md`); its words and rules apply here.
+Part of the `agent-foreman` skill (`../skills/agent-foreman/SKILL.md`); its words and rules apply here.
 
 ## Work record
 

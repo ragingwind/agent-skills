@@ -66,10 +66,11 @@ class TestInstall(unittest.TestCase):
         self.assertEqual(zshrc.read_text(), "# Zsh settings\n")
         self.assertFalse((self.bin / "claude-foreman").exists())
         self.assertTrue((self.skill / "SKILL.md").is_file())
-        self.assertTrue((self.skill / "skills" / "config-report" / "SKILL.md").is_file())
-        self.assertTrue((self.skill / "skills" / "assign-tester" / "SKILL.md").is_file())
+        for name in ("agent-foreman", "setup", "config-report", "assign-tester", "retro", "error-report"):
+            self.assertTrue((self.skill / "skills" / name / "SKILL.md").is_file(), name)
         self.assertTrue((self.skill / "terminals" / "codex.md").is_file())
         self.assertFalse((self.skill / ".claude-plugin").exists())
+        self.assertFalse((self.skill / "antigravity").exists())
         arguments = ["-C", str(self.home / "project with spaces"), "--model", "example-model"]
         self.check_command("codex-foreman", "codex", arguments, ["--yolo", "$agent-foreman", *arguments])
         self.check_command("codex-foreman-auto", "codex", arguments, ["--approve-for-me", "$agent-foreman", *arguments])
@@ -118,12 +119,15 @@ class TestInstall(unittest.TestCase):
                 self.assertEqual(json.loads((staged / "plugin.json").read_text())["name"], "agent-foreman")
                 self.assertTrue((staged / installer.MARKER).is_file())
                 self.assertTrue((staged / "agents" / "agent-foreman.md").is_file())
-                skill = staged / "skills" / "agent-foreman"
-                self.assertIn("(WORKFLOW.md)", (skill / "SKILL.md").read_text())
-                self.assertEqual((skill / "WORKFLOW.md").read_bytes(), (INSTALLER.parents[1] / "SKILL.md").read_bytes())
-                self.assertTrue((skill / "scripts" / "config.py").is_file())
-                self.assertTrue((skill / "skills" / "assign-tester" / "SKILL.md").is_file())
-                self.assertFalse((skill / "antigravity").exists())
+                for name in ("agent-foreman", "setup", "config-report", "assign-tester", "retro", "error-report"):
+                    skill_file = staged / "skills" / name / "SKILL.md"
+                    self.assertTrue(skill_file.is_file(), name)
+                    self.assertLess(skill_file.stat().st_size, 24_000, name)
+                self.assertEqual((staged / "skills" / "agent-foreman" / "SKILL.md").read_bytes(),
+                                 (INSTALLER.parents[1] / "skills" / "agent-foreman" / "SKILL.md").read_bytes())
+                self.assertTrue((staged / "scripts" / "config.py").is_file())
+                self.assertFalse((staged / "antigravity").exists())
+                self.assertFalse((staged / ".claude-plugin").exists())
             else:
                 self.assertIsNotNone(staged)
                 self.assertEqual(command, ["agy", "plugin", "enable", "agent-foreman"])
@@ -215,7 +219,8 @@ class TestInstall(unittest.TestCase):
         plugin, = [entry for entry in json.loads(plugins.stdout) if entry["name"] == "agent-foreman"]
         self.assertTrue(plugin["enabled"])
         self.assertIn("agent-foreman", plugin["agents"])
-        self.assertIn("agent-foreman", plugin["skills"])
+        for name in ("agent-foreman", "setup", "config-report", "assign-tester", "retro", "error-report"):
+            self.assertIn(name, plugin["skills"])
         self.assertTrue(os.access(self.bin / "antigravity-foreman", os.X_OK))
         self.assertTrue(os.access(self.bin / "antigravity-foreman-auto", os.X_OK))
 

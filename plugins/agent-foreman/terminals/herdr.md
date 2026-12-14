@@ -100,7 +100,7 @@ H agent rename <pane> <name>
 - For a Codex lead, confirm it stays live with `H agent get <pane>` after
   handling trust.
 - When the pane shows `launch.py:` and a shell prompt instead of the agent,
-  read the exit line and go to `SKILL.md` "Launch".
+  read the exit line and go to `../skills/agent-foreman/SKILL.md` "Launch".
 
 ## Send the brief
 

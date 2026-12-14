@@ -7,7 +7,7 @@ description: Show an Agent Foreman project's saved workflow, including what each
 
 Report the workflow a new task would use. Use read-only queries and stop
 after showing the report. Setup and task execution have their own entry
-points in [Agent Foreman](../../SKILL.md).
+points in [Setup](../setup/SKILL.md) and [Agent Foreman](../agent-foreman/SKILL.md).
 
 ## Read the effective settings
 

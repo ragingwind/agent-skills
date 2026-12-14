@@ -347,7 +347,7 @@ where that comes from, its level, and its state. The state is bound, the
 prompt, or open (a gap, or a question left for later). Use the approved
 step prompt for an unmatched step and the general description when no
 project prompt has been saved. Log the open steps, so the retro
-comes back to them (`SKILL.md` "Retro"):
+comes back to them (`../skills/retro/SKILL.md`):
 
 ```bash
 python3 <skill>/scripts/log.py add --project <repo> --event setup --text "<n> steps fitted, <m> open" \

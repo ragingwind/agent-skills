@@ -52,4 +52,4 @@ python3 <skill>/scripts/config.py report --project <repo> --language ko
 
 ## 3. Save
 
-At the scope the person chose (`setup.md` "4. Save").
+At the scope the person chose (`../skills/setup/SKILL.md` "4. Save").

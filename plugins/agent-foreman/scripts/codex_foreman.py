@@ -16,8 +16,9 @@ from config import cache_dir, read_json, state_dir, user_path
 from session import codex_record_path
 
 SKILL = Path(__file__).resolve().parents[1]
+SKILL_ENTRY = SKILL if (SKILL / "SKILL.md").is_file() else SKILL / "skills" / "agent-foreman"
 BOOT = (
-    "Load $agent-foreman. You are the Foreman. Follow the Codex controller "
+    f"Load $agent-foreman. You are the Foreman (plugin root: {SKILL}). Follow the Codex controller "
     "instructions in terminals/codex.md before handling the user's request. "
     "Reconcile any saved tasks, then wait for the user's request."
 )
@@ -35,9 +36,9 @@ def install_skill(root):
     link = root / ".agents" / "skills" / "agent-foreman"
     link.parent.mkdir(parents=True, exist_ok=True)
     try:
-        link.symlink_to(SKILL, target_is_directory=True)
+        link.symlink_to(SKILL_ENTRY, target_is_directory=True)
     except FileExistsError:
-        if not link.is_symlink() or link.resolve() != SKILL:
+        if not link.is_symlink() or link.resolve() != SKILL_ENTRY:
             raise ValueError(f"{link} is already in use; choose a checkout without that skill link")
     codex._exclude(root, ["/.agents/skills/agent-foreman"])
 

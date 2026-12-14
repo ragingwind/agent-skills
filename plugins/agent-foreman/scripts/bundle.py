@@ -194,7 +194,7 @@ def build(repo, extra, project_names=()):
     Projects with Tester routing also carry the built-in Tester skill.
     """
     if not os.path.exists(project_path(repo)):
-        fail(EXIT_SETUP_NEEDED, f"project {repo} has no settings yet; run /agent-foreman:agent-foreman setup")
+        fail(EXIT_SETUP_NEEDED, f"project {repo} has no settings yet; run /agent-foreman:setup")
     cfg = load(repo)
     problems = settings_problems(cfg, repo=repo, project=True)
     if problems:
@@ -223,7 +223,7 @@ def build(repo, extra, project_names=()):
             if name in required:
                 fail(EXIT_SETUP_NEEDED, f"skill not available on this machine: {value} (config.py skills lists the "
                                         f"ones that are; a plugin loaded with --plugin-dir goes in plugin_dirs: "
-                                        f"/agent-foreman:agent-foreman setup)")
+                                        f"/agent-foreman:setup)")
             warnings.append(value)
     shorts = [r.split(":")[-1] for r in refs]
     if len(set(shorts)) != len(shorts):

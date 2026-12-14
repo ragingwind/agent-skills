@@ -1,6 +1,6 @@
 {
   "name": "agent-foreman",
-  "version": "0.2.2",
+  "version": "0.3.0",
   "description": "A coordinating agent for coding tasks, using your project's tools and workflow.",
   "author": {
     "name": "Jimmy Moon",
@@ -8,6 +8,6 @@
   },
   "homepage": "https://github.com/ragingwind/agent-skills/tree/main/plugins/agent-foreman",
   "repository": "https://github.com/ragingwind/agent-skills",
-  "skills": ".",
+  "skills": "./skills",
   "license": "MIT"
 }

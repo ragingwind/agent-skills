@@ -127,7 +127,7 @@ the first record that finishes its turn, so a turn another controller sent
 later is not returned in its place. It opens a
 streaming SSH command when the journal is on a remote machine. Rex's
 native process wait detects exit or disconnection. Turn completion comes
-from the managed harness hook. See the [task commands](SKILL.md#terminal-operations),
+from the managed harness hook. See the [task commands](manage/terminal-ops.md#terminal-operations),
 [backend settings](setup/project.md#interactive-terminal) and
 [verification runbook](../../docs/terminal-backends.md).
 
@@ -415,9 +415,9 @@ None of them runs on the lead's profile (section 4).
 | Blocked | Lead | Something it cannot get or do, after trying once more | A prompt; the stop line with `--blocked` |
 | Waiting for the foreman | Lead | After plan when triage requires a checkpoint or the person requests one | `status.py note` tells the Lead to wait. Foreman records the decision and returns the next step. |
 | The third recheck still says `changes` | Lead | fix and recheck repeat | `status.py note` counts `recheck` `changes` per round and routes the third to `stop` (`cap_reached: "recheck"`) |
-| Ask the person | Foreman | No verdict, an `environment` mismatch, a `not run` test, a failure that also fails on the base, 3 rounds that still find something | `status.py note` routes a check failure at round 3 to `stop` (`cap_reached: "rounds"`); other triggers are held by `SKILL.md`. Merging anyway takes `gate.py run --skip verdict:<role>`; the gate refuses a bare `verdict` |
+| Ask the person | Foreman | No verdict, an `environment` mismatch, a `not run` test, a failure that also fails on the base, 3 rounds that still find something | `status.py note` routes a check failure at round 3 to `stop` (`cap_reached: "rounds"`); other triggers are held by `skills/agent-foreman/SKILL.md`. Merging anyway takes `gate.py run --skip verdict:<role>`; the gate refuses a bare `verdict` |
 | Merge blocked | Foreman | The merge gate exits 6 | A script (`gate.py`). A `gate-file` or `loop-file` block: tell the person and merge nothing |
-| High difficulty | Person | The merge gate passed | A prompt (`SKILL.md`) |
+| High difficulty | Person | The merge gate passed | A prompt (`skills/agent-foreman/SKILL.md`) |
 | Done | Foreman | cleanup ended | — |
 
 A script holds that every loop can reach `stop` (`config.py check`), and
@@ -805,7 +805,7 @@ script compares a copy the lead can write against the record it cannot.
   tool and file-kind names, never the conversation's text. `usage.py
   report` lists the largest sources for the retro.
 - **Error reports**: `error-reports/E<n>.json` in the same folder, one per
-  problem, in one form (`errors.py`, `error-report.md`): what happened, the
+  problem, in one form (`errors.py`, `skills/error-report/SKILL.md`): what happened, the
   evidence, how to reproduce it, the cause, the fixes and their owners.
   `errors.py collect` copies the task's records into `E<n>/`, so they
   outlast the clean-up.
@@ -822,17 +822,24 @@ script compares a copy the lead can write against the record it cannot.
 
 ## 12. Layout
 
-One plugin that is one skill: `SKILL.md` sits at the plugin root, so the
-same folder installs as a plugin (with the `agent-foreman` agent) or links
-into `~/.claude/skills/agent-foreman` as a user skill.
+The plugin keeps its skills under `skills/<name>/SKILL.md` so Claude Code and
+Antigravity load every skill natively under one layout, while `install.py`
+installs a thin root `SKILL.md` entry in `~/.agents/skills/agent-foreman/` for
+Codex (`$agent-foreman`).
 
 | Path | Holds |
 | --- | --- |
-| `SKILL.md` | The foreman, and the entry to setup |
-| `manage/*.md` | The foreman's steps it reads when it reaches them (triage, brief, verification, merge, retro, the person, the work record, a work guide) |
-| `setup/` | Setup: `setup.md` runs the parts in order; `models.md`, `project.md`, `loop.md`, `other.md` |
+| `skills/agent-foreman/SKILL.md` | The main foreman coordinator skill |
+| `skills/setup/SKILL.md` | Setup entry skill; drives `setup/{models,project,loop,other}.md` |
+| `skills/config-report/SKILL.md` | Read-only workflow, stage, and prompt report |
+| `skills/assign-tester/SKILL.md` | Pre-merge, Preview, and Staging QA coordination (also bundled for QA projects) |
+| `skills/retro/SKILL.md` | Retrospective facts, token usage, and rule replay |
+| `skills/error-report/SKILL.md` | Structured error report workflow (`errors.py`) |
+| `manage/*.md` | The foreman's step guides read on demand (`evidence`, `preflight`, `terminal-ops`, `watch`, `triage`, `brief`, `verification`, `merge`, `person`, `work-guide`, `work-record`) |
+| `setup/*.md` | Setup parts (`models.md`, `project.md`, `loop.md`, `other.md`) |
 | `loop.md` | The lead's guide to its loop; every bundle carries it |
 | `scripts/`, `terminals/`, `adapters/`, `defaults.json` | The scripts, the terminal layer, the agent kinds, the standard settings |
 | `providers.json.sample` | The standard models by provider; setup copies it to `~/.config/agent-foreman/providers.json` for the person to edit |
-| `agents/agent-foreman.md` | `claude --agent agent-foreman`; only with the plugin installed |
+| `agents/agent-foreman.md` | `claude --agent agent-foreman`; only with the Claude Code plugin installed |
+| `antigravity/` | Native Antigravity plugin manifest and main agent (`antigravity-foreman`) |
 | `hooks/hooks.json` | The foreman's place across sessions (section 11); only with the plugin installed |

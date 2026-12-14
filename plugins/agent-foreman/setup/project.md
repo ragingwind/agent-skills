@@ -79,7 +79,7 @@ foreman's preflight checks it again.
 
 ## 4. Save
 
-At the project's level (`setup.md` "4. Save"). When the full test command
+At the project's level (`../skills/setup/SKILL.md` "4. Save"). When the full test command
 is new or changed, save without `tests` first: the clone and the remote
 run in step 5 read the machines from the saved settings. A new project's
 settings, with `tests` as step 5 adds it:

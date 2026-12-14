@@ -1,17 +1,26 @@
+---
+name: error-report
+description: >-
+  Open, collect evidence for, reproduce, analyze, and track an Agent Foreman
+  error report in `error-reports/E<n>.json` using `scripts/errors.py`. Use when
+  something goes wrong in a run or fails outside the normal review/gate loop.
+---
+
 # Error report
 
 When something goes wrong in a run, write it down in one form, so the
 person and the next session can track it, reproduce it, find its cause and
 fix it. `scripts/errors.py` keeps the reports, one JSON file each, in the
 project's folder on this machine (`error-reports/E<n>.json`). Its
-docstring lists every field and the rules it keeps.
+docstring lists every field and the rules it keeps. `<skill>` is the plugin
+root directory (`../..` from this file).
 
 ## When
 
 - The person says that something went wrong.
-- Something fails in a way that no rule in `SKILL.md` covers: the gate
-  blocks for a reason you cannot explain, a role ends with no verdict twice,
-  an agent or a script fails at start, or an agent does what its rules
+- Something fails in a way that no rule in `../agent-foreman/SKILL.md` covers:
+  the gate blocks for a reason you cannot explain, a role ends with no verdict
+  twice, an agent or a script fails at start, or an agent does what its rules
   forbid.
 - Not for a finding that a verdict or the gate sends back to the lead. That
   is the loop working.
@@ -37,7 +46,7 @@ python3 <skill>/scripts/errors.py new --project <repo> --title "<what went wrong
 - **Owner**:
   - `foreman`: this plugin's scripts and files.
   - `project`: the project's settings, its prompts, or its repository.
-  - `outside`: a provider, a model, herdr, or a machine.
+  - `outside`: a provider, a model, herdr, rex, or a machine.
   - When you are not sure, write `foreman`, and change it when the cause is
     known.
 
@@ -55,8 +64,8 @@ python3 <skill>/scripts/errors.py collect --project <repo> --id <E n>
 It copies the task folder to `<E n>/task/`: from your archive when the task
 was archived, else from the task's machine. It also copies your log lines
 for the task to `<E n>/log.jsonl`. Then add, one item each, what it does not
-copy: a pane's screen (save `H pane read` to a file in `<E n>/`), a part of
-a transcript, or a command with its output:
+copy: a pane's screen (save terminal `read` output to a file in `<E n>/`), a
+part of a transcript, or a command with its output:
 
 ```bash
 python3 <skill>/scripts/errors.py add --project <repo> --id <E n> --to evidence \

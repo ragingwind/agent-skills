@@ -1,6 +1,6 @@
 # Runbook for Herdr and Rex terminal backends
 
-Use the [terminal CLI](../plugins/agent-foreman/SKILL.md#terminal-operations)
+Use the [terminal CLI](../plugins/agent-foreman/manage/terminal-ops.md#terminal-operations)
 to start a pane task, send a prompt and recover the same task after reconnecting.
 The [project setup guide](../plugins/agent-foreman/setup/project.md#interactive-terminal)
 shows how to select a server.

@@ -19,6 +19,18 @@ HARNESSES = {"codex": ("Codex", "codex"), "claude": ("Claude Code", "claude"),
              "antigravity": ("Antigravity", "agy")}
 MARKER = ".foreman-user-install"
 LAUNCHER_HEADER = b"#!/usr/bin/env python3\n# Installed by Agent Foreman.\n"
+CODEX_ENTRY = """---
+name: agent-foreman
+description: Coordinate local or remote coding agents and inspect or set up a project's Foreman workflow.
+---
+
+# Agent Foreman
+
+Read [the Foreman skill](skills/agent-foreman/SKILL.md) in this directory.
+Companion skills live under `skills/<name>/SKILL.md` (`setup`, `config-report`,
+`assign-tester`, `retro`, `error-report`). Resolve scripts and guides relative
+to this directory (the plugin root).
+"""
 
 
 @contextmanager
@@ -93,7 +105,9 @@ def install_codex(skill, path):
         check_managed_destination(path, "skill")
         with tempfile.TemporaryDirectory(prefix=".agent-foreman-", dir=path.parent) as directory:
             staged, previous = Path(directory) / "skill", Path(directory) / "previous"
-            shutil.copytree(skill, staged, ignore=shutil.ignore_patterns(".claude-plugin", "__pycache__", "*.pyc"))
+            shutil.copytree(skill, staged, ignore=shutil.ignore_patterns(".claude-plugin", "antigravity",
+                                                                         "__pycache__", "*.pyc"))
+            (staged / "SKILL.md").write_text(CODEX_ENTRY, encoding="utf-8")
             (staged / MARKER).touch()
             if path.exists():
                 path.rename(previous)
@@ -125,12 +139,11 @@ def install_antigravity(skill, path):
         with tempfile.TemporaryDirectory(prefix="agent-foreman-agy-") as directory:
             staged = Path(directory) / PLUGIN.name
             native = skill / "antigravity"
-            shutil.copytree(native, staged, ignore=shutil.ignore_patterns("skills"))
-            bundled_skill = staged / "skills" / PLUGIN.name
-            shutil.copytree(skill, bundled_skill,
-                            ignore=shutil.ignore_patterns(".claude-plugin", "antigravity", "__pycache__", "*.pyc"))
-            (bundled_skill / "SKILL.md").rename(bundled_skill / "WORKFLOW.md")
-            shutil.copyfile(native / "skills" / PLUGIN.name / "SKILL.md", bundled_skill / "SKILL.md")
+            shutil.copytree(skill, staged,
+                            ignore=shutil.ignore_patterns(".claude-plugin", "antigravity", "agents", "hooks",
+                                                          "__pycache__", "*.pyc"))
+            shutil.copyfile(native / "plugin.json", staged / "plugin.json")
+            shutil.copytree(native / "agents", staged / "agents")
             (staged / MARKER).touch()
             subprocess.run(["agy", "plugin", "install", str(staged)], check=True)
         subprocess.run(["agy", "plugin", "enable", PLUGIN.name], check=True)

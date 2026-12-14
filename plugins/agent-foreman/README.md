@@ -173,10 +173,21 @@ What stage is issue #42 in? Does it need anything from me?
 
 ### Inspect the project workflow
 
-Use `/agent-foreman config` to see each stage's work, assigned skills or
+Use `/agent-foreman:config-report` (or `/agent-foreman config`) to see each stage's work, assigned skills or
 prompts, and expected results. Use `/agent-foreman config plan` to see
 triage and when the implementation graph runs. Use `/agent-foreman config
 prompt redteam-review` for a step's prompt template.
+
+### Included skills
+
+Agent Foreman ships as modular skills under `skills/`:
+
+- `agent-foreman`: Main coordinator for running, watching, and merging tasks.
+- `setup`: First-time setup and targeted setting updates (`/agent-foreman:setup`).
+- `config-report`: Read-only workflow, stage, and prompt report (`/agent-foreman:config-report`).
+- `assign-tester`: Pre-merge, Preview, and Staging QA coordination (`/agent-foreman:assign-tester`).
+- `retro`: Retrospective facts, token usage, and rule replay (`/agent-foreman:retro`).
+- `error-report`: Structured error reporting for unexpected failures (`/agent-foreman:error-report`).
 
 ## Documentation
 
