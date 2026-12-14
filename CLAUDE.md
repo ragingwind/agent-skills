@@ -24,3 +24,13 @@
   the reader can observe.
 - Keep one main idea per sentence and one topic per paragraph. Use an example
   the reader can copy when it makes an instruction clearer.
+
+# Writing `user/` and `skills/`
+
+- Author and update files under `user/` and `skills/` in Korean first, then
+  translate the Korean source into the English file.
+- Name the Korean source `<NAME>.kr.md`:
+  - `user/AGENTS.kr.md` -> `user/AGENTS.md`
+  - `skills/<skill>/<skill>.kr.md` -> `skills/<skill>/SKILL.md`
+- Whenever a rule or skill under `user/` or `skills/` changes, update the
+  `.kr.md` source first and sync the English file from it.
