@@ -31,6 +31,6 @@
   translate the Korean source into the English file.
 - Name the Korean source `<NAME>.kr.md`:
   - `user/AGENTS.kr.md` -> `user/AGENTS.md`
-  - `skills/<skill>/<skill>.kr.md` -> `skills/<skill>/SKILL.md`
+  - `skills/<skill>/SKILL.kr.md` -> `skills/<skill>/SKILL.md`
 - Whenever a rule or skill under `user/` or `skills/` changes, update the
   `.kr.md` source first and sync the English file from it.
