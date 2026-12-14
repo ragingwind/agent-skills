@@ -83,6 +83,29 @@ class TestUserInstall(unittest.TestCase):
         self.assertIn("Unknown harness", self.run_script("--harness", "nope", status=2).stderr)
         self.assertIn("No supported harness detected", self.run_script(status=1).stderr)
 
+    def test_remote_stdin_install_downloads_and_links(self):
+        data_home = self.home / "data"
+        env = {
+            "HOME": str(self.home),
+            "PATH": "/usr/bin:/bin",
+            "XDG_DATA_HOME": str(data_home),
+            "AGENT_SKILLS_RAW_URL": Path(ROOT).as_uri(),
+        }
+        result = subprocess.run(
+            ["/bin/sh", "-s", "--", "--all"],
+            input=SCRIPT.read_text(encoding="utf-8"),
+            env=env,
+            text=True,
+            capture_output=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        installed_user = data_home / "agent-skills" / "user"
+        self.assertEqual((installed_user / "AGENTS.md").read_text(), (USER_DIR / "AGENTS.md").read_text())
+        self.assertEqual(os.readlink(installed_user / "CLAUDE.md"), "AGENTS.md")
+        self.assertEqual(os.readlink(self.home / ".claude" / "CLAUDE.md"), str(installed_user / "CLAUDE.md"))
+        self.assertEqual(os.readlink(self.home / ".codex" / "AGENTS.md"), str(installed_user / "AGENTS.md"))
+        self.assertEqual(os.readlink(self.home / ".gemini" / "config" / "AGENTS.md"), str(installed_user / "AGENTS.md"))
+
 
 if __name__ == "__main__":
     unittest.main()
