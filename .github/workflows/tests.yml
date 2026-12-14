@@ -21,7 +21,9 @@ jobs:
         with:
           python-version: '3.12'
       - name: Check shell script syntax
-        run: sh -n plugins/agent-foreman/scripts/install.sh
+        run: |
+          sh -n scripts/install.sh
+          sh -n plugins/agent-foreman/scripts/install.sh
       - name: Validate JSON manifests and defaults
         run: |
           python3 - <<'PY'
