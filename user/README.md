@@ -16,19 +16,9 @@ Or run from a local checkout to link directly to your clone:
 ./scripts/install.sh
 ```
 
-The installer detects installed harnesses and creates symlinks at:
+The installer sets up two paths:
 
-- Claude Code: `${CLAUDE_CONFIG_DIR:-~/.claude}/CLAUDE.md`
-- Codex: `${CODEX_HOME:-~/.codex}/AGENTS.md`
-- Antigravity: `~/.gemini/config/AGENTS.md`
+- `~/.agents/AGENTS.md`
+- `${CLAUDE_CONFIG_DIR:-~/.claude}/CLAUDE.md`
 
-When run remotely, the installer stores `AGENTS.md` and `CLAUDE.md` under `${XDG_DATA_HOME:-~/.local/share}/agent-skills/user/` and links each harness there. Any existing unmanaged file is backed up to `<target>.bak.<YYYYMMDD-HHMMSS>`.
-
-## Select harnesses
-
-Pass `--all` or repeat `--harness` with `claude`, `codex`, or `antigravity`:
-
-```sh
-./scripts/install.sh --harness claude --harness antigravity
-curl -fsSL https://raw.githubusercontent.com/ragingwind/agent-skills/main/scripts/install.sh | sh -s -- --all
-```
+When run remotely, the installer writes `~/.agents/AGENTS.md` directly and symlinks `~/.claude/CLAUDE.md` to it. Any existing unmanaged file is backed up to `<target>.bak.<YYYYMMDD-HHMMSS>`.
