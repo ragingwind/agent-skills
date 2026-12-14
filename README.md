@@ -27,7 +27,7 @@ npx skills add ragingwind/agent-skills -g
 `user/CLAUDE.md` symlinked to it. Run the install script from a checkout to
 link them into each detected harness (`~/.claude/CLAUDE.md`,
 `${CODEX_HOME:-~/.codex}/AGENTS.md`, and `~/.gemini/config/AGENTS.md`). The
-script backs up any existing unmanaged file to `.bak`:
+script backs up any existing unmanaged file to `.bak.<YYYYMMDD-HHMMSS>`:
 
 ```bash
 ./scripts/install.sh

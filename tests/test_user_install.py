@@ -65,15 +65,18 @@ class TestUserInstall(unittest.TestCase):
         target.write_text("existing rules\n")
         out = self.run_script("--harness", "claude").stdout
         self.assertIn("Backed up", out)
-        self.assertEqual((self.home / ".claude" / "CLAUDE.md.bak").read_text(), "existing rules\n")
+        backups = list((self.home / ".claude").glob("CLAUDE.md.bak.[0-9]*-[0-9]*"))
+        self.assertEqual(len(backups), 1)
+        self.assertRegex(backups[0].name, r"^CLAUDE\.md\.bak\.\d{8}-\d{6}$")
+        self.assertEqual(backups[0].read_text(), "existing rules\n")
         self.assertEqual(os.readlink(target), str(USER_DIR / "CLAUDE.md"))
 
-        # Replacing target with a regular file while .bak already exists must fail safely.
+        # A real directory at the target path must fail safely.
         target.unlink()
-        target.write_text("second file\n")
+        target.mkdir()
         err = self.run_script("--harness", "claude", status=1).stderr
         self.assertIn("Cannot safely back up", err)
-        self.assertEqual(target.read_text(), "second file\n")
+        self.assertTrue(target.is_dir() and not target.is_symlink())
 
     def test_help_and_unknown_harness(self):
         self.assertIn("Usage: scripts/install.sh", self.run_script("--help").stdout)

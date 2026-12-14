@@ -46,12 +46,14 @@ install_link() {
     fi
 
     if [ -e "$target" ] || [ -L "$target" ]; then
-        if [ -e "$target.bak" ] || [ -L "$target.bak" ] || { [ -d "$target" ] && [ ! -L "$target" ]; }; then
+        timestamp=$(date +%Y%m%d-%H%M%S)
+        backup="$target.bak.$timestamp"
+        if [ -e "$backup" ] || [ -L "$backup" ] || { [ -d "$target" ] && [ ! -L "$target" ]; }; then
             echo "Cannot safely back up $target" >&2
             exit 1
         fi
-        mv "$target" "$target.bak"
-        echo "Backed up $target to $target.bak"
+        mv "$target" "$backup"
+        echo "Backed up $target to $backup"
     fi
 
     ln -s "$source_file" "$target"
