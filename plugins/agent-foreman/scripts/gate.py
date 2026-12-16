@@ -92,8 +92,8 @@ runs the gate before the verification session. For QA-owned full tests,
 --before-qa defers the QA verdict and full-test record, then saves the test
 request on a passing draft. --before-ready then requires both at the exact
 head, or at an earlier head after a clean rebase (with --cwd: the same change
-by git patch-id, and the base commits gained since QA touch none of the pull
-request's files). --skip names checks to leave
+by git patch-id, with or without context lines, and the base commits gained
+since QA touch none of the pull request's files). --skip names checks to leave
 out; a verdict check is named with its role, `verdict:qa`, and only when the
 person said so.
 
@@ -220,10 +220,11 @@ def same_sha(a, b):
 
 
 def same_change(cwd, base, a, b):
-    """Whether two commits carry the same change against the base, as after
-    a clean rebase: the `git patch-id` of each one's squashed diff from its
-    merge base with the base branch, or else the ordered verbatim patch-ids
-    of each one's own commits. On a stacked rebase, the old lower-layer commits
+    """How two commits carry the same change against the base, as after a
+    clean rebase, or False: the `git patch-id` of each one's squashed diff from
+    its merge base with the base branch, then the same diff without context
+    lines (a rebase that moved only neighbouring lines), or else the ordered
+    verbatim patch-ids of each one's own commits. On a stacked rebase, the old lower-layer commits
     must form a prefix that matches the current base's first-parent tip
     commits in order. Both lower layers must start from the default branch
     advertised by origin. The fallback also rejects merges outside the base
@@ -248,9 +249,9 @@ def same_change(cwd, base, a, b):
             ids.append(current)
         return ids
 
-    def squashed(sha):
+    def squashed(sha, *options):
         mb = run("merge-base", base_commit, sha)
-        return patch_id(run("diff", mb.stdout.strip(), sha), "--stable") if mb.returncode == 0 else None
+        return patch_id(run("diff", *options, mb.stdout.strip(), sha), "--stable") if mb.returncode == 0 else None
 
     def own_commits(sha):
         comparison = f"{base_commit}...{sha}"
@@ -288,9 +289,10 @@ def same_change(cwd, base, a, b):
     if resolved_base.returncode != 0:
         return False
     base_commit = resolved_base.stdout.strip()
-    first = squashed(a)
-    if first is not None and first == squashed(b):
-        return True
+    for options, how in (((), "the same patch"), (("--unified=0",), "the same patch without context lines")):
+        first = squashed(a, *options)
+        if first is not None and first == squashed(b, *options):
+            return how
 
     try:
         advertised = run("ls-remote", "--symref", "origin", "HEAD", timeout=10)
@@ -310,7 +312,7 @@ def same_change(cwd, base, a, b):
         return False
 
     mine = own_commits(a)
-    return mine is not None and mine == own_commits(b)
+    return mine is not None and mine == own_commits(b) and "the same commits"
 
 
 def rebase_keeps_qa(cwd, base, old, new):
@@ -817,9 +819,12 @@ def check_verdict(pr, spec, ctx):
         if qa_scope:
             proof, note = qa_evidence(ctx, qa_scope, meta.get("launch_id"))
             at_head = proof is not None
+        elif head and not same_sha(head, pr["headRefOid"]):
+            carried = ctx.get("cwd") and same_change(ctx["cwd"], pr["baseRefName"], head, pr["headRefOid"])
+            at_head = bool(carried)
+            note = f"carried to {pr['headRefOid'][:7]} by {carried}" if carried else None
         else:
-            at_head = bool(head) and (same_sha(head, pr["headRefOid"]) or bool(
-                ctx.get("cwd") and same_change(ctx["cwd"], pr["baseRefName"], head, pr["headRefOid"])))
+            at_head = bool(head)
         posted = not spec.get("posted") or any(
             same_body(c, answer_comment(spec["role"], agent, pr.get("number"), meta, text)) for c in comments)
         scenario = scenario_problem(ctx["task_dir"], meta, text, spec["scenario"]) if spec.get("scenario") else None

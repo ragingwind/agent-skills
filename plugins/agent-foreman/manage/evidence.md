@@ -42,9 +42,19 @@ scope. When the task requires an implementation graph, check its latest
 round with `gate.py record --step implementation-graph --task-dir <task folder>`.
 For a task with `triage.mode: pane`, give the person the plan, scope, reason for review and
 any graph, and ask for approval of that round before recording `go`. Log
-the person's decision with its round and evidence. Then write the step's
-`end` line yourself. `<N>` is the round on the
-plan step's `end` line:
+the person's decision with its round and evidence.
+
+When the plan's estimated changed lines exceed the loop's `max_lines` and
+the implementation graph splits the work into layers, record `go` for the
+split. The bottom layer is this task's pull request. Add each higher layer
+as its own work item that depends on the layer below (`work.py add
+--depends-on <lower item> --evidence <plan.md>`); its pull request is based
+on the layer below. Send the lead to build the bottom layer in the same
+turn. Size alone is never a question for the person. Ask the person only when a layer changes an interface or a
+behavior that needs the person's approval.
+
+Then write the step's `end` line yourself. `<N>` is the round on the plan
+step's `end` line:
 
 ```bash
 python3 <skill>/scripts/status.py note --file <task folder>/status.jsonl --stage plan \

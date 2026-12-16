@@ -726,6 +726,33 @@ class SameChange(unittest.TestCase):
         finally:
             home.close()
 
+    def test_a_rebase_that_changes_only_context_lines_keeps_the_verdict(self):
+        home = TempHome()
+        try:
+            work, sh = git_repo(home)
+            open(os.path.join(work, "d.md"), "w").write("l1\nl2\nl3\nl4\nl5\nl6\nl7\n")
+            sh("add", "-A"); sh("commit", "-q", "-m", "doc"); sh("push", "-q", "origin", "HEAD:main")
+            sh("checkout", "-q", "-b", "feature")
+            open(os.path.join(work, "d.md"), "w").write("l1\nl2\nl3\nl4\nl5 changed\nl6\nl7\n")
+            sh("add", "-A"); sh("commit", "-q", "-m", "change")
+            reviewed = sh("rev-parse", "HEAD")
+            sh("checkout", "-q", "main")
+            open(os.path.join(work, "d.md"), "w").write("l0\nl1\nl2\nl3 moved\nl4\nl5\nl6\nl7\n")
+            sh("add", "-A"); sh("commit", "-q", "-m", "other"); sh("push", "-q", "origin", "HEAD:main")
+            sh("checkout", "-q", "feature"); sh("fetch", "-q"); sh("rebase", "-q", "origin/main")
+            head = sh("rev-parse", "HEAD")
+            self.assertEqual(gate.same_change(work, "main", reviewed, head), "the same patch without context lines",
+                             msg=f"{reviewed} -> {head}")
+            root = task_folder(home, [("pair-1", "pair", "sonnet", "approved", reviewed, "2026-11-14T01:00:00Z")])
+            ok, evidence = check("verdict", pr(headRefOid=head), task_dir=root, role="pair", cwd=work)
+            self.assertTrue(ok, evidence)
+            self.assertIn(f"carried to {head[:7]} by the same patch without context lines", evidence)
+            open(os.path.join(work, "d.md"), "w").write("l0\nl1\nl2\nl3 moved\nl4\nl5 changed again\nl6\nl7\n")
+            sh("add", "-A"); sh("commit", "-q", "--amend", "-m", "change")
+            self.assertFalse(gate.same_change(work, "main", reviewed, sh("rev-parse", "HEAD")))
+        finally:
+            home.close()
+
     def test_a_stack_layer_keeps_its_verdict_when_the_layer_below_was_rebased(self):
         home = TempHome()
         try:

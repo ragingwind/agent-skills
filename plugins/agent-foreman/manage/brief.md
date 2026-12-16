@@ -40,7 +40,10 @@ machine, follow the CLI guide's brief delivery procedure.
      folder>/gate.json --pr <N> --cwd <your clone> --task-dir <task folder>
      --before-ready`." Use `--before-qa` for a task that saved
      `"tests_full_mode": "qa-replay"`.
-  7. "This brief confirms the whole loop."
+  7. The test scope: "Each round runs the tests that reach the lines it
+     changed. In a layer below the top of a stack, run no journey or full
+     tests; they run once, in the top layer or in CI."
+  8. "This brief confirms the whole loop."
 
 For a rebrief, keep the base and bundle path from the old brief. The
 renderer keeps the approved workflow but not the trivial mark: pass

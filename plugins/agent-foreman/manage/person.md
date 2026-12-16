@@ -39,7 +39,10 @@ Part of the `agent-foreman` skill (`../skills/agent-foreman/SKILL.md`); its word
    needs attention and why, then give the full URL for that context. For a
    PR action, include the gate result or the check that blocks it. For a
    local prompt or dialog, name its tab and link the related PR, issue, or
-   project.
+   project. An entry that needs a choice from the person (approve, merge,
+   close, delete, provide, defer) takes one line in the report and is asked
+   after the report, in the same turn ("Ask the person"). An entry that only
+   informs stays in the report.
 - If either list has no entries, say so in the returned language. For other
   answers, give the result first and refer to PRs by number.
 
@@ -50,9 +53,11 @@ AskUserQuestion tool. A review request or a question on GitHub is the record
 of a decision, never the way to ask for it.
 
 1. **Gather**: collect the pending decisions from the tasks' `REPORT:
-   decision` lines and any `should-fix` deferrals proposed during
-   verification. Read the saved finding or issue so the person can decide
-   from the question.
+   decision` lines, any `should-fix` deferrals proposed during
+   verification, the report's "For you" entries that need a choice, and
+   every earlier question with no answer yet. Ask an unanswered question
+   again with the tool; never repeat it as text. Read the saved finding or
+   issue so the person can decide from the question.
 2. **Write**: one question per decision, up to four per call. Each question
    stands on its own: what is decided, for which issue, and the facts the
    choice rests on. The recommended option comes first, marked

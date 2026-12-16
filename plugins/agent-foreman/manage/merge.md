@@ -64,9 +64,10 @@ merge-gate --task <task> --data '{"head": "<head SHA>", "pass": true,
 "gate_hash": "<the work record's hash>"}'`.
 This log is yours, and the lead cannot write it. The lead can write the task
 folder's `gates.jsonl`. A clean rebase after approval keeps eligible
-review verdicts when the change is the same. The gate compares patches with
-`--cwd`. QA replay also needs the gained base commits to leave the PR's
-files alone.
+review verdicts when the change is the same, also when only context lines
+differ. The gate compares patches with `--cwd` and names the carried head in
+the verdict evidence. Do not skip a role by hand for such a rebase. QA
+replay also needs the gained base commits to leave the PR's files alone.
 
 ## Merge
 
@@ -86,6 +87,24 @@ staging handoff** after the gate passes and before the PR is merged.
   `merged` starts **Cleanup**. `closed` goes to the person. `head-changed`
   means the checked head is gone: return the PR to draft and run the
   verification session again for the new head.
+
+## Merge queue
+
+When several pull requests into one base branch pass and you merge them
+(not **High**), merge them in one pass, one at a time. After each merge, for
+the next pull request:
+
+1. Rebase it on the new base: `gh pr update-branch <N> --repo <repo>
+   --rebase`.
+2. Wait for its CI on the new head in one background command: `gh pr checks
+   <N> --repo <repo> --watch`.
+3. Run the merge gate with `--cwd`. Review verdicts carry over by the clean
+   rebase rule above.
+4. Merge it when the gate passes, run its **Cleanup**, and go to the next.
+
+Do not return a pull request to its lead in the queue unless the rebase
+conflicts or the gate blocks: then send the lead what blocks, and go on
+with the next one.
 
 ## Cleanup
 
