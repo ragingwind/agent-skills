@@ -59,6 +59,12 @@ Part of the `agent-foreman` skill (`../skills/agent-foreman/SKILL.md`); its word
   already moved on. In an older bundle, get the attribution from its
   saved review result and metadata. A Lead waiting for a reviewer remains
   distinct from the reviewer that failed.
+- **Cost**: when a step runs past 60 minutes, or a task is sent back from
+  its second review round, change the approach yourself: split the
+  remaining work into layers (`manage/evidence.md`, "Plan check"), narrow
+  the tests to those that reach the changed lines, or tell a role to stop
+  repeating a check that already passed at the same head. Tell the person what you
+  changed and why. Do not ask whether to continue.
 - **Disk**: a machine `status.py read` marks `low` (under
   `ops.disk_min_free_gb`): ask the agents there to remove build directories,
   stopped containers and unused images; tell the person; place no new task

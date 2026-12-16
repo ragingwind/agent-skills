@@ -503,7 +503,9 @@ Pass conditions are code, not prose (`scripts/gate.py`).
   - `verdict`: an agent of the role whose latest answer in `reviews/`
     (`launch.py --role`) ran to the end with a `Verdict:` the role accepts,
     at the head commit (with `--cwd`, also at an earlier commit whose change
-    is the same, by `git patch-id`), on a profile the task's policy allows.
+    is the same, by `git patch-id` with or without context lines; the
+    evidence names the head it carried to), on a profile the task's policy
+    allows.
     For a project with `post_answers`, the verification session's verdict
     checks also need a pull request comment that holds that answer whole,
     as `loop.py post` writes it. For a nontrivial task whose checks
