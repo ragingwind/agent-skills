@@ -275,6 +275,11 @@ def _last_rows(screen, n=12):
     return "\n".join([line for line in screen.splitlines() if line.strip()][-n:])
 
 
+def _has_trust_heading(adapter, screen):
+    headings = (adapter.TRUST_SCREEN,) if isinstance(adapter.TRUST_SCREEN, str) else adapter.TRUST_SCREEN
+    return any(heading in screen for heading in headings)
+
+
 def trust(label, pane, path, kind, timeout, saved=None, ref=None, reserve_trust=None, answer=True):
     import adapters
     adapter = adapters.get(kind)
@@ -302,7 +307,7 @@ def trust(label, pane, path, kind, timeout, saved=None, ref=None, reserve_trust=
         cursor = r"^\s*[›❯]\s*(?:\d+\.\s*)?" + re.escape(selected) + r"\s*$"
         # The footer ends the screen; newer versions append key hints such as "· ^c quit".
         last = re.escape(footer) + r"(?:\s*·[^·\n]+)*\s*\Z"
-        asks = (adapter.TRUST_SCREEN in tail and alternative in tail and re.search(cursor, tail, re.M)
+        asks = (_has_trust_heading(adapter, tail) and alternative in tail and re.search(cursor, tail, re.M)
                 and re.search(last, tail.rstrip().lower()))
         where = info.get("foreground_cwd") or info.get("cwd") or ""
         if (asks or where) and os.path.normpath(where) != found["path"]:
@@ -326,7 +331,7 @@ def trust(label, pane, path, kind, timeout, saved=None, ref=None, reserve_trust=
     while True:
         info = _pane(label, pane)
         screen = _herdr(label, "pane", "read", pane, "--source", "visible", "--lines", "40")
-        if adapter.TRUST_SCREEN in screen:
+        if _has_trust_heading(adapter, screen):
             if not answered:
                 where = info.get("foreground_cwd") or info.get("cwd") or ""
                 if os.path.normpath(where) != found["path"]:

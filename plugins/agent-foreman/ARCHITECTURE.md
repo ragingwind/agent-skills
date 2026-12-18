@@ -644,7 +644,9 @@ Pass conditions are code, not prose (`scripts/gate.py`).
   step. A pending check for one role survives an ACK for another.
   `status.py watch --file` follows the task journal on the
   machine that writes it. It waits for a recorded block or input request,
-  a stop report, a failed role launch, or an active step's
+  a stop report, a failed role launch, a silent start (`ops.start_minutes`
+  after launch with no status line, to which `status.py watch --project`
+  attaches the saved pane's visible `screen`), or an active step's
   `ops.stall_minutes` deadline. A stop report alerts once, at once, on
   the step it names, and holds that step until its next start, progress
   or end line. A handoff the foreman acts on alerts the same way:

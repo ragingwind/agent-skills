@@ -489,6 +489,7 @@
     "check_minutes": 10,
     "report_minutes": 15,
     "stall_minutes": 30,
+    "start_minutes": 5,
     "backoff": {
       "first_hours": 1,
       "factor": 2

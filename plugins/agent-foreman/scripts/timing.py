@@ -95,9 +95,10 @@ def elapsed_union(spans):
 
 
 class Timing:
-    def __init__(self, steps=None, task=""):
+    def __init__(self, steps=None, task="", launched_at=None):
         self.steps = steps or {}
         self.task = task
+        self.launched_at = launched_at
         self.live = {}
         self.passed = {}  # check step -> the commit its last run passed, if any
         self.checks_ok = {}  # check step -> whether its last end passed
@@ -322,7 +323,7 @@ class Timing:
         elif event in ("heartbeat", "turn-end") and step.problem and step.problem["reason"] == "permission-requested":
             step.state, step.problem = "running", None
 
-    def attention(self, stall_seconds, now, ignore=()):
+    def attention(self, stall_seconds, now, ignore=(), start_seconds=None):
         pending = []
 
         def add(step, problem):
@@ -339,9 +340,16 @@ class Timing:
                 add(step, {"revision": step.revision, "reason": "stalled", "at": step.updated + stall_seconds})
         if self.end_alert and not self.cancelled:
             add(*self.end_alert)
+        if not self.history and not self.cancelled and start_seconds is not None:
+            anchor = self.updated if self.updated is not None else self.launched_at
+            if anchor is not None:
+                started = self.launched_at if self.launched_at is not None else anchor
+                step = Step("launch", "launch", "lead", None, anchor, self.revision, started=started, state="starting")
+                add(step, {"revision": self.revision, "reason": "silent-start",
+                           "at": anchor + start_seconds, "evidence": "status.jsonl"})
         return sorted(pending, key=lambda item: item[0])
 
-    def report(self, now, stall_seconds):
+    def report(self, now, stall_seconds, start_seconds=None):
         stages = defaultdict(list)
         for step in self.history:
             if step.started is not None:
@@ -351,4 +359,5 @@ class Timing:
                 "cancelled": self.cancelled,
                 "step_timings": [step.report(now) for step in self.history],
                 "stage_timings": {stage: elapsed_union(spans) for stage, spans in stages.items()},
-                "attention": [alert for due, alert in self.attention(stall_seconds, now) if due <= now]}
+                "attention": [alert for due, alert in self.attention(stall_seconds, now, start_seconds=start_seconds)
+                              if due <= now]}

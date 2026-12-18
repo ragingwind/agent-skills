@@ -61,6 +61,37 @@ class JournalEvents(unittest.TestCase):
         self.assertEqual(watch.wait(timeout=3), 0)
         self.assertEqual(list(directory.glob(f"{key}.*")), [])
 
+    def test_status_watcher_alerts_on_silent_start_and_acknowledges_it(self):
+        term = self.path.with_name("terminal.json")
+        term.write_text(json.dumps({"backend": "rex", "state": "open", "launched_at": stamp(time.time() - 600)}))
+        watch = self.watcher(30, "--start-timeout", "5")
+        alert = self.receive(watch)
+        self.assertEqual((alert["reason"], alert["step"], alert["actor"]), ("silent-start", "launch", "lead"))
+        self.assertGreaterEqual(alert["elapsed_seconds"], 590)
+        self.assertEqual(watch.wait(timeout=3), 0)
+        ack = run("status.py", "ack", "--file", str(self.path), "--alert", alert["alert_id"])
+        self.assertEqual(ack.returncode, 0, ack.stderr)
+        rearmed = self.watcher(30, "--start-timeout", "5")
+        self.assertFalse(select.select([rearmed.stdout], [], [], 0.3)[0], "repeated an acknowledged silent-start")
+        self.stop(rearmed)
+        # A status line ends silent-start and hands off to normal step tracking.
+        events.append(self.path, {"time": stamp(time.time()), "event": "start", "stage": "plan", "step": "plan",
+                                  "actor": "lead"})
+        quiet = self.watcher(30, "--start-timeout", "0.001")
+        self.assertFalse(select.select([quiet.stdout], [], [], 0.3)[0], "alerted silent-start after a status line")
+        self.stop(quiet)
+
+    def test_ack_accepts_silent_start_even_after_new_lines_arrive(self):
+        term = self.path.with_name("terminal.json")
+        term.write_text(json.dumps({"backend": "rex", "state": "open", "launched_at": stamp(time.time() - 600)}))
+        watch = self.watcher(30, "--start-timeout", "5")
+        alert = self.receive(watch)
+        self.assertEqual(watch.wait(timeout=3), 0)
+        events.append(self.path, {"time": stamp(time.time()), "event": "start", "stage": "plan", "step": "plan",
+                                  "actor": "lead"})
+        ack = run("status.py", "ack", "--file", str(self.path), "--alert", alert["alert_id"])
+        self.assertEqual(ack.returncode, 0, ack.stderr)
+
     def test_status_watcher_ignores_stall_until_new_progress_stalls_again(self):
         step = {"stage": "build", "step": "build", "actor": "lead"}
         events.append(self.path, {"time": stamp(time.time()), "event": "start", **step})

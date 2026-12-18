@@ -92,3 +92,37 @@ class ProjectWatch(unittest.IsolatedAsyncioTestCase):
         self.save(self.item)
         with self.assertRaisesRegex(ValueError, "absolute"):
             project.targets("o/r")
+
+    async def test_silent_start_alerts_and_shows_the_saved_pane(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.path.with_name("terminal.json").write_text(json.dumps({
+            "backend": "rex", "state": "open", "launched_at": stamp(time.time() - 600)}))
+        term_ref = Path(config.project_dir("o/r")) / "terminals" / "7.json"
+        config.write_json(str(term_ref), {"backend": "rex", "server": "s", "workspace": "session:1",
+                                          "tab": "window:1", "pane": "block:1", "state": "open"})
+        self.save(self.item)
+        screen = "Trust this folder?\n\n/clone\n\n❯ No, exit\n  Yes, I trust this folder\nenter to confirm · esc to cancel"
+        fake_backend = unittest.mock.Mock()
+        fake_backend.read_visible.return_value = screen
+        with patch.object(project, "DISCOVERY_SECONDS", 0.02), patch("terminal.backend", return_value=fake_backend):
+            alert, = await project.watch("o/r", 30, 5, start_timeout=5)
+        self.assertEqual((alert["task"], alert["machine"], alert["reason"]), ("7", "local", "silent-start"))
+        self.assertIn("Trust this folder?", alert["screen"])
+        self.assertIn("Yes, I trust this folder", alert["screen"])
+        result = await asyncio.to_thread(run, "status.py", "ack", "--project", "o/r", "--task", "7",
+                                         "--machine", "local", "--alert", alert["alert_id"])
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    async def test_silent_start_survives_unreadable_pane_and_forwards_start_timeout(self):
+        term_ref = Path(config.project_dir("o/r")) / "terminals" / "7.json"
+        config.write_json(str(term_ref), {"backend": "rex", "server": "s", "workspace": "session:1",
+                                          "tab": "window:1", "pane": "block:1", "state": "open"})
+        fake_backend = unittest.mock.Mock()
+        fake_backend.read_visible.side_effect = ConnectionError("server down")
+        execute = AsyncMock(return_value=[json.dumps({"alert_id": "g:0:silent-start:launch", "reason": "silent-start"})])
+        with patch.object(project, "execute", execute), patch("terminal.backend", return_value=fake_backend):
+            alert, = await project.follow("o/r", "7", ("local", str(self.path)), 30, {}, start_timeout=5)
+        self.assertEqual(alert["reason"], "silent-start")
+        self.assertEqual(alert["screen_error"], "server down")
+        self.assertIn("--start-timeout", execute.call_args.args[0])
+        self.assertIn("5", execute.call_args.args[0])
