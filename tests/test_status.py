@@ -802,8 +802,35 @@ class Settings(unittest.TestCase):
 
     def test_the_brief_says_how_often(self):
         cfg = config.merge(config.load(), {"ops": {"report_minutes": 10, "stall_minutes": 25}})
-        text = loop.render(cfg, "issue-7", "low", False, loop.resolve_all(cfg["loop"], [], {}), {}, lambda src, v: v)
+        text = loop.render(cfg, "issue-7", "low", False, loop.resolve_all(cfg["loop"], [], {}), {}, lambda src, v: v,
+                           machine="linux-box")
         self.assertIn("at least every 10 minutes in a long step; 25 minutes without a line counts as a stall", text)
+        self.assertIn("run only on `linux-box`. Use no other machine, VM or container host", text)
+        self.assertIn("report any test that cannot run there as `not run`", text)
+
+    def test_refused_step_end_does_not_alert_as_blocked(self):
+        task_loop = {"work": [
+            {"id": "verify", "stage": "verify", "actor": "lead", "does": "Check",
+             "records": ["focused-tests"], "next": {"done": "stop"}}]}
+        self.home.write("task/loop.json", task_loop)
+        journal = os.path.join(self.home.root, "task", "status.jsonl")
+        self.assertEqual(run("status.py", "note", "--file", journal, "--stage", "verify", "--event", "start").returncode, 0)
+        refused = run("status.py", "note", "--file", journal, "--stage", "verify", "--event", "end",
+                      "--outcome", "done", "--done", "ran", workdir=self.home.root)
+        self.assertEqual(refused.returncode, 6)
+        with open(journal, encoding="utf-8") as f:
+            rows = f.read().splitlines()
+        last = json.loads(rows[-1])
+        self.assertIn("refused", last)
+        self.assertNotIn("blocked", last)
+        summary = status.summarize(rows, 30, task_loop=task_loop, task="7")
+        self.assertEqual([a["reason"] for a in summary["attention"]], [])
+        self.assertEqual(run("status.py", "note", "--file", journal, "--stage", "verify", "--event", "stop",
+                             "--done", "REPORT: blocked — disk full", "--blocked", "disk full").returncode, 0)
+        with open(journal, encoding="utf-8") as f:
+            rows = f.read().splitlines()
+        self.assertEqual([a["reason"] for a in status.summarize(rows, 30, task_loop=task_loop, task="7")["attention"]],
+                         ["blocked"])
 
 
 class Log(unittest.TestCase):

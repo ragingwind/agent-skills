@@ -78,7 +78,7 @@ from gate import last_verdict
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STATUS_VARS = ("AF_STATUS_FILE", "AF_AGENT", "AF_TASK_DIR", "AF_LAUNCH_ID", "AF_FOREMAN_CHECKOUT",
-               "AF_FOREMAN_CODEX_MODELS", "AF_ROLE", "AF_ROLE_HEAD", "AF_TERMINAL_REPLIES")
+               "AF_FOREMAN_CODEX_MODELS", "AF_ROLE", "AF_ROLE_HEAD", "AF_TERMINAL_REPLIES", "AF_HEADLESS")
 
 
 def fail(code, message):
@@ -228,6 +228,9 @@ def main():
     if args.launch_id:
         env["AF_TERMINAL_REPLIES"] = "1"
         clear.discard("AF_TERMINAL_REPLIES")
+    if args.print_mode:
+        env["AF_HEADLESS"] = "1"
+        clear.discard("AF_HEADLESS")
     if task_dir:
         env["AF_TASK_DIR"] = task_dir
         clear.discard("AF_TASK_DIR")

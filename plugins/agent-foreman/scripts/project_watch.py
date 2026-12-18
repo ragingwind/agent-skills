@@ -136,7 +136,8 @@ async def follow(repo, task, location, stall, monitors, start_timeout=None):
         except (OSError, ValueError, RuntimeError, KeyError, asyncio.TimeoutError) as exc:
             if monitors.get(machine) is setup:
                 del monitors[machine]
-            if attempt == 2:
+            missing = "No such file or directory" in str(exc)
+            if attempt == 2 or missing:
                 return [dict(project=repo, task=task, machine=machine, reason="watch-error",
                              error=str(exc) or type(exc).__name__)]
             await asyncio.sleep(2 ** attempt)
@@ -146,7 +147,7 @@ async def watch(repo, stall, interval, start_timeout=None):
     """Reconcile registrations until an alert or the next scheduled project review."""
     loop = asyncio.get_running_loop()
     deadline = loop.time() + interval
-    monitors, workers = {}, {}
+    monitors, workers, failed = {}, {}, {}
     try:
         while True:
             current = targets(repo)
@@ -155,19 +156,29 @@ async def watch(repo, stall, interval, start_timeout=None):
                     worker.cancel()
                     await asyncio.gather(worker, return_exceptions=True)
                     del workers[key]
+            for key, (loc, _) in list(failed.items()):
+                if current.get(key) != loc:
+                    del failed[key]
             alerts = []
             for key, loc in current.items():
+                if key in failed:
+                    continue
                 if key not in workers:
                     call = (repo, key, loc, stall, monitors) if start_timeout is None else (
                         repo, key, loc, stall, monitors, start_timeout)
                     workers[key] = loc, asyncio.create_task(follow(*call))
                 elif workers[key][1].done():
-                    alerts.extend(workers[key][1].result())
+                    result = workers.pop(key)[1].result()
+                    if all(a.get("reason") == "watch-error" for a in result):
+                        failed[key] = (loc, result)
+                    else:
+                        alerts.extend(result)
             remaining = deadline - loop.time()
             if remaining <= 0:
                 alerts.append(dict(project=repo, reason="project-check"))
-            if alerts:
-                return alerts
+            if alerts or (failed and not workers):
+                errors = [err for _, batch in failed.values() for err in batch]
+                return errors + alerts
             delay = min(DISCOVERY_SECONDS, remaining)
             if workers:
                 await asyncio.wait([w for _, w in workers.values()], timeout=delay,

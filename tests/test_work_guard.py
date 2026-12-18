@@ -80,6 +80,12 @@ class Guard(unittest.TestCase):
         self.assertIsNone(self.stop(stop_hook_active=True))
         self.assertIsNone(self.stop(agent_type="Explore"))
         self.work("claim", "--owner", "f", "--batch", "none")
+        missing = self.stop()
+        self.assertEqual(missing["decision"], "block")
+        self.assertIn("active with no machine, clone, task_folder", missing["reason"])
+        claim = self.work("read")["claims"]["7"]["id"]
+        self.work("update", "--id", "7", "--claim-id", claim,
+                  "--data", '{"machine": "local", "clone": "/c/7", "task_folder": "/t/7"}')
         self.assertIsNone(self.stop())
 
 

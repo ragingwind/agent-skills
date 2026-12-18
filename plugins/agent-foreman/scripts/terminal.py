@@ -230,6 +230,41 @@ def pane_trust(ref, reserve_trust=None, answer=True):
     return trust(ref["machine"], ref["pane"], ref["cwd"], ref["kind"], 1, saved, ref, reserve_trust, answer=answer)
 
 
+CODEX_SUBMIT_WAIT = 2.0
+CODEX_SUBMIT_POLL = 0.25
+
+
+def _codex_working(ref, adapter):
+    snap = sync_worker(ref, "snapshot", *boundary(ref))
+    if snap.get("state") in ("working", "blocked", "reply", "exited"):
+        return True
+    try:
+        screen = adapter.read_visible(ref) if hasattr(adapter, "read_visible") else ""
+    except Exception:
+        screen = ""
+    if isinstance(screen, str) and screen:
+        tail = "\n".join(line for line in screen.splitlines() if line.strip())[-1000:].lower()
+        if "esc to interrupt" in tail or "working (" in tail:
+            return True
+    return False
+
+
+def confirm_codex_send(ref, adapter):
+    """Confirm a Codex pane started the submitted turn; retry Enter once if it stayed in the input box."""
+    for attempt in range(2):
+        deadline = time.monotonic() + CODEX_SUBMIT_WAIT
+        while True:
+            if _codex_working(ref, adapter):
+                return
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            time.sleep(min(CODEX_SUBMIT_POLL, remaining))
+        if attempt == 0:
+            adapter.key(ref, "Enter")
+    raise RuntimeError("Codex pane did not start the turn after retrying Enter; inspect the pane")
+
+
 def startup_ready(ref, timeout, trust_result):
     """Readiness for an empty initial prompt: SessionStart in the journal, or
     the input line on screen for a harness that sends SessionStart only with
@@ -330,6 +365,8 @@ def execute(args):
             # the cursor and require reconciliation instead of repeating that input.
             persist(path, ref)
             adapter.send(ref, args.text)
+            if ref.get("kind") == "codex":
+                confirm_codex_send(ref, adapter)
             if not args.wait:
                 return {"state": "submitted"}
     if op == "trust":

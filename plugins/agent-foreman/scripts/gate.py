@@ -430,7 +430,7 @@ def check_steps(pr, spec, ctx):
     rows = _jsonl_rows(os.path.join(ctx["task_dir"], "status.jsonl"))
     for step, rejected in rejected_evidence(rows).items():
         if step in spec.get("ids", []):
-            return False, f"{step}: {rejected['blocked']}"
+            return False, f"{step}: {rejected.get('refused') or rejected.get('blocked', '')}"
     if "verify" in spec.get("ids", []):
         verify = next((row for row in reversed(rows) if row.get("step") == "verify"
                        and row.get("event") in ("start", "end")), {})
@@ -963,7 +963,8 @@ def record_checks(task_loop, step_id, task_dir, cwd=None, *, pending=None):
     checks = [{"check": "evidence", "ok": bool(evidence.strip()),
                "evidence": evidence or f"no end line with evidence for {step_id}"}]
     if rejected := rejected_evidence(rows).get(step_id):
-        checks.append({"check": "last-attempt", "ok": False, "evidence": rejected["blocked"]})
+        checks.append({"check": "last-attempt", "ok": False,
+                       "evidence": rejected.get("refused") or rejected.get("blocked", "")})
     if step_id in ("plan", "plan-check"):
         problem = plan_round_problem(rows, step_id)
         if problem:
