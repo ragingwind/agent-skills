@@ -32,10 +32,10 @@ Usage:
   status.py path --project OWNER/REPO --task TASK
   status.py note --stage ID [--step ID] --event start|end|progress|stop [--outcome NAME] [--round N]
                  [--done TEXT] [--blocked TEXT] [--file FILE]
-  status.py read --project OWNER/REPO [--machine MACHINE] [--stall MINUTES]
-  status.py watch --file FILE --stall MINUTES [--ignore-alert ID ...]
+  status.py read --project OWNER/REPO [--machine MACHINE] [--stall MINUTES] [--start-timeout MINUTES]
+  status.py watch --file FILE --stall MINUTES [--start-timeout MINUTES] [--ignore-alert ID ...]
   status.py ack --file FILE --alert ID [--alert ID ...]
-  status.py watch --project OWNER/REPO [--stall MINUTES]
+  status.py watch --project OWNER/REPO [--stall MINUTES] [--start-timeout MINUTES]
   status.py ack --project OWNER/REPO --machine MACHINE --task TASK --alert ID [--alert ID ...]
 
 `dir` prints the task folder and `path` its status file, with `~`, for the
@@ -79,14 +79,18 @@ STOP = "stop"
 BEATS = ["heartbeat", "turn-end"]
 MAX_RECHECKS = 3
 MAX_ROUNDS = 3
+DEFAULT_START_MINUTES = 5
 
 # Runs on the task machine, where both the journals and their clock live.
 READER = """
 import glob, json, os, shutil, sys, time
 root = os.path.expanduser(sys.argv[1])
 tasks = {}
-for path in sorted(glob.glob(os.path.join(root, "*", "status.jsonl"))):
-    folder = os.path.dirname(path)
+folders = set()
+for pattern in ("status.jsonl", "terminal.json"):
+    for path in glob.glob(os.path.join(root, "*", pattern)):
+        folders.add(os.path.dirname(path))
+for folder in sorted(folders):
     try:
         with open(os.path.join(folder, "loop.json"), encoding="utf-8") as f:
             loop = json.load(f)
@@ -95,8 +99,29 @@ for path in sorted(glob.glob(os.path.join(root, "*", "status.jsonl"))):
     steps = {phase: [{k: step.get(k) for k in ("id", "stage", "actor")} for step in loop.get(phase, [])
                      if isinstance(step, dict)] for phase in ("work", "check")
              if isinstance(loop, dict) and isinstance(loop.get(phase, []), list)}
-    with open(path, encoding="utf-8", errors="replace") as f:
-        tasks[os.path.basename(folder)] = {"lines": f.read().split("\\n"), "loop": steps}
+    status_path = os.path.join(folder, "status.jsonl")
+    try:
+        with open(status_path, encoding="utf-8", errors="replace") as f:
+            lines = f.read().split("\\n")
+    except OSError:
+        lines = []
+    launched = None
+    term_path = os.path.join(folder, "terminal.json")
+    try:
+        with open(term_path, encoding="utf-8") as f:
+            ref = json.load(f)
+        if isinstance(ref, dict) and isinstance(ref.get("launched_at"), str):
+            launched = ref["launched_at"]
+        else:
+            launched = os.path.getmtime(term_path)
+    except (OSError, ValueError):
+        try:
+            st = os.stat(status_path)
+            if st.st_size == 0:
+                launched = st.st_mtime
+        except OSError:
+            pass
+    tasks[os.path.basename(folder)] = {"lines": lines, "loop": steps, "launched_at": launched}
 free = shutil.disk_usage(os.path.expanduser("~")).free
 print(json.dumps({"tasks": tasks, "free_gb": round(free / 1024 ** 3, 1), "now": time.time()}))
 """
@@ -251,11 +276,38 @@ def now_iso():
     return utc_now()
 
 
-def summarize(lines, stall_minutes, now=None, task_loop=None, task=""):
+def launch_time(status_file):
+    """When the task's lead was launched: terminal.json's launched_at or mtime,
+    else an empty status.jsonl's mtime, or None."""
+    folder = os.path.dirname(os.path.abspath(status_file))
+    term_path = os.path.join(folder, "terminal.json")
+    try:
+        with open(term_path, encoding="utf-8") as f:
+            ref = json.load(f)
+    except (OSError, ValueError):
+        ref = None
+    if isinstance(ref, dict):
+        at = parse_time(ref.get("launched_at"))
+        if at is not None:
+            return at
+        try:
+            return os.path.getmtime(term_path)
+        except OSError:
+            pass
+    try:
+        st = os.stat(status_file)
+        if st.st_size == 0:
+            return st.st_mtime
+    except OSError:
+        pass
+    return None
+
+
+def summarize(lines, stall_minutes, now=None, task_loop=None, task="", launched_at=None, start_minutes=None):
     """One task's state from its status lines."""
     now = time.time() if now is None else now
     rows = []
-    timing = Timing(workflow_steps(task_loop), task)
+    timing = Timing(workflow_steps(task_loop), task, launched_at=launched_at)
     for raw in lines:
         try:
             row = json.loads(raw)
@@ -266,17 +318,23 @@ def summarize(lines, stall_minutes, now=None, task_loop=None, task=""):
             timing.add(row)
     stage = next((r for r in reversed(rows) if r.get("event") in EVENTS), {})
     beat = next((r for r in reversed(rows) if r.get("event") in BEATS), {})
-    measured = timing.report(now, stall_minutes * 60)
+    start_seconds = None if start_minutes is None else start_minutes * 60
+    measured = timing.report(now, stall_minutes * 60, start_seconds=start_seconds)
     since = measured["seconds_since_update"]
+    if since is None and launched_at is not None:
+        since = max(0, now - launched_at)
     since = None if since is None else round(since / 60, 1)
     stopped = stage.get("event") == "stop" or (stage.get("event") == "end" and stage.get("to") == STOP)
     stopped = stopped and not any(step.state == "running" for step in timing.live.values())
     latest_step = stage.get("step")
     if stopped and isinstance(latest_step, str) and timing.steps.get(latest_step, {}).get("phase") == "check":
         stopped = not any(timing.steps.get(step, {}).get("phase") == "check" for step in timing.live)
-    stalled = (any(alert["reason"] == "stalled" for alert in measured["attention"])
-               if timing.live and all(step.actor for step in timing.live.values())
-               else not stopped and (since is None or since > stall_minutes))
+    if timing.live and all(step.actor for step in timing.live.values()):
+        stalled = any(alert["reason"] == "stalled" for alert in measured["attention"])
+    elif not timing.history and start_seconds is not None and (timing.updated is not None or launched_at is not None):
+        stalled = any(alert["reason"] == "silent-start" for alert in measured["attention"])
+    else:
+        stalled = not stopped and (since is None or since > stall_minutes)
     if timing.cancelled:
         stopped, stalled = True, False
     return {"stage": stage.get("stage"), "step": stage.get("step"), "stage_event": stage.get("event"),
@@ -315,11 +373,18 @@ def ack_task(path, alerts):
         if any(not i.startswith(prefix) for i in pending):
             raise ValueError("alert ID does not belong to this journal generation")
         revisions = {i[len(prefix):].partition(":")[0] for i in pending}
-        timing = Timing(workflow_steps(load_loop(path)), os.path.basename(os.path.dirname(path)))
+        timing = Timing(workflow_steps(load_loop(path)), os.path.basename(os.path.dirname(path)),
+                        launched_at=launch_time(path) or stat.st_mtime)
+        if "0" in revisions:
+            pending.difference_update(prefix + a["alert_id"] for _, a in timing.attention(0, time.time(),
+                                                                                          start_seconds=0))
         for record in entries(journal):
+            if not pending:
+                break
             timing.add(record["entry"])
             if str(timing.revision) in revisions:
-                pending.difference_update(prefix + a["alert_id"] for _, a in timing.attention(0, time.time()))
+                pending.difference_update(prefix + a["alert_id"] for _, a in timing.attention(0, time.time(),
+                                                                                              start_seconds=0))
                 if not pending:
                     break
         if pending:
@@ -327,14 +392,19 @@ def ack_task(path, alerts):
         write_json(ack_path(path), sorted(saved.union(alerts)))
 
 
-def watch_task(path, stall_seconds, ignored):
-    timing = Timing(workflow_steps(load_loop(path)), os.path.basename(os.path.dirname(path)))
+def watch_task(path, stall_seconds, ignored, start_seconds=None):
+    timing = Timing(workflow_steps(load_loop(path)), os.path.basename(os.path.dirname(path)),
+                    launched_at=launch_time(path))
     generation = ""
 
     def alerts(now):
         """(due, alert) for each alert not yet handled, earliest first."""
+        if not timing.history:
+            launched = launch_time(path)
+            if launched is not None:
+                timing.launched_at = launched
         out = []
-        for due, alert in timing.attention(stall_seconds, now):
+        for due, alert in timing.attention(stall_seconds, now, start_seconds=start_seconds):
             alert["alert_id"] = f"{generation}:{alert['alert_id']}"
             if alert["alert_id"] not in ignored:
                 out.append((due, alert))
@@ -386,6 +456,8 @@ def main(argv):
     ap.add_argument("--task")
     ap.add_argument("--machine")
     ap.add_argument("--stall", type=float)
+    ap.add_argument("--start-timeout", type=float,
+                    help="minutes without a status line after launch before alerting")
     ap.add_argument("--file")
     ap.add_argument("--alert", action="append", default=[], metavar="ID")
     ap.add_argument("--ignore-alert", action="append", default=[], metavar="ID")
@@ -542,6 +614,8 @@ def main(argv):
 
     if args.stall is not None and (not math.isfinite(args.stall) or args.stall <= 0):
         ap.error("--stall must be a finite number of minutes greater than zero")
+    if args.start_timeout is not None and (not math.isfinite(args.start_timeout) or args.start_timeout <= 0):
+        ap.error("--start-timeout must be a finite number of minutes greater than zero")
     if args.command in ("watch", "ack"):
         if args.project and not args.file:
             if (Path(__file__).resolve().parents[1] / "bundle.json").is_file():
@@ -557,7 +631,8 @@ def main(argv):
             if args.command == "ack":
                 ack_task(path, args.alert)
                 return 0
-            return watch_task(path, args.stall * 60, set(args.ignore_alert))
+            start_minutes = args.start_timeout if args.start_timeout is not None else DEFAULT_START_MINUTES
+            return watch_task(path, args.stall * 60, set(args.ignore_alert), start_seconds=start_minutes * 60)
         except (OSError, ValueError) as error:
             print(f"status.py: {error}", file=sys.stderr)
             return 1
@@ -570,6 +645,7 @@ def main(argv):
     from config import project_machines, load
     cfg = load(args.project)
     stall = args.stall if args.stall is not None else cfg["ops"]["stall_minutes"]
+    start_minutes = args.start_timeout if args.start_timeout is not None else cfg["ops"]["start_minutes"]
     machines = [args.machine] if args.machine else list(cfg.get("machines", {}))
     saved = project_machines(cfg=cfg, machine=args.machine) if any(m != LOCAL for m in machines) else {}
     floor = cfg["ops"]["disk_min_free_gb"]
@@ -582,9 +658,15 @@ def main(argv):
             continue
         disk[label] = {"free_gb": found["free_gb"], "low": found["free_gb"] < floor}
         for task, records in found["tasks"].items():
-            report[task] = {"machine": label, **summarize(records["lines"], stall, found["now"], records["loop"], task)}
-    print(json.dumps({"stall_minutes": stall, "tasks": report, "disk": disk, "unreadable": failed}, indent=2,
-                     ensure_ascii=False))
+            launched = records.get("launched_at")
+            if isinstance(launched, str):
+                launched = parse_time(launched)
+            elif not isinstance(launched, (int, float)) or isinstance(launched, bool):
+                launched = None
+            report[task] = {"machine": label, **summarize(records["lines"], stall, found["now"], records["loop"],
+                                                          task, launched_at=launched, start_minutes=start_minutes)}
+    print(json.dumps({"stall_minutes": stall, "start_minutes": start_minutes, "tasks": report, "disk": disk,
+                      "unreadable": failed}, indent=2, ensure_ascii=False))
     return 1 if failed else 0
 
 

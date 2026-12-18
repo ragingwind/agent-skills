@@ -556,6 +556,15 @@ class Summarize(unittest.TestCase):
     def test_no_lines_is_a_stall(self):
         self.assertTrue(status.summarize([], 30, now=self.NOW)["stalled"])
 
+    def test_silent_start_in_summarize(self):
+        fresh = status.summarize([], 30, now=self.NOW, launched_at=self.NOW - 120, start_minutes=5)
+        self.assertEqual((fresh["stalled"], fresh["attention"], fresh["minutes_since"]), (False, [], 2.0))
+        stuck = status.summarize([], 30, now=self.NOW, launched_at=self.NOW - 360, start_minutes=5)
+        self.assertTrue(stuck["stalled"])
+        self.assertEqual(stuck["minutes_since"], 6.0)
+        self.assertEqual([(a["reason"], a["step"], a["actor"]) for a in stuck["attention"]],
+                         [("silent-start", "launch", "lead")])
+
     def test_parallel_check_times_overlap_and_qa_remains_running(self):
         rows = [
             row(12, self.NOW, event="start", stage="test", step="redteam-review", actor="redteam", round=2),
@@ -742,6 +751,23 @@ class Read(unittest.TestCase):
         self.assertEqual({k: got[k] for k in out}, out)  # no runs yet
         self.assertEqual(run("status.py", "read", env=self.env).returncode, 2)
 
+    def test_read_reports_silent_start_from_terminal_json_without_status_file(self):
+        now = time.time()
+        old = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - 10 * 60))
+        fresh = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - 60))
+        self.home.write(".local/state/agent-foreman/tasks/o-r/issue-10/terminal.json",
+                        {"backend": "rex", "state": "open", "launched_at": old})
+        self.home.write(".local/state/agent-foreman/tasks/o-r/issue-11/terminal.json",
+                        {"backend": "rex", "state": "open", "launched_at": fresh})
+        r = run("status.py", "read", "--project", "o/r", env=self.env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        out = json.loads(r.stdout)
+        self.assertEqual(out["start_minutes"], 5)
+        self.assertTrue(out["tasks"]["issue-10"]["stalled"])
+        self.assertEqual([a["reason"] for a in out["tasks"]["issue-10"]["attention"]], ["silent-start"])
+        self.assertFalse(out["tasks"]["issue-11"]["stalled"])
+        self.assertEqual(out["tasks"]["issue-11"]["attention"], [])
+
 
 class Settings(unittest.TestCase):
     def setUp(self):
@@ -764,10 +790,12 @@ class Settings(unittest.TestCase):
 
     def test_report_and_stall_minutes(self):
         cfg = config.load()
-        self.assertEqual((cfg["ops"]["report_minutes"], cfg["ops"]["stall_minutes"]), (15, 30))
+        self.assertEqual((cfg["ops"]["report_minutes"], cfg["ops"]["stall_minutes"], cfg["ops"]["start_minutes"]),
+                         (15, 30, 5))
         self.assertEqual([p for p in config.validate(cfg) if "minutes" in p], [])
         for over, words in (({"report_minutes": 0}, "report_minutes must be"),
                             ({"stall_minutes": "30"}, "stall_minutes must be"),
+                            ({"start_minutes": 0}, "start_minutes must be"),
                             ({"stall_minutes": 15}, "must be more than report_minutes")):
             bad = config.merge(cfg, {"ops": over})
             self.assertTrue(any(words in p for p in config.validate(bad)), over)

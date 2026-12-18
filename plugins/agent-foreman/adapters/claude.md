@@ -15,17 +15,21 @@ What is particular to Claude Code agents. The code side is
 
 ## Trust question
 
-A new folder, such as a fresh clone, opens with this before the input line:
+A new folder, such as a fresh clone, opens with this before the input line
+(Claude Code versions before 2.1.353 used `Accessing workspace:` as the heading;
+`terminal.py trust` recognises both):
 
 ```
- Accessing workspace:
+ Trust this folder?
 
  <folder>
- ...
+
+ Files here can run code without asking. Learn more
+
  ❯ No, exit
    Yes, I trust this folder
 
- Enter to confirm · Esc to cancel
+ enter to confirm · esc to cancel
 ```
 
 - On a new pane task, use `terminal.py trust --project <repo> --task <task> --wait`

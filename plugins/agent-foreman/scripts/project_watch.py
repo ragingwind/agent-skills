@@ -12,6 +12,35 @@ import work
 
 HERE = Path(__file__).resolve().parent
 DISCOVERY_SECONDS = 3
+SCREEN_LINES = 24
+SCREEN_CHARS = 1500
+SCREEN_TIMEOUT = 10
+
+
+def _pane_screen(repo, task):
+    """Read the task's saved open terminal pane, returning (screen, error)."""
+    path = Path(config.project_dir(repo)) / "terminals" / f"{task}.json"
+    if not path.is_file():
+        return None, None
+    try:
+        ref = config.read_json(str(path))
+    except (OSError, ValueError) as exc:
+        return None, str(exc) or type(exc).__name__
+    if not isinstance(ref, dict) or ref.get("state") != "open":
+        return None, None
+    try:
+        import terminal
+        adapter = terminal.backend(ref)
+        text = adapter.read_visible(ref) if hasattr(adapter, "read_visible") else ""
+        if not (text and text.strip()):
+            text = adapter.read(ref)
+        lines = [line for line in (text or "").splitlines() if line.strip()][-SCREEN_LINES:]
+        screen = "\n".join(lines)
+        if len(screen) > SCREEN_CHARS:
+            screen = screen[-SCREEN_CHARS:]
+        return screen, None
+    except Exception as exc:
+        return None, str(exc) or type(exc).__name__
 
 
 def targets(repo):
@@ -74,19 +103,36 @@ async def file_command(monitor, path, args, timeout=None):
     return await execute(cmd, timeout)
 
 
-async def follow(repo, task, location, stall, monitors):
+async def follow(repo, task, location, stall, monitors, start_timeout=None):
     machine, path = location
+    args = ["watch", "--stall", str(stall)]
+    if start_timeout is not None:
+        args += ["--start-timeout", str(start_timeout)]
     for attempt in range(3):
         if machine not in monitors:
             monitors[machine] = asyncio.create_task(monitor_command(repo, machine))
         setup = monitors[machine]
         try:
             monitor = await asyncio.shield(setup)
-            lines = await file_command(monitor, path, ["watch", "--stall", str(stall)])
+            lines = await file_command(monitor, path, args)
             alerts = [json.loads(line) for line in lines if line.strip()]
             if not alerts or not all(isinstance(a, dict) and a.get("reason") and a.get("alert_id") for a in alerts):
                 raise ValueError("file watcher returned no valid alerts")
-            return [dict(a, project=repo, task=task, machine=machine) for a in alerts]
+            enriched = []
+            for alert in alerts:
+                item = dict(alert, project=repo, task=task, machine=machine)
+                if item.get("reason") == "silent-start":
+                    try:
+                        screen, err = await asyncio.wait_for(asyncio.to_thread(_pane_screen, repo, task),
+                                                             SCREEN_TIMEOUT)
+                    except asyncio.TimeoutError:
+                        screen, err = None, "timed out reading terminal pane"
+                    if screen is not None:
+                        item["screen"] = screen
+                    elif err:
+                        item["screen_error"] = err
+                enriched.append(item)
+            return enriched
         except (OSError, ValueError, RuntimeError, KeyError, asyncio.TimeoutError) as exc:
             if monitors.get(machine) is setup:
                 del monitors[machine]
@@ -96,7 +142,7 @@ async def follow(repo, task, location, stall, monitors):
             await asyncio.sleep(2 ** attempt)
 
 
-async def watch(repo, stall, interval):
+async def watch(repo, stall, interval, start_timeout=None):
     """Reconcile registrations until an alert or the next scheduled project review."""
     loop = asyncio.get_running_loop()
     deadline = loop.time() + interval
@@ -112,7 +158,9 @@ async def watch(repo, stall, interval):
             alerts = []
             for key, loc in current.items():
                 if key not in workers:
-                    workers[key] = loc, asyncio.create_task(follow(repo, key, loc, stall, monitors))
+                    call = (repo, key, loc, stall, monitors) if start_timeout is None else (
+                        repo, key, loc, stall, monitors, start_timeout)
+                    workers[key] = loc, asyncio.create_task(follow(*call))
                 elif workers[key][1].done():
                     alerts.extend(workers[key][1].result())
             remaining = deadline - loop.time()
@@ -146,7 +194,9 @@ async def dispatch(args):
     if args.ignore_alert or args.machine or args.task:
         raise ValueError("watch --project follows all active runs; use ack for handled alerts")
     ops = config.load(repo)["ops"]
-    alerts = await watch(repo, args.stall or ops["stall_minutes"], ops["check_minutes"] * 60)
+    start_timeout = args.start_timeout if getattr(args, "start_timeout", None) is not None else ops["start_minutes"]
+    alerts = await watch(repo, args.stall or ops["stall_minutes"], ops["check_minutes"] * 60,
+                         start_timeout=start_timeout)
     for alert in alerts:
         print(json.dumps(alert, ensure_ascii=False), flush=True)
     return int(any(a["reason"] == "watch-error" for a in alerts))

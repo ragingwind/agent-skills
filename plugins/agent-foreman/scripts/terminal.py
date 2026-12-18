@@ -14,6 +14,7 @@ import time
 import uuid
 
 import adapters
+from common import utc_now
 import config
 from launch import write_atomic
 from remote import remote_argv
@@ -188,7 +189,8 @@ def launch(path, args, cfg, old):
             if not target or not target["enabled"]:
                 raise ValueError("remote machine is unavailable")
             ref["ssh_target"] = target["target"]
-    ref.update(task=args.task, project=args.project, launch_id=uuid.uuid4().hex, initial_prompt=bool(args.initial_prompt), state="opening")
+    ref.update(task=args.task, project=args.project, launch_id=uuid.uuid4().hex,
+               initial_prompt=bool(args.initial_prompt), launched_at=utc_now(), state="opening")
     command = ["python3", ref["bundle"] + "/scripts/launch.py", ref["profile"], "--name", args.task,
                "--launch-id", ref["launch_id"], "--task-dir", ref["task_dir"]]
     command += ["--resume" if args.command == "resume" else "--session-id", ref["session_id"]]

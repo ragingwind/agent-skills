@@ -91,6 +91,8 @@ class Terminal(unittest.TestCase):
         self.assertEqual(resumed["server"], self.ref["server"])
         self.assertEqual(resumed["session_id"], self.ref["session_id"])
         self.assertNotEqual(resumed["launch_id"], self.launch)
+        self.assertTrue(self.ref.get("launched_at", "").endswith("Z"))
+        self.assertTrue(resumed.get("launched_at", "").endswith("Z"))
 
     def test_resume_follows_the_lead_profile_in_loop_json(self):
         self.call("close")

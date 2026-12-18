@@ -13,7 +13,7 @@ ROLES = ["opus", "sonnet", "haiku"]
 HEARTBEAT = 'python3 "${CLAUDE_PLUGIN_ROOT}/scripts/heartbeat.py"'
 NEVER = [f"Bash({NEVER_MERGE}:*)"]
 EDIT_TOOLS = ["Edit", "Write", "NotebookEdit"]
-TRUST_SCREEN = "Accessing workspace"
+TRUST_SCREEN = ("Trust this folder?", "Accessing workspace")
 TRUST_KEYS = ["Down", "Enter"]
 INPUT_SCREEN = None
 

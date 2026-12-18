@@ -293,6 +293,9 @@ with open(path, "w") as f:
 SHELL = {"screen": "$ python3 launch.py opus --name 7", "status": None, "agent": None}
 ASKING = {"screen": " Accessing workspace:\n\n <folder>\n ❯ No, exit\n   Yes, I trust this folder", "status": "unknown",
           "agent": "claude"}
+ASKING_NEW = {"screen": " Trust this folder?\n\n <folder>\n\n Files here can run code without asking. Learn more\n\n"
+                        " ❯ No, exit\n   Yes, I trust this folder\n\n enter to confirm · esc to cancel",
+              "status": "unknown", "agent": "claude"}
 READY = {"screen": "❯ Try \"refactor <filepath>\"\n  ⏵⏵ bypass permissions on", "status": "idle", "agent": "claude"}
 
 
@@ -318,13 +321,15 @@ class Trust(Repo):
         return self.clone("trust", path or self.path, "--pane", "w1:p2", *extra)
 
     def test_answers_yes_for_its_own_clone_and_returns_at_the_input_line(self):
-        self.screens([SHELL, ASKING], then=[READY])
-        code, out, err = self.trust()
-        self.assertEqual(code, 0, err)
-        self.assertEqual((out["ready"], out["answered"]), (True, True))
-        self.assertEqual(self.herdr()["keys"], ["Down", "Enter"])
-        sent = [c for c in self.herdr()["calls"] if c[:2] == ["pane", "send-keys"]]
-        self.assertEqual(sent, [["pane", "send-keys", "w1:p2", "Down"], ["pane", "send-keys", "w1:p2", "Enter"]])
+        for asking in (ASKING, ASKING_NEW):
+            with self.subTest(screen=asking["screen"].splitlines()[0].strip()):
+                self.screens([SHELL, asking], then=[READY])
+                code, out, err = self.trust()
+                self.assertEqual(code, 0, err)
+                self.assertEqual((out["ready"], out["answered"]), (True, True))
+                self.assertEqual(self.herdr()["keys"], ["Down", "Enter"])
+                sent = [c for c in self.herdr()["calls"] if c[:2] == ["pane", "send-keys"]]
+                self.assertEqual(sent, [["pane", "send-keys", "w1:p2", "Down"], ["pane", "send-keys", "w1:p2", "Enter"]])
 
     def test_a_folder_already_trusted_needs_no_keys(self):
         self.screens([SHELL, READY])
@@ -375,6 +380,40 @@ class Trust(Repo):
                 got = clone.trust("local", ref["pane"], self.path, "codex", 90, ref=ref)
                 self.assertFalse(got["answered"])
                 self.assertIn("goes to the person", got["error"])
+            backend.key.assert_not_called()
+
+    def test_claude_trust_recognises_both_old_and_renamed_headings(self):
+        ref = {"backend": "rex", "machine": "local", "pane": "block:1"}
+        backend = Mock()
+        backend.inspect_terminal.return_value = {"state": "running", "cwd": self.path}
+        dialogs = (
+            ("Trust this folder?", (
+                f" Trust this folder?\n\n {self.path}\n\n"
+                " Files here can run code without asking. Learn more\n\n"
+                " ❯ No, exit\n   Yes, I trust this folder\n\n"
+                " enter to confirm · esc to cancel"
+            )),
+            ("Accessing workspace", (
+                f" Accessing workspace:\n\n {self.path}\n\n"
+                " ❯ No, exit\n   Yes, I trust this folder\n\n"
+                " Enter to confirm · Esc to cancel"
+            )),
+        )
+        with patch.dict(os.environ, self.env), patch("terminal.backend", return_value=backend):
+            for heading, screen in dialogs:
+                with self.subTest(heading=heading):
+                    backend.key.reset_mock()
+                    backend.read_visible.return_value = screen
+                    got = clone.trust("local", ref["pane"], self.path, "claude", 90, ref=ref)
+                    self.assertEqual(got, {"ready": False, "answered": True, "waiting": True})
+                    self.assertEqual([c.args for c in backend.key.call_args_list], [(ref, "Down"), (ref, "Enter")])
+            backend.key.reset_mock()
+            backend.read_visible.return_value = (
+                f" Unrelated dialog\n\n {self.path}\n ❯ No, exit\n   Yes, I trust this folder\n"
+                " enter to confirm · esc to cancel"
+            )
+            got = clone.trust("local", ref["pane"], self.path, "claude", 90, ref=ref)
+            self.assertEqual((got["ready"], got["answered"], got["waiting"]), (False, False, True))
             backend.key.assert_not_called()
 
     def test_an_input_line_on_rex_is_ready_and_a_check_never_types(self):
