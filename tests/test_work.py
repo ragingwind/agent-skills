@@ -159,11 +159,27 @@ class WorkRecord(unittest.TestCase):
                          [{"id": "10", "problem": "ready with room in the batch, and nobody claimed it",
                            "fix": "work.py claim, or tell the person why it waits"}])
         self.call("adopt", "--id", "20", "--owner", "f", "--evidence", "started early")
+        self.call("update", "--id", "20", "--claim-id", self.claim_id("20"),
+                  "--data", '{"machine": "local", "clone": "/c/20", "task_folder": "/t/20"}')
         self.home.write(f"state/agent-foreman/projects/o-r/terminals/99.json", {"task": "99", "state": "open"})
         r = self.cli("check")
         self.assertEqual(r.returncode, 1)
         problems = {(v["id"], v["problem"]) for v in json.loads(r.stdout)["violations"]}
         self.assertEqual(problems, {("20", "runs before 11 is done"), ("99", "a lead runs outside the work record")})
+
+    def test_check_flags_active_task_without_location(self):
+        self.claim()
+        claim = self.claim_id("10")
+        r = self.cli("check")
+        self.assertEqual(r.returncode, 1)
+        problems = {(v["id"], v["problem"]) for v in json.loads(r.stdout)["violations"]}
+        self.assertIn(("10", "active with no machine, clone, task_folder in its run record"), problems)
+        self.call("update", "--id", "10", "--claim-id", claim, "--data", '{"machine": "local"}')
+        problems = {(v["id"], v["problem"]) for v in json.loads(self.cli("check").stdout)["violations"]}
+        self.assertIn(("10", "active with no clone, task_folder in its run record"), problems)
+        self.call("update", "--id", "10", "--claim-id", claim,
+                  "--data", '{"clone": "/c/10", "task_folder": "/t/10"}')
+        self.assertEqual(self.cli("check").returncode, 0)
 
     def test_check_asks_github_about_merged_pull_requests(self):
         self.claim()

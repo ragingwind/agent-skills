@@ -126,3 +126,24 @@ class ProjectWatch(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(alert["screen_error"], "server down")
         self.assertIn("--start-timeout", execute.call_args.args[0])
         self.assertIn("5", execute.call_args.args[0])
+
+    async def test_missing_task_folder_reports_watch_error_and_keeps_watching_others(self):
+        missing_folder = Path(self.home.root, "archived-task")
+        missing_item = dict(id="8", kind="chore", state="active", evidence="started",
+                            claim=dict(id="claim-8", owner="me"),
+                            run=dict(machine="local", task_folder=str(missing_folder)))
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.save(missing_item, self.item)
+        with patch.object(project, "DISCOVERY_SECONDS", 0.02):
+            watcher = asyncio.create_task(project.watch("o/r", 30, 5))
+            await asyncio.sleep(0.2)
+            self.assertFalse(watcher.done(), "missing folder ended the whole project watch early")
+            self.report("REPORT: ready — healthy task")
+            alerts = await watcher
+        by_task = {a["task"]: a for a in alerts}
+        self.assertEqual(by_task["8"]["reason"], "watch-error")
+        self.assertEqual(by_task["7"]["reason"], "reported")
+        # When the only active task is missing its folder, return watch-error right away.
+        self.save(missing_item)
+        solo, = await project.watch("o/r", 30, 5)
+        self.assertEqual((solo["task"], solo["reason"]), ("8", "watch-error"))

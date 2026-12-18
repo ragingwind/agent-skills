@@ -66,6 +66,7 @@ class Step:
     profile: str = ""
     harness: str = ""
     head: str | None = None
+    headless: bool = False
     problem: dict | None = None
 
     def context(self):
@@ -172,8 +173,10 @@ class Timing:
         event, round_number = row["event"], row.get("round")
         current = self.live.get(name)
         # A handoff's round is a guess until the step starts; a start replaces it.
+        # An explicit stop report always surfaces even if its round lags behind.
         if current is not None and current.newer_than(round_number) and not (
-                event == "start" and current.started is None):
+                (event == "start" and current.started is None)
+                or (event == "stop" and at >= current.updated)):
             return
         stop = STOP_KIND.match(str(row.get("done") or "").strip()) if event == "stop" else None
         blocked = bool(row.get("blocked")) or (stop is not None and stop[1].lower() == "blocked")
@@ -231,12 +234,14 @@ class Timing:
                 self.end_alert = (step, {"revision": self.revision, "at": at, "reason": "merge-ready",
                                          "evidence": "status.jsonl"})
         elif blocked:
-            self.block(step, at, {"reason": "blocked", "evidence": "status.jsonl"}, preserve=True)
+            self.block(step, at, {"reason": "blocked", "evidence": "status.jsonl"}, preserve=(event != "stop"))
         elif event == "stop":
             self.reported(step, at, row)
         else:
             if event == "start" and step.started is None:
                 step.started = at
+            if event == "start":
+                step.headless = False
             if row.get("agent"):
                 step.agent = row["agent"]
             if row.get("launch_id"):
@@ -279,7 +284,7 @@ class Timing:
             if step is not None and step.newer_than(row.get("round")):
                 return
             step = self.open_step(name, row.get("round"), at, actor=row.get("role"))
-            step.state, step.problem = "running", None
+            step.state, step.problem, step.headless = "running", None, True
             step.launch_id, step.agent = launch_id, row.get("agent", "")
             step.profile, step.harness = row.get("profile", ""), row.get("harness", "")
             step.head = row.get("head")
@@ -291,6 +296,7 @@ class Timing:
             step = next((s for s in self.live.values() if s.launch_id == launch_id), None)
         if step is not None and step.launch_id == launch_id:
             self.touch(step, at)
+            step.headless = False
             if row.get("ok"):
                 step.state, step.problem = "pending", None
             else:
@@ -315,9 +321,15 @@ class Timing:
         self.touch(step, at)
         event = row["event"]
         if event in ("permission-requested", "input-needed"):
+            if event == "permission-requested" and (step.headless or row.get("headless")):
+                return
+            if (step.problem and step.problem["reason"] == event
+                    and step.problem.get("launch_id", "") == (launch_id or "")):
+                return
             step.state = "waiting"
             step.problem = {"revision": self.revision, "at": at, "reason": event,
-                            "agent": row.get("agent", ""), "evidence": "status.jsonl"}
+                            "agent": row.get("agent", ""), "evidence": "status.jsonl",
+                            **({"launch_id": launch_id} if launch_id else {})}
         elif event == "turn-start" and step.problem and step.problem["reason"] != "reported":
             step.state, step.problem = "running", None
         elif event in ("heartbeat", "turn-end") and step.problem and step.problem["reason"] == "permission-requested":
@@ -328,9 +340,10 @@ class Timing:
 
         def add(step, problem):
             # A single work end can open several checks at the same revision.
-            identifier = f"{problem['revision']}:{problem['reason']}:{step.step}"
+            suffix = f":{stamp(problem['at'])}" if problem["reason"] in ("reported", "blocked") else ""
+            identifier = f"{problem['revision']}:{problem['reason']}:{step.step}{suffix}"
             if identifier not in ignore:
-                fields = {k: v for k, v in problem.items() if k not in ("at", "revision")}
+                fields = {k: v for k, v in problem.items() if k not in ("at", "revision", "launch_id")}
                 pending.append((problem["at"], {"alert_id": identifier, **step.report(now), **fields}))
 
         for step in self.live.values():

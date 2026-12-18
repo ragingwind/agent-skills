@@ -649,7 +649,7 @@ def full_test_command(task_loop, role=None):
             f"{shlex.quote(command)}")
 
 
-def as_data(cfg, task, difficulty, trivial, resolved, call_name, repo, base, lead, profiles):
+def as_data(cfg, task, difficulty, trivial, resolved, call_name, repo, base, lead, profiles, machine=None):
     """A task's loop as data, for `loop.json` in its task folder: the work
     and check steps that run, and what the role prompts and the gate need.
     profiles: role -> candidate profiles in order (config.role_candidates)."""
@@ -662,6 +662,8 @@ def as_data(cfg, task, difficulty, trivial, resolved, call_name, repo, base, lea
            "post_answers": cfg.get("post_answers") is True,
            "gate": [dict(c) for c in cfg.get("gate", [])],
            "max_lines": cfg["difficulty"]["lines"], "roles": {}}
+    if machine:
+        out["machine"] = machine
     out["workflow"] = copy.deepcopy({"loop": loop, "skills": resolved, "labels": cfg["labels"], "ops": cfg["ops"],
                                      "workspace": cfg.get("workspace", ""), "tiers": cfg["tiers"],
                                      "profiles": list(cfg["profiles"])})
@@ -908,7 +910,7 @@ def role_run(task_loop, task_dir, step_id, agent, head, launch, preview=None, *,
     return {"agent": agent, "text": text, "prompt": prompt_file, "out": out, "commands": commands}
 
 
-def render(cfg, task, difficulty, trivial, resolved, profiles, call_name, which="work"):
+def render(cfg, task, difficulty, trivial, resolved, profiles, call_name, which="work", machine=None):
     """One loop of a task, as Markdown: the work loop for the lead's brief, or
     the check loop for the foreman.
 
@@ -941,6 +943,10 @@ def render(cfg, task, difficulty, trivial, resolved, profiles, call_name, which=
     lines += [f"**Status**: a `start` and an `end` line for every step you run (`status.py note`, as loop.md says), "
               f"and a `progress` line at least every {ops['report_minutes']} minutes in a long step; "
               f"{ops['stall_minutes']} minutes without a line counts as a stall.", ""]
+    if which == "work":
+        host = f"`{machine}`" if machine else "this assigned machine"
+        lines += [f"**Machine**: run only on {host}. Use no other machine, VM or container host; "
+                  "report any test that cannot run there as `not run`.", ""]
     missing = sorted({v for src, v in resolved.values() if src == "missing"})
     if missing:
         lines += ["**Missing skills** (use the step instructions for missing optional skills and report them):", ""]
@@ -1246,6 +1252,7 @@ def _cli(argv):
                 raise ValueError("difficulty cannot be lower than the saved task's difficulty")
             lost_trivial = not previous["trivial"]
             args.lead = args.lead or previous["lead_profile"]
+            args.machine = args.machine or previous.get("machine")
             saved_triage = previous.get("triage")
             saved_qa = previous.get("qa")
         except (OSError, ValueError, KeyError, TypeError) as e:
@@ -1365,10 +1372,11 @@ def _cli(argv):
 
     if args.json:
         print(json.dumps(as_data(cfg, args.task, args.difficulty, args.trivial, resolved, call_name, args.project,
-                                 args.base, lead, profiles), indent=2))
+                                 args.base, lead, profiles, machine=args.machine), indent=2))
     else:
         which = args.loop if args.loop in ("work", "check") else "work"
-        print(render(cfg, args.task, args.difficulty, args.trivial, resolved, profiles, call_name, which), end="")
+        print(render(cfg, args.task, args.difficulty, args.trivial, resolved, profiles, call_name, which,
+                     machine=args.machine), end="")
     for src, value in resolved.values():
         if src == "missing":
             print(f"loop.py: missing skill: {value}", file=sys.stderr)

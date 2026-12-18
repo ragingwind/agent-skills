@@ -248,6 +248,38 @@ class Terminal(unittest.TestCase):
         self.reply("first", "done")
         self.assertEqual(self.call("wait", "--timeout", "2")["reply"], "done")
 
+    def test_codex_send_confirms_turn_started_and_retries_enter_once(self):
+        self.call("close")
+        config.write_json(config.providers_path(), {
+            "providers": [{"id": "openai", "agent": "codex",
+                           "models": [{"id": "gpt-5.5", "name": "codex-pro"}]}],
+            "tiers": {"low": ["codex-pro"], "mid": ["codex-pro"], "high": ["codex-pro"]},
+        })
+        self.lead("codex-pro")
+        codex_args = ["--machine", "local", "--bundle", str(Path(helpers.SCRIPTS).parent),
+                      "--task-dir", str(self.folder), "--cwd", str(self.folder.parent), "--profile", "codex-pro"]
+        self.launch = self.call("start", *codex_args)["launch_id"]
+        self.event("turn-start", "boot")
+        self.reply("boot", "ready")
+        self.adapter.read_visible.return_value = "› next instruction\n  ? for shortcuts"
+
+        def press_enter(ref, key_name):
+            self.assertEqual(key_name, "Enter")
+            self.event("turn-start", "second")
+
+        self.adapter.key.side_effect = press_enter
+        with patch.object(terminal, "CODEX_SUBMIT_WAIT", 0.05), patch.object(terminal, "CODEX_SUBMIT_POLL", 0.01):
+            self.assertEqual(self.call("send", "--text", "next instruction"), {"state": "submitted"})
+        self.adapter.key.assert_called_once()
+        # Still unsubmitted even after retrying Enter must fail instead of returning submitted.
+        self.reply("second", "done")
+        self.adapter.key.reset_mock()
+        self.adapter.key.side_effect = None
+        with patch.object(terminal, "CODEX_SUBMIT_WAIT", 0.05), patch.object(terminal, "CODEX_SUBMIT_POLL", 0.01):
+            err = self.call("send", "--text", "stuck", expected=2)
+        self.assertIn("did not start the turn", err)
+        self.adapter.key.assert_called_once()
+
     def test_native_process_exit_is_separate_from_turn_completion(self):
         self.adapter.exit_command.return_value = [sys.executable, "-c", "print('exit')"]
         self.adapter.decode_exit.return_value = {"state": "exited", "exit_code": 4}

@@ -31,7 +31,9 @@ machine, follow the CLI guide's brief delivery procedure.
   2. The task: "Read `<task folder>/task.md`.", the base branch, the
      importance and difficulty with their reasons, launch mode, graph
      requirement, and trivial or not.
-  3. `repo`, `task` and the task folder, as `clone.py` and `status.py` take
+  3. `repo`, `task`, the assigned machine (and that the lead uses no other
+     machine, VM or container host, reporting tests it cannot run there as
+     `not run`), and the task folder, as `clone.py` and `status.py` take
      them.
   4. "Follow `<bundle>/loop.md`." (absolute path)
   5. The loop: `loop.py render` with the same arguments, without `--json`,

@@ -586,7 +586,7 @@ def main(argv):
                     missing = "; ".join(item["evidence"] for item in report["checks"] if not item["ok"])
                     append(path, {"event": "progress", "time": row["time"], "stage": args.stage, "step": step,
                                   "actor": entry["actor"], "round": round_number, "retry_target": target,
-                                  "blocked": missing, "done": f"Evidence needed for {step}: {missing}"})
+                                  "refused": missing, "done": f"Evidence needed for {step}: {missing}"})
                     print(f"status.py: {step}: {missing}", file=sys.stderr)
                     return 6
         append(path, row)

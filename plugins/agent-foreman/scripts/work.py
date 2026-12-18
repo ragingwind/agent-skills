@@ -81,6 +81,7 @@ from score import DEFERRABLE
 KINDS = ("issue", "chore")
 STATES = ("pending", "active", "verifying", "blocked", "done")
 RUN_FIELDS = ("machine", "clone", "task_folder", "base", "pr", "gate_hash")
+LOCATION_FIELDS = ("machine", "clone", "task_folder")
 NOTE_FIELDS = ("waits_on", "next_action")
 FINISHED_ROWS = ("done", "merged")  # ledger states of a row that runs nothing
 
@@ -496,6 +497,12 @@ def violations(doc, batch, use_gh):
         if unmet:
             found.append({"id": key, "problem": f"runs before {', '.join(unmet)} is done",
                           "fix": f"work.py record --id {key} --state pending, or confirm the order with the person"})
+        run = items[key].get("run") or {}
+        missing = [f for f in LOCATION_FIELDS if not text(run.get(f))]
+        if missing:
+            found.append({"id": key, "problem": f"active with no {', '.join(missing)} in its run record",
+                          "fix": f"work.py update --id {key} --claim-id {items[key]['claim']['id']} "
+                                 f"--data '{{\"machine\": \"...\", \"clone\": \"...\", \"task_folder\": \"...\"}}'"})
     for task in open_terminals(doc["repo"]):
         if task not in items or items[task]["state"] != "active":
             found.append({"id": task, "problem": "a lead runs outside the work record",

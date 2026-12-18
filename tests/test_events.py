@@ -92,6 +92,57 @@ class JournalEvents(unittest.TestCase):
         ack = run("status.py", "ack", "--file", str(self.path), "--alert", alert["alert_id"])
         self.assertEqual(ack.returncode, 0, ack.stderr)
 
+    def test_second_stop_report_in_same_step_gets_its_own_alert_id(self):
+        for done_pair in (
+            ("REPORT: ready — first", "REPORT: ready — second"),
+            ("REPORT: blocked — first", "REPORT: blocked — second"),
+        ):
+            with self.subTest(done_pair=done_pair):
+                if self.path.exists():
+                    self.path.unlink()
+                t1 = time.time() - 10
+                events.append(self.path, {"time": stamp(t1), "event": "stop", "stage": "review", "step": "recheck",
+                                          "actor": "lead", "round": 2, "done": done_pair[0]})
+                first_watch = self.watcher(30)
+                first = self.receive(first_watch)
+                self.assertEqual(first_watch.wait(timeout=3), 0)
+                self.assertEqual(run("status.py", "ack", "--file", str(self.path), "--alert", first["alert_id"]).returncode, 0)
+                events.append(self.path, {"time": stamp(t1 + 5), "event": "stop", "stage": "review", "step": "recheck",
+                                          "actor": "lead", "round": 1, "done": done_pair[1]})
+                second_watch = self.watcher(30)
+                second = self.receive(second_watch)
+                self.assertEqual(second_watch.wait(timeout=3), 0)
+                self.assertNotEqual(second["alert_id"], first["alert_id"])
+                self.assertEqual(second["step"], "recheck")
+
+    def test_headless_permission_lines_raise_no_watch_alert_and_pane_duplicates_fold(self):
+        now = time.time()
+        events.append(self.path, {"time": stamp(now - 20), "event": "start", "stage": "review", "step": "review",
+                                  "actor": "pair"})
+        events.append(self.path, {"time": stamp(now - 18), "event": "role-run-start", "step": "review", "role": "pair",
+                                  "launch_id": "headless-1", "agent": "pair-1", "harness": "codex"})
+        for offset in (15, 8, 1):
+            events.append(self.path, {"time": stamp(now - offset), "event": "permission-requested",
+                                      "launch_id": "headless-1", "agent": "pair-1", "tool": "Bash"})
+        quiet = self.watcher(30)
+        self.assertFalse(select.select([quiet.stdout], [], [], 0.3)[0], "headless role raised a permission alert")
+        self.stop(quiet)
+        # Interactive pane duplicates for the same launch fold into one alert id.
+        events.append(self.path, {"time": stamp(now), "event": "start", "stage": "build", "step": "build",
+                                  "actor": "lead", "launch_id": "pane-1", "agent": "7"})
+        events.append(self.path, {"time": stamp(now + 1), "event": "permission-requested",
+                                  "launch_id": "pane-1", "agent": "7", "tool": "Bash"})
+        first_watch = self.watcher(30)
+        first = self.receive(first_watch)
+        self.assertEqual((first["reason"], first["step"]), ("permission-requested", "build"))
+        self.assertEqual(first_watch.wait(timeout=3), 0)
+        self.assertEqual(run("status.py", "ack", "--file", str(self.path), "--alert", first["alert_id"]).returncode, 0)
+        events.append(self.path, {"time": stamp(now + 2), "event": "permission-requested",
+                                  "launch_id": "pane-1", "agent": "7", "tool": "Bash"})
+        folded = self.watcher(30)
+        self.assertFalse(select.select([folded.stdout], [], [], 0.3)[0], "repeated permission line created a new alert")
+        self.stop(folded)
+
     def test_status_watcher_ignores_stall_until_new_progress_stalls_again(self):
         step = {"stage": "build", "step": "build", "actor": "lead"}
         events.append(self.path, {"time": stamp(time.time()), "event": "start", **step})
