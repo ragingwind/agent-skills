@@ -31,8 +31,13 @@ def update(state, row, previous_turn=None):
             return False
         state.pop("reply", None)
         state.update(state="working", turn_id=turn)
-    elif event in ("input-needed", "permission-requested") and active and matches:
+    elif event in ("input-needed", "permission-requested", "blocked-command") and active and matches:
         state["state"] = "blocked"
+        if event == "blocked-command":
+            if row.get("blocked"):
+                state["blocked"] = row["blocked"]
+            if row.get("pattern"):
+                state["pattern"] = row["pattern"]
     elif event == "turn-end" and active and matches:
         message = row.get("reply")
         state.update(state="reply", reply=message if isinstance(message, str) else None)

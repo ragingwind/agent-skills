@@ -94,7 +94,8 @@ LABEL_EVENTS = ["blocked", "exited", "owner-decision"]
 PLACEHOLDERS = ["task", "issue", "stage", "round", "machine", "profile", "project"]
 SECTIONS = ["plugin_dirs", "gateways", "profiles", "tiers", "tier_effort", "difficulty", "launch", "bundle", "skills",
             "loop", "labels", "report", "ops"]
-PROJECT_KEYS = ["repo", "workspace", "machines", "tests", "gate", "post_answers", "terminal", "ssh_targets"]
+PROJECT_KEYS = ["repo", "workspace", "machines", "tests", "gate", "post_answers", "terminal", "ssh_targets",
+                "never_run"]
 MODEL_KEYS = ["gateways", "profiles", "tiers", "tier_effort"]  # from providers.json, never from config.json or project.json
 PROVIDER_KEYS = ["id", "name", "agent", "base_url", "auth", "token_env", "models"]
 MODEL_ENTRY_KEYS = ["id", "name", "context", "roles", "agent"]
@@ -825,6 +826,16 @@ def validate(cfg, saved=None, skills=None, project=False):
         problems += [f"project: {p}" for p in gates.project_check_problems(cfg.get("gate", []))]
         if not isinstance(cfg.get("post_answers", False), bool):
             problems.append("project: post_answers must be true or false")
+        if "never_run" in cfg:
+            patterns = cfg["never_run"]
+            if not isinstance(patterns, list) or not all(isinstance(p, str) and p.strip() for p in patterns):
+                problems.append("project: never_run must be a list of non-empty command patterns")
+            else:
+                for p in patterns:
+                    try:
+                        re.compile(p)
+                    except re.error as err:
+                        problems.append(f"project: never_run: invalid pattern {p!r}: {err}")
         if not REPO.match(str(cfg.get("repo", ""))):
             problems.append("project: repo must look like owner/name")
         if not str(cfg.get("workspace", "")).strip():
@@ -848,7 +859,7 @@ def validate(cfg, saved=None, skills=None, project=False):
                 problems.append(f"project: machine {label}: project path must start with / or ~")
             if label == LOCAL:
                 continue
-            backend = terminal_settings(cfg, label).get("backend")
+            backend = terminal_settings(cfg, label, environ={}).get("backend")
             if backend == "rex":
                 if label not in targets:
                     problems.append(f"project: machine {label} needs an entry in ssh_targets")
@@ -876,21 +887,44 @@ def herdr_machines():
     return machines
 
 
-def terminal_settings(cfg, machine=LOCAL):
-    """The backend and server selected for a new task on one machine."""
+def foreman_terminal_backend(environ=None):
+    """The terminal backend the Foreman itself runs in (`REX_SERVER` -> rex, `HERDR_ENV` -> herdr)."""
+    env = os.environ if environ is None else environ
+    if isinstance(env.get("REX_SERVER"), str) and env["REX_SERVER"].strip():
+        return "rex"
+    if isinstance(env.get("HERDR_ENV"), str) and env["HERDR_ENV"].strip():
+        return "herdr"
+    return "herdr"
+
+
+def terminal_settings(cfg, machine=LOCAL, *, environ=None):
+    """The backend and server selected for a new task on one machine.
+    With no explicit override in `terminal`, follows the Foreman's environment."""
     item = cfg.get("terminal", {})
     if not isinstance(item, dict):
         return {}
     overrides = item.get("backends", {})
     if not isinstance(overrides, dict):
         return {}
-    backend = overrides.get(machine, item.get("backend", "herdr"))
+    env = os.environ if environ is None else environ
+    if machine in overrides:
+        backend, explicit = overrides[machine], True
+    elif "backend" in item:
+        backend, explicit = item["backend"], True
+    elif item:
+        backend, explicit = "herdr", True
+    else:
+        backend, explicit = foreman_terminal_backend(env), False
     if backend != "rex":
         return {"backend": backend}
     hosts = cfg.get("machines")
     default = item.get("server") if machine == LOCAL or isinstance(hosts, dict) and len(hosts) == 1 else None
     servers = item.get("servers", {})
     server = servers.get(machine, default) if isinstance(servers, dict) else None
+    if not server and machine == LOCAL and not explicit:
+        env_server = env.get("REX_SERVER")
+        if isinstance(env_server, str) and env_server.strip():
+            server = env_server.strip()
     return {"backend": backend, "server": server}
 
 
@@ -914,7 +948,7 @@ def terminal_problems(cfg, hosts):
             problems.append(f"project: terminal.backends: {machine} must name a machine in machines")
         if selected not in ("herdr", "rex"):
             problems.append(f"project: terminal.backends.{machine} must be herdr or rex")
-    rex_hosts = {machine for machine in hosts if terminal_settings(cfg, machine).get("backend") == "rex"}
+    rex_hosts = {machine for machine in hosts if terminal_settings(cfg, machine, environ={}).get("backend") == "rex"}
     if not rex_hosts and terminal.keys() & {"server", "servers"}:
         return [*problems, "project: terminal.server and terminal.servers are only used by Rex"]
     if "server" in terminal and not valid_rex_server(terminal["server"]):
@@ -930,7 +964,7 @@ def terminal_problems(cfg, hosts):
         elif not valid_rex_server(server):
             problems.append(f"project: terminal.servers: {machine} must name a Rex server")
     for machine in sorted(rex_hosts):
-        if valid_rex_server(terminal_settings(cfg, machine)["server"]):
+        if valid_rex_server(terminal_settings(cfg, machine, environ={})["server"]):
             continue
         setting = f"terminal.servers.{machine}" if machine != LOCAL and len(hosts) > 1 else "terminal.server"
         problems.append(f"project: machine {machine} needs a Rex server in {setting}")
@@ -941,19 +975,30 @@ def valid_ssh_target(target):
     return isinstance(target, str) and SSH_TARGET.fullmatch(target) is not None
 
 
+def _has_explicit_backend(cfg, label):
+    terminal = cfg.get("terminal", {})
+    return isinstance(terminal, dict) and bool(terminal)
+
+
 def project_machines(repo=None, *, cfg=None, machine=None):
     """Resolve SSH targets from each machine's backend, or list the legacy catalog."""
     cfg = cfg if cfg is not None else load(repo) if repo else {}
     terminal = cfg.get("terminal", {})
     if not isinstance(terminal, dict):
         return {}
-    if terminal.get("backends", {}) == {} and terminal.get("backend", "herdr") == "herdr":
-        return herdr_machines()
     hosts = cfg.get("machines", {})
-    if not isinstance(hosts, dict) or (machine is not None and machine not in hosts):
+    targets = cfg.get("ssh_targets", {})
+    if not isinstance(hosts, dict) or not hosts:
+        if terminal.get("backends", {}) == {} and terminal.get("backend", "herdr") == "herdr":
+            return herdr_machines()
+        return {}
+    if (terminal.get("backends", {}) == {} and terminal.get("backend", "herdr") == "herdr"
+            and (bool(terminal) or foreman_terminal_backend() == "herdr")
+            and not (isinstance(targets, dict) and targets)):
+        return herdr_machines()
+    if machine is not None and machine not in hosts:
         return {}
     labels = hosts if machine is None else [machine]
-    targets = cfg.get("ssh_targets", {})
     catalog = None
     result = {}
     for label in labels:
@@ -965,8 +1010,17 @@ def project_machines(repo=None, *, cfg=None, machine=None):
                 catalog = herdr_machines()
             if label in catalog:
                 result[label] = catalog[label]
-        elif backend == "rex" and isinstance(targets, dict) and valid_ssh_target(targets.get(label)):
-            result[label] = {"target": targets[label], "enabled": True}
+        elif backend == "rex":
+            if isinstance(targets, dict) and valid_ssh_target(targets.get(label)):
+                result[label] = {"target": targets[label], "enabled": True}
+            elif not _has_explicit_backend(cfg, label):
+                if catalog is None:
+                    try:
+                        catalog = herdr_machines()
+                    except (SystemExit, OSError, subprocess.SubprocessError):
+                        catalog = {}
+                if label in catalog:
+                    result[label] = catalog[label]
     return result
 
 

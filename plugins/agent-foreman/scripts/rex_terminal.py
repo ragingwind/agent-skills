@@ -59,6 +59,63 @@ def _target(ref):
             _id(ref["pane"], "block"))
 
 
+def list_hosts():
+    """Configured Rex hosts from `rex hosts --json`: [{"label": str, "endpoints": [str]}]."""
+    data = _json(None, "hosts", "--json", on_host=True)
+    raw = data.get("hosts")
+    if not isinstance(raw, list):
+        return []
+    out = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        host = item.get("host") if isinstance(item.get("host"), dict) else item
+        label = host.get("label")
+        if not isinstance(label, str) or not label.strip():
+            continue
+        endpoints = host.get("endpoints")
+        if not isinstance(endpoints, list):
+            ep = host.get("endpoint")
+            endpoints = [ep] if isinstance(ep, str) else []
+        out.append({"label": label.strip(), "endpoints": [e for e in endpoints if isinstance(e, str)]})
+    return out
+
+
+def _endpoint_ssh_target(endpoint):
+    """Extract the SSH host/alias (or user@host) from an ssh:// endpoint, or None."""
+    if not isinstance(endpoint, str):
+        return None
+    ep = endpoint.strip()
+    if ep.startswith("ssh://"):
+        body = ep[len("ssh://"):].split("/", 1)[0]
+    elif "://" in ep:
+        return None
+    else:
+        body = ep.split("/", 1)[0]
+    if body.endswith(":22"):
+        body = body[:-3]
+    return body or None
+
+
+def match_host(ssh_target, hosts=None):
+    """Find the Rex host label whose endpoint matches `ssh_target`, or None."""
+    if not isinstance(ssh_target, str) or not ssh_target.strip():
+        return None
+    want = ssh_target.strip()
+    if want.endswith(":22"):
+        want = want[:-3]
+    entries = list_hosts() if hosts is None else hosts
+    matches = []
+    for entry in entries:
+        label = entry.get("label")
+        for ep in entry.get("endpoints") or []:
+            if _endpoint_ssh_target(ep) == want and label not in matches:
+                matches.append(label)
+    if len(matches) > 1:
+        raise ValueError(f"more than one Rex host matches SSH target {ssh_target!r}: {', '.join(matches)}")
+    return matches[0] if matches else None
+
+
 def open_terminal(server, cwd, label, argv, workspace=None):
     if not isinstance(cwd, str) or not cwd.startswith("/"):
         raise ValueError("Rex needs an absolute working directory on its server")

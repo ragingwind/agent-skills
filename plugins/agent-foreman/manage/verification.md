@@ -39,6 +39,13 @@ the staging handoff.
    pr view <N> --repo <repo> --json baseRefOid -q .baseRefOid`. So a change
    the lead made to `.claude/`, `CLAUDE.md` or `AGENTS.md` cannot steer the
    red team and QA. The gate's `tests-weakened` check names such a change.
+   When a role runs on another machine than the lead (for example, low disk or
+   missing KVM on the lead's machine), omit `--from` (so it clones from the
+   project's checkout on `<machine>`) and add `--lead-machine <lead machine>`
+   so `clone.py make` syncs the task folder to `<machine>` automatically.
+   After the role ends, sync its review files and full-test logs back so the
+   gate on the lead's machine sees the verdict:
+   `clone.py sync-task --project <repo> --task <task> --from-machine <machine> --to-machine <lead machine> --only results`.
 2. In that clone, start one harness background command per check. For a
    remote clone, prefix it with `remote.py <machine> --project <repo> --cwd
    <clone> --`.

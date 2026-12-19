@@ -949,6 +949,15 @@ class Cli(unittest.TestCase):
         self.assertTrue(any("unknown tier 'ultra'" in p for p in probs), probs)
         self.assertTrue(any("mid must be one of" in p for p in probs), probs)
 
+    def test_never_run_project_setting_validation(self):
+        cfg = config.load()
+        base = {"repo": "o/r", "workspace": "r", "machines": {"local": "/src/r"}}
+        self.assertEqual(config.validate(config.merge(cfg, {**base, "never_run": [r"terraform\s+apply"]}), project=True), [])
+        bad_type = config.validate(config.merge(cfg, {**base, "never_run": "terraform apply"}), project=True)
+        self.assertTrue(any("never_run must be a list" in p for p in bad_type), bad_type)
+        bad_regex = config.validate(config.merge(cfg, {**base, "never_run": ["[unclosed"]}), project=True)
+        self.assertTrue(any("invalid pattern" in p for p in bad_regex), bad_regex)
+
 
 if __name__ == "__main__":
     unittest.main()

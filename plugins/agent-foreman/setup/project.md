@@ -131,8 +131,15 @@ the command to save: a fixed one (it runs again), or none.
 
 ## Interactive terminal
 
-New pane tasks use Herdr by default. Set `terminal.backend` to choose the
-project default and `terminal.backends` to override it for a named machine.
+With no `terminal` setting, new pane tasks follow the terminal the Foreman
+runs in: **Rex** when `REX_SERVER` is set, **Herdr** when `HERDR_ENV` is set
+(falling back to Herdr when neither is set). On Rex, a remote machine's server
+is matched automatically from `rex hosts` by its SSH target; if no Rex host
+matches, `terminal.py start` stops and names the machine and missing host
+rather than falling back to Herdr.
+
+Set `terminal.backend`, `terminal.backends`, or `terminal.servers` only when
+you want to override that default for a project or a named machine.
 The keys match the labels in `machines`, including `local`. For example,
 this Mac can use Rex while every remote continues to use Herdr:
 
@@ -176,3 +183,20 @@ Use Rex on this Mac and keep our four remote builders on Herdr. Use the
 local Rex socket I provide. Show me the proposed settings and dry-run
 result before saving.
 ```
+
+## Blocked commands (`never_run`)
+
+Agents run without interactive permission prompts. Propose project-specific
+`never_run` regex patterns in `project.json` for destructive or irreversible
+commands (for example `terraform\s+apply`, `kubectl\s+apply`, `helm\s+upgrade`,
+or deploy/release commands):
+
+```json
+{
+  "never_run": ["terraform\\s+apply", "\\bdeploy\\b"]
+}
+```
+
+The bundle's `PreToolUse` hook (`hook.py guard`) blocks matching Bash/shell
+commands with exit 2 and records a `blocked-command` / `stop` event so the task
+stops and goes to the person.

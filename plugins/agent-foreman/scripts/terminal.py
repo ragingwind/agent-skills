@@ -182,10 +182,26 @@ def launch(path, args, cfg, old):
         policy = config.terminal_settings(cfg, machine=machine)
         if policy.get("backend") not in ("rex", "herdr"):
             raise ValueError("unknown terminal backend in project settings")
-        if policy["backend"] == "rex" and not config.valid_rex_server(policy.get("server")):
-            raise ValueError("project settings need a Rex server for this machine")
         if machine not in cfg.get("machines", {}):
             raise ValueError("machine is not configured for this project")
+        target = None
+        if machine != "local":
+            target = config.project_machines(cfg=cfg, machine=machine).get(machine)
+            if not target or not target["enabled"]:
+                raise ValueError("remote machine is unavailable")
+        if policy["backend"] == "rex" and not config.valid_rex_server(policy.get("server")):
+            if machine != "local":
+                import rex_terminal
+                ssh_target = target["target"]
+                matched = rex_terminal.match_host(ssh_target)
+                if not matched:
+                    raise ValueError(
+                        f"machine {machine}: no Rex host matches SSH target {ssh_target!r}; "
+                        f"add it with `rex hosts add` or set terminal.servers.{machine}"
+                    )
+                policy = {**policy, "server": matched}
+            else:
+                raise ValueError("project settings need a Rex server for this machine")
         for field in ("bundle", "cwd", "task_dir"):
             if not os.path.isabs(getattr(args, field)):
                 raise ValueError(f"{field} must be an absolute path on the task machine")
@@ -194,10 +210,7 @@ def launch(path, args, cfg, old):
         ref = {**policy, "machine": machine, "cwd": args.cwd, "task_dir": args.task_dir,
                "workspace_label": cfg["workspace"], "bundle": args.bundle, "profile": args.profile, "kind": adapters.kind_of(cfg["profiles"][args.profile]),
                "session_id": str(uuid.UUID(args.session_id)) if args.session_id else str(uuid.uuid4())}
-        if machine != "local":
-            target = config.project_machines(cfg=cfg, machine=machine).get(machine)
-            if not target or not target["enabled"]:
-                raise ValueError("remote machine is unavailable")
+        if target is not None:
             ref["ssh_target"] = target["target"]
         effort = getattr(args, "effort", None)
         if not effort and machine == "local" and os.path.isfile(os.path.join(args.task_dir, "loop.json")):
