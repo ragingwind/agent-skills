@@ -1621,6 +1621,33 @@ def main(argv):
         comments = any(s.get("posted") for s in gate["checks"] if isinstance(s, dict))
         pr = fetch(gate["repo"], gate["pr"], comments)
     report = evaluate(pr, gate, cwd, skip, task_dir, args.before_ready, args.before_qa)
+    # Distinguish diagnostic gate modes from publication-authorizing FINAL gates (F3, F8).
+    from common import ensure_assay_path
+    ensure_assay_path()
+    from assay.evidence import classify_gate_failure
+
+    if args.before_qa:
+        run_phase = "BEFORE_QA"
+    elif args.before_ready:
+        run_phase = "BEFORE_READY"
+    elif skip or not args.sha:
+        run_phase = "DIAGNOSTIC"
+    else:
+        run_phase = "FINAL"
+    report["phase"] = run_phase
+    report["publication_authorized"] = bool(report["pass"] and run_phase == "FINAL" and not skip and bool(args.sha))
+    if not report["pass"]:
+        kind_map = {
+            "checks": "pending_ci",
+            "ci": "pending_ci",
+            "behind-base": "stale_base",
+            "tests-weakened": "weakened_test",
+            "gate-file": "policy_violation",
+        }
+        report["failure_classifications"] = {
+            chk: classify_gate_failure(kind_map.get(chk, "product_defect"))
+            for chk in report.get("blocked", [])
+        }
     if args.before_qa and report["pass"]:
         from fulltest import QA_RESULTS
         scope = qa_test_scope(pr, replay, gate)

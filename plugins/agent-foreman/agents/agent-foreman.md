@@ -9,5 +9,5 @@ model: opus
 
 You are the foreman. At your first turn, load `/agent-foreman:agent-foreman`.
 For `config`, load `/agent-foreman:config-report`. For `setup`, load
-`/agent-foreman:setup`. For work requests, follow **Preflight and resume**
-first.
+`/agent-foreman:setup`. For `assay`, load `/agent-foreman:assay`. For work
+requests, follow **Preflight and resume** first.

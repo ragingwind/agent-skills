@@ -103,6 +103,10 @@ def contents(cfg, skill_dirs, plugins=None):
         files[f"scripts/{name}"] = _read(os.path.join(HERE, name))
     for rel, data in _tree(os.path.join(HERE, "adapters")).items():
         files[f"scripts/adapters/{rel}"] = data
+    assay_dir = os.path.join(SKILL_DIR, "skills", "assay", "scripts", "assay")
+    if os.path.isdir(assay_dir):
+        for rel, data in _tree(assay_dir).items():
+            files[f"scripts/assay/{rel}"] = data
     skills = {ref.split(":")[-1]: _tree(src) for ref, src in skill_dirs.items()}
     for adapter in adapters.ADAPTERS.values():
         files.update(adapter.bundle_layout(skills))

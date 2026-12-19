@@ -28,7 +28,7 @@ description: Coordinate local or remote coding agents and inspect or set up a pr
 
 Read [the Foreman skill](skills/agent-foreman/SKILL.md) in this directory.
 Companion skills live under `skills/<name>/SKILL.md` (`setup`, `config-report`,
-`assign-tester`, `retro`, `error-report`). Resolve scripts and guides relative
+`assign-tester`, `retro`, `error-report`, `assay`). Resolve scripts and guides relative
 to this directory (the plugin root).
 """
 

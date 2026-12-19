@@ -26,6 +26,12 @@ from adapters.codex import EDIT_TOOLS, record_session
 MERGE = re.compile(r"\b" + r"\s+".join(map(re.escape, NEVER_MERGE.split())) + r"\b")
 SHELL_TOOLS = {"Bash", "shell", "exec_command", "local_shell", "shell_command", "container.exec", "exec"}
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_ASSAY_SCRIPTS = os.path.join(ROOT, "skills", "assay", "scripts")
+if os.path.isdir(_ASSAY_SCRIPTS) and _ASSAY_SCRIPTS not in sys.path:
+    sys.path.insert(0, _ASSAY_SCRIPTS)
+
+from assay.evidence import EvidenceStore
+from assay.harness import evaluate_guard_call, validate_never_run_patterns
 
 
 def load_never_run():
@@ -83,7 +89,22 @@ def match_never_run(data, patterns=None):
 
 
 def report_blocked_command(data, pattern, command, reason):
-    """Record a blocked-command and stop entry in AF_STATUS_FILE so the task stops and goes to the person."""
+    """Record a blocked-command event in orchestrator-owned evidence (when configured)
+    and in AF_STATUS_FILE so the task stops and goes to the person (F4)."""
+    evidence_root = os.environ.get("AF_EVIDENCE_DIR")
+    if evidence_root:
+        try:
+            task_id = os.environ.get("AF_TASK_ID") or os.environ.get("AF_LAUNCH_ID") or "unknown"
+            EvidenceStore(evidence_root).record_guard_block(
+                task_id=task_id,
+                pattern=pattern or "",
+                command=command or "",
+                reason=reason,
+                tool=str(data.get("tool_name") or ""),
+                agent=os.environ.get("AF_AGENT", ""),
+            )
+        except Exception:
+            pass
     status_file = os.environ.get("AF_STATUS_FILE")
     if not status_file:
         return
@@ -137,12 +158,23 @@ def main(argv):
         return 0
     if argv[:1] == ["guard"]:
         patterns = load_never_run()
-        hit = match_never_run(data, patterns)
-        reason = refusal(data, "--no-edit" in argv[1:], never_run=patterns)
-        if reason:
-            if hit and "never_run" in reason:
-                report_blocked_command(data, hit[0], hit[1], reason)
-            print(reason, file=sys.stderr)
+        fail_closed = os.environ.get("AF_FAIL_CLOSED_GUARD", "1") != "0"
+        decision = evaluate_guard_call(
+            data,
+            never_run_patterns=patterns,
+            no_edit="--no-edit" in argv[1:],
+            edit_tools=EDIT_TOOLS,
+            fail_closed=fail_closed,
+        )
+        if decision["blocked"]:
+            if decision["kind"] in ("never_run", "guard_error", "malformed_payload"):
+                report_blocked_command(
+                    data,
+                    decision.get("pattern") or decision["kind"],
+                    decision.get("command") or "",
+                    decision["reason"],
+                )
+            print(decision["reason"], file=sys.stderr)
             return 2
     return 0
 
@@ -150,6 +182,10 @@ def main(argv):
 if __name__ == "__main__":
     try:
         code = main(sys.argv[1:])
-    except Exception:
-        code = 0
+    except Exception as exc:
+        if sys.argv[1:2] == ["guard"] and os.environ.get("AF_FAIL_CLOSED_GUARD", "1") != "0":
+            print(f"guard failed closed on unexpected error: {exc}", file=sys.stderr)
+            code = 2
+        else:
+            code = 0
     sys.exit(code)

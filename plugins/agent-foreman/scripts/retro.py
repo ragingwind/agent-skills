@@ -659,6 +659,9 @@ def replay(repo, settings_file, since=None, now=None):
     report["tasks"] = [{k: v for k, v in r.items() if k not in ("minutes", "findings")} for r in rows["estimate"]]
     report["hindsight"] = {side: _summary(rows["hindsight"], side, medians) for side in sides}
     report["hindsight"]["tasks"] = [r["task"] for r in rows["hindsight"]]
+    # Offline replay checks deterministic routing/cost diffs only; candidate escapes are UNKNOWN (F16).
+    report["candidate_escape_outcome"] = "UNKNOWN"
+    report["requires_prospective_evaluation"] = bool(report["candidate"].get("dropped"))
     report.update(median_minutes=medians, skipped=skipped, unreadable=unreadable, gh_calls=calls)
     return report
 

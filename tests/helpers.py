@@ -6,6 +6,8 @@ import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCRIPTS = os.path.join(ROOT, "plugins", "agent-foreman", "scripts")
+ASSAY_SCRIPTS = os.path.join(ROOT, "plugins", "agent-foreman", "skills", "assay", "scripts")
+sys.path.insert(0, ASSAY_SCRIPTS)
 sys.path.insert(0, SCRIPTS)
 
 

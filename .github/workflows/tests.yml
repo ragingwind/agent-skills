@@ -44,6 +44,9 @@ jobs:
               json.loads(pathlib.Path(rel).read_text(encoding="utf-8"))
           PY
 
+      - name: Run live Assay verification probes
+        run: python3 plugins/agent-foreman/skills/assay/scripts/assay/cli.py verify
+
   unit:
     runs-on: ubuntu-latest
     timeout-minutes: 20
