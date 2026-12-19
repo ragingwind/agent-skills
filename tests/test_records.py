@@ -13,7 +13,7 @@ REF = re.compile(r'`([\w/.-]+\.md)` "([^"]+)"')
 
 
 def record(first_line):
-    with open(os.path.join(PLUGIN, "loop.md"), encoding="utf-8") as f:
+    with open(os.path.join(PLUGIN, "skills", "agent-foreman", "loop.md"), encoding="utf-8") as f:
         return next(b for b in re.findall(r"````markdown\n(.*?)````", f.read(), re.S) if b.startswith(first_line))
 
 
@@ -37,6 +37,7 @@ class Documents(unittest.TestCase):
                     text = f.read()
                 for target, heading in REF.findall(text):
                     path = next((p for p in (os.path.join(folder, target), os.path.join(PLUGIN, target),
+                                             os.path.join(PLUGIN, "skills", "agent-foreman", target),
                                              os.path.join(PLUGIN, "setup", target)) if os.path.isfile(p)), None)
                     where = os.path.relpath(os.path.join(folder, name), PLUGIN)
                     self.assertIsNotNone(path, f"{where}: no file {target}")

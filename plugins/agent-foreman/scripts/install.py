@@ -164,8 +164,8 @@ def main(argv=None):
                 raise ValueError(f"{label} is required. Install the {executable} command first")
         home = Path.home()
         bin_dir = home / ".local" / "bin"
-        launchers = [bin_dir / f"{harness}{suffix}" for harness in selected
-                     for suffix in ("-foreman", "-foreman-auto")]
+        launchers = [bin_dir / f"foreman-{harness}{suffix}" for harness in selected
+                     for suffix in ("", "-auto")]
         for path in launchers:
             check_launcher_destination(path)
         codex_skill = home / ".agents" / "skills" / PLUGIN.name

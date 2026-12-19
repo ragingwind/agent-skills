@@ -82,6 +82,6 @@ For prompt-mode agents use `terminals/prompt.md`.
 | `setup/` | Setup parts (`models.md`, `project.md`, `loop.md`, `other.md`) used by `skills/setup` |
 | `terminals/` | `codex.md`, `herdr.md`, `prompt.md` |
 | `adapters/<kind>.md` | Trust prompt, input line, and exit for `claude` or `codex` |
-| `loop.md` | The lead's guide to its build session; every bundle carries it |
+| `skills/agent-foreman/loop.md` | The lead's guide to its build session; every bundle carries it as `loop.md` |
 | `defaults.json` | Standard settings |
-| `providers.json.sample` | Standard models by provider; `config.py providers --init` copies it for the person to edit |
+| `skills/setup/providers.json.sample` | Standard models by provider; `config.py providers --init` copies it for the person to edit |
