@@ -83,6 +83,7 @@ already passes the check and the person has nothing to add, go on.
 | | `roles` | | The models of the same provider a subagent's `opus`, `sonnet` and `haiku` map to (default: the model itself) |
 | | `agent` | | The agent kind, when it is not the provider's |
 | top | `tiers` | yes | `low`, `mid` and `high`, each a list of model names in order |
+| | `tier_effort` | | Optional mapping from `low`, `mid`, `high` to a model effort level (`low`, `medium`, `high`, `max`, `xhigh`); omitted passes no effort flag |
 
 Offer `fable`, or a model outside the harness's own, only when the person
 names it. Never ask for, read or print a key's value.

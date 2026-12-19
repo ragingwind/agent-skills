@@ -338,6 +338,69 @@ class WorkRecord(unittest.TestCase):
         self.assertIn("| 11 | issue | #11 | ready |", out)
         self.assertIn("1 done.", out)
 
+    def test_digest_prints_epics_groups_urls_branch_and_running_step(self):
+        # Add an epic promotion item depending on #10 (done on epic) and #11 (active)
+        self.call("add", "--id", "epic-auth", "--kind", "chore", "--milestone", "Auth",
+                  "--promotes", "epic/auth", "--depends-on", "10", "--depends-on", "11",
+                  "--evidence", "epic branch")
+        self.call("add", "--id", "12", "--kind", "issue", "--milestone", "Auth")
+        self.call("add", "--id", "13", "--kind", "issue", "--milestone", "Auth")
+        # Claim and finish #10 with PR #21 (still only on epic/auth)
+        self.claim("--batch", "none", "--id", "10")
+        self.call("update", "--id", "10", "--claim-id", self.claim_id("10"),
+                  "--data", '{"machine": "local", "base": "epic/auth", "pr": 21}')
+        self.call("record", "--id", "10", "--state", "done", "--claim-id", self.claim_id("10"),
+                  "--evidence", "merged PR #21 into epic/auth")
+        # Claim #11 as active on local with a task folder containing loop.json and status.jsonl
+        self.claim("--batch", "none", "--id", "11")
+        task11 = os.path.join(self.home.root, "task-11")
+        self.home.write("task-11/loop.json", {"task": "11", "base": "epic/auth", "machine": "m1",
+                                              "triage": {"title": "Add token refresh"}})
+        self.home.write("task-11/status.jsonl",
+                        json.dumps({"event": "start", "stage": "build", "step": "build", "round": 1}) + "\n")
+        self.call("update", "--id", "11", "--claim-id", self.claim_id("11"),
+                  "--data", json.dumps({"machine": "local", "task_folder": task11, "base": "epic/auth"}))
+        # Claim #12 and mark verifying with PR #22
+        self.claim("--batch", "none", "--id", "12")
+        self.call("update", "--id", "12", "--claim-id", self.claim_id("12"),
+                  "--data", '{"machine": "m2", "pr": 22}')
+        self.call("record", "--id", "12", "--state", "verifying", "--claim-id", self.claim_id("12"),
+                  "--evidence", "merged PR #22, waiting on staging QA")
+        # Block #13
+        self.call("record", "--id", "13", "--state", "blocked", "--evidence", "needs API key")
+        # Run digest in English
+        r = self.cli("digest")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        out = r.stdout
+        self.assertIn("## Epics", out)
+        self.assertIn("**Auth** (`epic/auth`): 1/2 done", out)
+        self.assertIn("## Done", out)
+        self.assertIn("https://github.com/o/r/issues/10", out)
+        self.assertIn("PR #21 (https://github.com/o/r/pull/21)", out)
+        self.assertIn("on `epic/auth` only", out)
+        self.assertIn("https://github.com/o/r/issues/5", out)
+        self.assertIn("on main", out)
+        self.assertIn("## Built", out)
+        self.assertIn("https://github.com/o/r/issues/12", out)
+        self.assertIn("PR #22 (https://github.com/o/r/pull/22)", out)
+        self.assertIn("## Building", out)
+        self.assertIn("Add token refresh", out)
+        self.assertIn("machine: local", out)
+        self.assertIn("step: build", out)
+        self.assertIn("## Waiting", out)
+        self.assertIn("https://github.com/o/r/issues/13", out)
+        self.assertIn("blocked: needs API key", out)
+
+        # Verify Korean report language support
+        self.home.write("state/agent-foreman/projects/o-r/project.json",
+                        {"repo": "o/r", "report": {"language": "ko"}})
+        r_ko = self.cli("digest")
+        self.assertEqual(r_ko.returncode, 0, r_ko.stderr)
+        self.assertIn("## 에픽", r_ko.stdout)
+        self.assertIn("## 완료", r_ko.stdout)
+        self.assertIn("`epic/auth`에만 반영", r_ko.stdout)
+        self.assertIn("main 반영됨", r_ko.stdout)
+
 
 class Migration(unittest.TestCase):
     def setUp(self):

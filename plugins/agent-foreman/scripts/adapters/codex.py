@@ -134,7 +134,7 @@ def _hooks(scripts, no_edit):
 
 
 def command(cfg, profile_name, name=None, session_id=None, bundle=None, environ=None,
-            print_mode=False, no_edit=False, resume=None, plugin_dirs=(), managed_dir=None):
+            print_mode=False, no_edit=False, resume=None, plugin_dirs=(), managed_dir=None, effort=None):
     """Return (argv, variables to set, variable names to clear). In print mode
     Codex answers one prompt read from stdin and prints JSON lines (`codex exec
     --json`). Either way it runs in the folder it is started in, its own clone.
@@ -157,6 +157,8 @@ def command(cfg, profile_name, name=None, session_id=None, bundle=None, environ=
     elif resume:
         argv.append("resume")
     argv += ["--model", profile["model"]]
+    if effort:
+        argv += ["-c", f"model_reasoning_effort={_toml(effort)}"]
     permission = cfg["launch"]["permission"]
     if permission == "bypass":
         argv.append("--dangerously-bypass-approvals-and-sandbox")

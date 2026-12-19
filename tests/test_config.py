@@ -918,6 +918,37 @@ class Cli(unittest.TestCase):
         self.assertIn("kit:tidy", r.stdout)
         self.assertFalse(os.path.exists(config.user_path()))  # nothing saved
 
+    def test_tier_effort_in_providers_and_tier_cli(self):
+        # Default has no effort set
+        r = run("config.py", "tier", "--difficulty", "mid", "--role", "lead")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn("effort", json.loads(r.stdout))
+
+        # Valid tier_effort in providers.json
+        data = {
+            "providers": [{"id": "anthropic", "models": [{"id": "opus"}, {"id": "sonnet"}, {"id": "haiku"}]}],
+            "tiers": {"low": ["haiku"], "mid": ["sonnet"], "high": ["opus", "sonnet"]},
+            "tier_effort": {"mid": "medium", "high": "high"},
+        }
+        self.assertEqual(config.providers_problems(data), [])
+        self.home.write("config/agent-foreman/providers.json", data)
+        cfg = config.load()
+        self.assertIsNone(config.tier_effort(cfg, "low"))
+        self.assertEqual(config.tier_effort(cfg, "mid"), "medium")
+        self.assertEqual(config.role_effort(cfg, "mid", "lead"), "medium")
+        self.assertEqual(config.role_effort(cfg, "mid", "redteam"), "high")
+        self.assertEqual(config.role_effort(cfg, "low", "lead"), None)
+        self.assertEqual(config.role_effort(cfg, "low", "redteam"), "medium")
+        r = run("config.py", "tier", "--difficulty", "mid", "--role", "redteam")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads(r.stdout)["effort"], "high")
+
+        # Invalid tier_effort entries are reported
+        bad = {**data, "tier_effort": {"ultra": "high", "mid": "extreme"}}
+        probs = config.providers_problems(bad)
+        self.assertTrue(any("unknown tier 'ultra'" in p for p in probs), probs)
+        self.assertTrue(any("mid must be one of" in p for p in probs), probs)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -657,6 +657,7 @@ def as_data(cfg, task, difficulty, trivial, resolved, call_name, repo, base, lea
     """A task's loop as data, for `loop.json` in its task folder: the work
     and check steps that run, and what the role prompts and the gate need.
     profiles: role -> candidate profiles in order (config.role_candidates)."""
+    from config import role_effort, tier_effort
     loop = cfg["loop"]
     defer = deferred(loop, base, cfg.get("promoted_defer"))
     out = {"repo": repo, "task": task, "base": base, "difficulty": difficulty, "trivial": trivial,
@@ -668,10 +669,14 @@ def as_data(cfg, task, difficulty, trivial, resolved, call_name, repo, base, lea
            "max_lines": cfg["difficulty"]["lines"],
            "pair_round_limit": loop.get("pair_round_limit", 5),
            "roles": {}}
+    lead_eff = tier_effort(cfg, difficulty)
+    if lead_eff:
+        out["lead_effort"] = lead_eff
     if machine:
         out["machine"] = machine
     out["workflow"] = copy.deepcopy({"loop": loop, "skills": resolved, "labels": cfg["labels"], "ops": cfg["ops"],
                                      "workspace": cfg.get("workspace", ""), "tiers": cfg["tiers"],
+                                     "tier_effort": cfg.get("tier_effort", {}),
                                      "profiles": list(cfg["profiles"])})
     if defer:
         out["deferred"] = sorted(defer)
@@ -696,9 +701,13 @@ def as_data(cfg, task, difficulty, trivial, resolved, call_name, repo, base, lea
             r = s["actor"]
             if r in loop["roles"] and r not in out["roles"]:
                 role = loop["roles"][r]
-                out["roles"][r] = {"mode": role["mode"], "prompt": loop["prompts"].get(role.get("prompt"), ""),
-                                   "accept": role.get("accept", ["approved"]),
-                                   "no_edit": role.get("no_edit", False), "profiles": profiles.get(r, [])}
+                entry = {"mode": role["mode"], "prompt": loop["prompts"].get(role.get("prompt"), ""),
+                         "accept": role.get("accept", ["approved"]),
+                         "no_edit": role.get("no_edit", False), "profiles": profiles.get(r, [])}
+                eff = role_effort(cfg, difficulty, r)
+                if eff:
+                    entry["effort"] = eff
+                out["roles"][r] = entry
     return out
 
 
@@ -942,12 +951,13 @@ def role_run(task_loop, task_dir, step_id, agent, head, launch, preview=None, *,
     preferred = [profile for profile in candidates if profile not in fallback]
     first = (int(m.group(1)) - 1) % len(preferred) if m and preferred else 0
     no_edit = role.get("no_edit", bool(role.get("deny_tools")))  # a loop.json written before no_edit
+    effort = role.get("effort")
     commands = []
     for i, profile in enumerate(preferred[first:] + preferred[:first] + fallback):
         answer = os.path.join(reviews, f"{agent}-{n}-{i + 1}.json") if qa_replay and i else out
         command = ["python3", launch, profile, "--print", "--role", r, "--step", step_id,
                    "--name", agent, "--task-dir", task_dir, "--prompt-file", prompt_file,
-                   "--out", answer] + (["--no-edit"] if no_edit else [])
+                   "--out", answer] + (["--no-edit"] if no_edit else []) + (["--effort", effort] if effort else [])
         commands.append(command if argv else shlex.join(command))
     return {"agent": agent, "text": text, "prompt": prompt_file, "out": out, "commands": commands}
 
@@ -1220,9 +1230,180 @@ def post_cli(args):
     return 0
 
 
+MUST_FIX_LINE = re.compile(r"^\s*(?:[-*+]|\d+[.)])?\s*[*_]*must-fix[*_]*\s*(?:\[(F\d+)\])?:?\s*(.+)$", re.I | re.M)
+
+
+def _plan_work_items(plan_text):
+    """Extract work item id, estimated lines/size, and status from plan.md's Work breakdown table."""
+    from gate import table
+    found = table(plan_text, "Work breakdown")
+    if found is None:
+        return []
+    header, rows = found
+    names = [h.lower().strip() for h in header]
+    id_col = next((i for i, h in enumerate(names) if h in ("id", "item", "work item", "work")), 0)
+    size_col = next((i for i, h in enumerate(names)
+                     if h in ("lines", "est. lines", "estimated lines", "changed lines", "size")), None)
+    status_col = next((i for i, h in enumerate(names) if h in ("status", "state")), None)
+    items = []
+    for row in rows:
+        if not row or id_col >= len(row) or not row[id_col].strip():
+            continue
+        entry = {"id": row[id_col].strip()}
+        if size_col is not None and size_col < len(row):
+            raw = row[size_col].strip()
+            nums = re.findall(r"\d+", raw)
+            if nums:
+                entry["lines"] = int(nums[0])
+            elif raw:
+                entry["size"] = raw
+        if status_col is not None and status_col < len(row) and row[status_col].strip():
+            entry["status"] = row[status_col].strip()
+        items.append(entry)
+    return items
+
+
+def task_summary(task_dir):
+    """Short structured summary of a task folder's records: estimated lines,
+    work items, latest status, latest role verdicts, open must-fix findings,
+    and latest gate result."""
+    from gate import last_verdict, plan_estimated_lines
+
+    out = {"task": None, "repo": None, "difficulty": None, "base": None, "max_lines": None,
+           "estimated_lines": None, "work_items": [], "status": None,
+           "verdicts": {}, "open_must_fix": {"count": 0, "findings": []},
+           "gate": None, "gate_blocked": []}
+
+    loop_file = os.path.join(task_dir, "loop.json")
+    if os.path.isfile(loop_file):
+        try:
+            with open(loop_file, encoding="utf-8") as f:
+                saved = json.load(f)
+            if isinstance(saved, dict):
+                for key in ("task", "repo", "difficulty", "base", "max_lines"):
+                    out[key] = saved.get(key)
+        except (OSError, ValueError):
+            pass
+
+    plan_file = os.path.join(task_dir, "plan.md")
+    if os.path.isfile(plan_file):
+        try:
+            with open(plan_file, encoding="utf-8") as f:
+                plan_text = f.read()
+            out["estimated_lines"] = plan_estimated_lines(plan_text)
+            out["work_items"] = _plan_work_items(plan_text)
+        except (OSError, UnicodeError):
+            pass
+
+    status_file = os.path.join(task_dir, "status.jsonl")
+    if os.path.isfile(status_file):
+        last_status = None
+        try:
+            with open(status_file, encoding="utf-8") as f:
+                for raw in f:
+                    try:
+                        row = json.loads(raw)
+                    except ValueError:
+                        continue
+                    if isinstance(row, dict) and row.get("event") in ("start", "progress", "end", "stop"):
+                        last_status = row
+        except OSError:
+            last_status = None
+        if last_status:
+            out["status"] = {k: last_status[k] for k in ("stage", "step", "event", "round", "outcome", "blocked")
+                             if last_status.get(k) is not None}
+
+    latest_by_role = {}
+    for meta_file in glob.glob(os.path.join(task_dir, "reviews", "*.meta.json")):
+        try:
+            with open(meta_file, encoding="utf-8") as f:
+                meta = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if not isinstance(meta, dict) or not isinstance(meta.get("role"), str):
+            continue
+        role = meta["role"]
+        number = re.search(r"-(\d+)\.meta\.json$", meta_file)
+        ended = meta.get("ended")
+        order = (ended if isinstance(ended, str) else "", int(number[1]) if number else 0, meta_file)
+        answer_file = meta_file[:-len(".meta.json")] + ".json"
+        if role not in latest_by_role or order > latest_by_role[role][0]:
+            latest_by_role[role] = (order, meta, answer_file)
+
+    findings = []
+    for role in sorted(latest_by_role):
+        _, meta, answer_file = latest_by_role[role]
+        result_text = ""
+        try:
+            with open(answer_file, encoding="utf-8") as f:
+                result_text = str(json.load(f).get("result") or "")
+        except (OSError, ValueError, AttributeError):
+            pass
+        verdict = meta.get("verdict") or (last_verdict(result_text) if result_text else "")
+        out["verdicts"][role] = {
+            "agent": meta.get("agent"),
+            "verdict": verdict or None,
+            "head": meta.get("head"),
+            "ok": meta.get("ok"),
+            "ended": meta.get("ended"),
+            "file": f"reviews/{os.path.basename(answer_file)}",
+        }
+        if role in ("pair", "redteam") and verdict not in ("approved", "pass") and result_text:
+            for m in MUST_FIX_LINE.finditer(result_text):
+                findings.append({
+                    "role": role,
+                    "agent": meta.get("agent"),
+                    "id": m.group(1).upper() if m.group(1) else None,
+                    "title": m.group(2).strip()[:200],
+                })
+    out["open_must_fix"] = {"count": len(findings), "findings": findings}
+
+    gates_file = os.path.join(task_dir, "gates.jsonl")
+    if os.path.isfile(gates_file):
+        last_gate = None
+        try:
+            with open(gates_file, encoding="utf-8") as f:
+                for raw in f:
+                    try:
+                        row = json.loads(raw)
+                    except ValueError:
+                        continue
+                    if isinstance(row, dict):
+                        last_gate = row
+        except OSError:
+            last_gate = None
+        if last_gate:
+            blocked = last_gate.get("blocked") if isinstance(last_gate.get("blocked"), list) else []
+            warned = last_gate.get("warned") if isinstance(last_gate.get("warned"), list) else []
+            out["gate"] = {
+                "pass": last_gate.get("pass"),
+                "head": last_gate.get("head"),
+                "before_ready": last_gate.get("before_ready"),
+                "blocked": blocked,
+                "warned": warned,
+                "time": last_gate.get("time"),
+            }
+            out["gate_blocked"] = blocked
+
+    return out
+
+
+def summary_cli(args):
+    task_dir = args.task_dir or os.environ.get("AF_TASK_DIR")
+    if not task_dir:
+        print("loop.py: summary needs a task folder (--task-dir or AF_TASK_DIR)", file=sys.stderr)
+        return 2
+    task_dir = os.path.abspath(os.path.expanduser(task_dir))
+    if not os.path.isdir(task_dir):
+        print(f"loop.py: no task folder at {task_dir}", file=sys.stderr)
+        return 2
+    print(json.dumps(task_summary(task_dir), ensure_ascii=False, indent=2))
+    return 0
+
+
 def _cli(argv):
     ap = argparse.ArgumentParser(prog="loop.py", description="agent-foreman loops")
-    ap.add_argument("command", choices=["show", "skills", "sources", "render", "prompt", "run", "post"])
+    ap.add_argument("command", choices=["show", "skills", "sources", "render", "prompt", "run", "post", "summary"])
     ap.add_argument("--file", help="sources: a skill file, relative to the checkout or absolute")
     ap.add_argument("--heading", help="sources: the heading line of the section to extract")
     ap.add_argument("--project", metavar="OWNER/REPO")
@@ -1239,7 +1420,7 @@ def _cli(argv):
     ap.add_argument("--chore", action="store_true",
                     help="render --json: operational work with no issue, so no triage (a chore in the work record)")
     ap.add_argument("--step", help="prompt, run, post: the step a role agent runs")
-    ap.add_argument("--task-dir", help="prompt, run, post: the task folder (default: AF_TASK_DIR)")
+    ap.add_argument("--task-dir", help="prompt, run, post, summary: the task folder (default: AF_TASK_DIR)")
     ap.add_argument("--agent", help="render: the agent kind; prompt: the role agent's name (default <role>-1); "
                                     "post: only this agent's answer")
     ap.add_argument("--pr", type=int, help="post: the pull request number")
@@ -1252,6 +1433,8 @@ def _cli(argv):
         return prompt_cli(args)
     if args.command == "post":
         return post_cli(args)
+    if args.command == "summary":
+        return summary_cli(args)
 
     import adapters
     from config import (EXIT_SETUP_NEEDED, REPO, project_machines, lead_profile, load, local_skills, plugin_dirs,
@@ -1285,7 +1468,8 @@ def _cli(argv):
                 raise ValueError("this task predates saved workflows; use the release that started it")
             resolved = workflow["skills"]
             cfg.update(loop=workflow["loop"], labels=workflow["labels"], ops=workflow["ops"],
-                       workspace=workflow["workspace"], tiers=workflow["tiers"], profiles=workflow["profiles"],
+                       workspace=workflow["workspace"], tiers=workflow["tiers"],
+                       tier_effort=workflow.get("tier_effort", {}), profiles=workflow["profiles"],
                        tests=workflow.get("tests", {"full": previous["tests_full"],
                                                    "full_mode": previous.get("tests_full_mode", "inline")}),
                        gate=previous["gate"],

@@ -999,5 +999,87 @@ class RunCheck(unittest.TestCase):
         self.assertEqual(self.rows()[-1]["round"], 2)
 
 
+class SummaryAndEffort(unittest.TestCase):
+    def setUp(self):
+        self.home = TempHome()
+        self.addCleanup(self.home.close)
+
+    def test_summary_reads_plan_status_verdicts_must_fix_and_gate(self):
+        task = os.path.join(self.home.root, "task")
+        self.home.write("task/loop.json", {
+            "task": "42", "repo": "o/r", "difficulty": "mid", "base": "main", "max_lines": 400,
+        })
+        self.home.write("task/plan.md", "\n".join([
+            "# Plan",
+            "",
+            "## Work breakdown",
+            "| ID | Scope | Lines | Status |",
+            "| --- | --- | --- | --- |",
+            "| W1 | Parser | 120 | done |",
+            "| W2 | CLI | 80 | pending |",
+        ]) + "\n")
+        self.home.write("task/status.jsonl", "\n".join([
+            json.dumps({"event": "start", "stage": "test", "step": "redteam-review", "round": 1}),
+            json.dumps({"event": "end", "stage": "test", "step": "redteam-review", "round": 1, "outcome": "changes"}),
+        ]) + "\n")
+        self.home.write("task/reviews/pair-1-1.meta.json", {
+            "role": "pair", "agent": "pair-1", "head": "aaa111", "ok": True,
+            "verdict": "approved", "ended": "2026-04-12T10:00:00Z",
+        })
+        self.home.write("task/reviews/pair-1-1.json", {"result": "Looks good.\n\nVerdict: approved"})
+        self.home.write("task/reviews/redteam-1-1.meta.json", {
+            "role": "redteam", "agent": "redteam-1", "head": "aaa111", "ok": True,
+            "verdict": "changes", "ended": "2026-04-12T10:05:00Z",
+        })
+        self.home.write("task/reviews/redteam-1-1.json", {
+            "result": "- must-fix [F1]: Missing bounds check in parser.py:12\n"
+                      "- must-fix [F2]: Unhandled empty input in cli.py:44\n"
+                      "- could: Rename helper\n\nVerdict: changes",
+        })
+        self.home.write("task/gates.jsonl", json.dumps({
+            "time": "2026-04-12T10:06:00Z", "head": "aaa111", "before_ready": False,
+            "pass": False, "blocked": ["verdict:redteam"], "warned": ["tests-weakened"],
+        }) + "\n")
+
+        r = run("loop.py", "summary", "--task-dir", task)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        data = json.loads(r.stdout)
+        self.assertEqual((data["task"], data["repo"], data["estimated_lines"], data["max_lines"]),
+                         ("42", "o/r", 200, 400))
+        self.assertEqual(data["work_items"], [
+            {"id": "W1", "lines": 120, "status": "done"},
+            {"id": "W2", "lines": 80, "status": "pending"},
+        ])
+        self.assertEqual(data["status"]["step"], "redteam-review")
+        self.assertEqual(data["status"]["outcome"], "changes")
+        self.assertEqual(data["verdicts"]["pair"]["verdict"], "approved")
+        self.assertEqual(data["verdicts"]["redteam"]["verdict"], "changes")
+        self.assertEqual(data["open_must_fix"]["count"], 2)
+        self.assertEqual([f["id"] for f in data["open_must_fix"]["findings"]], ["F1", "F2"])
+        self.assertIn("Missing bounds check", data["open_must_fix"]["findings"][0]["title"])
+        self.assertEqual(data["gate_blocked"], ["verdict:redteam"])
+        self.assertEqual(data["gate"]["warned"], ["tests-weakened"])
+
+    def test_role_run_passes_effort_only_when_tier_effort_configured(self):
+        cfg = config.load()
+        data_plain = task_loop(cfg, difficulty="mid", lead="sonnet")
+        self.assertNotIn("lead_effort", data_plain)
+        self.assertNotIn("effort", data_plain["roles"]["redteam"])
+        clone, head = git_clone(self.home)
+        task = os.path.join(self.home.root, "task-effort")
+        os.makedirs(task, exist_ok=True)
+        run_plain = loop.role_run(data_plain, task, "redteam-review", None, head, "/b/launch.py", argv=True)
+        self.assertNotIn("--effort", run_plain["commands"][0])
+
+        cfg_eff = {**cfg, "tier_effort": {"mid": "medium", "high": "high"}}
+        data_eff = task_loop(cfg_eff, difficulty="mid", lead="sonnet")
+        self.assertEqual(data_eff["lead_effort"], "medium")
+        self.assertEqual(data_eff["roles"]["pair"]["effort"], "medium")
+        self.assertEqual(data_eff["roles"]["redteam"]["effort"], "high")
+        run_eff = loop.role_run(data_eff, task, "redteam-review", None, head, "/b/launch.py", argv=True)
+        self.assertIn("--effort", run_eff["commands"][0])
+        self.assertEqual(run_eff["commands"][0][run_eff["commands"][0].index("--effort") + 1], "high")
+
+
 if __name__ == "__main__":
     unittest.main()

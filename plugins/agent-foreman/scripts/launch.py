@@ -72,8 +72,8 @@ import uuid
 from events import append
 
 import adapters
-from config import (EXIT_AGENT_ERROR, EXIT_SETUP_NEEDED, EXIT_TOKEN_MISSING, REPO, load, read_json, user_path,
-                    validate_launch)
+from config import (EFFORTS, EXIT_AGENT_ERROR, EXIT_SETUP_NEEDED, EXIT_TOKEN_MISSING, REPO, load, read_json,
+                    user_path, validate_launch)
 from gate import last_verdict
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -123,6 +123,7 @@ def main():
     parser.add_argument("--role", help="with --print: the loop role this agent plays, recorded for the gate")
     parser.add_argument("--lead-prompt", action="store_true", help="with --print: run a lead selected by saved triage")
     parser.add_argument("--step", help="with --role: the workflow step this run belongs to")
+    parser.add_argument("--effort", choices=EFFORTS, help="reasoning/model effort level for the agent")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
     if args.launch_id and (args.print_mode or not args.task_dir):
@@ -214,7 +215,7 @@ def main():
     try:
         argv, env, clear = adapter.command(cfg, profile_name, name=args.name, session_id=args.session_id,
                                            bundle=bundle, print_mode=args.print_mode, no_edit=args.no_edit,
-                                           resume=args.resume, plugin_dirs=plugin_dirs, **managed)
+                                           resume=args.resume, plugin_dirs=plugin_dirs, effort=args.effort, **managed)
     except ValueError as error:
         fail(EXIT_SETUP_NEEDED, str(error))
     except adapters.TokenMissing as e:
@@ -261,6 +262,8 @@ def main():
     meta = {"role": args.role, "agent": args.name or profile_name, "profile": profile_name,
             "gateway": profile["gateway"], "model": profile["model"],
             "head": env.get("AF_ROLE_HEAD") or head_commit(), "harness": kind}
+    if args.effort:
+        meta["effort"] = args.effort
     if args.role == "qa":
         import socket
         meta.update(launch_id=env["AF_LAUNCH_ID"], host=socket.gethostname())

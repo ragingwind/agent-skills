@@ -618,6 +618,17 @@ class Codex(unittest.TestCase):
         self.assertEqual(r.returncode, 3)
         self.assertIn("codex cannot run on gateway gw", r.stderr)
 
+    def test_effort_flag_reaches_claude_and_codex(self):
+        r_claude = run("launch.py", "sonnet", "--effort", "medium", "--dry-run", env=self.env)
+        self.assertEqual(r_claude.returncode, 0, r_claude.stderr)
+        self.assertIn("--effort medium", r_claude.stdout)
+        r_codex = run("launch.py", "gpt", "--effort", "high", "--dry-run", env=self.env)
+        self.assertEqual(r_codex.returncode, 0, r_codex.stderr)
+        self.assertIn('model_reasoning_effort="high"', r_codex.stdout)
+        r_plain = run("launch.py", "sonnet", "--dry-run", env=self.env)
+        self.assertEqual(r_plain.returncode, 0, r_plain.stderr)
+        self.assertNotIn("--effort", r_plain.stdout)
+
 
 def launch_answer(out):
     with open(out) as f:

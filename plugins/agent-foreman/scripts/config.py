@@ -92,14 +92,15 @@ EVENTS = ["started", "stage", "done", "blocked", "stalled", "exited",
           "owner-decision", "approved", "merged", "all-approved"]
 LABEL_EVENTS = ["blocked", "exited", "owner-decision"]
 PLACEHOLDERS = ["task", "issue", "stage", "round", "machine", "profile", "project"]
-SECTIONS = ["plugin_dirs", "gateways", "profiles", "tiers", "difficulty", "launch", "bundle", "skills", "loop", "labels",
-            "report", "ops"]
+SECTIONS = ["plugin_dirs", "gateways", "profiles", "tiers", "tier_effort", "difficulty", "launch", "bundle", "skills",
+            "loop", "labels", "report", "ops"]
 PROJECT_KEYS = ["repo", "workspace", "machines", "tests", "gate", "post_answers", "terminal", "ssh_targets"]
-MODEL_KEYS = ["gateways", "profiles", "tiers"]  # from providers.json, never from config.json or project.json
+MODEL_KEYS = ["gateways", "profiles", "tiers", "tier_effort"]  # from providers.json, never from config.json or project.json
 PROVIDER_KEYS = ["id", "name", "agent", "base_url", "auth", "token_env", "models"]
 MODEL_ENTRY_KEYS = ["id", "name", "context", "roles", "agent"]
 # Model tiers, lowest first. The red team and QA take one tier above the lead.
 TIERS = loops.LEVELS
+EFFORTS = ["none", "minimal", "low", "medium", "high", "max", "xhigh"]
 ROLE_STEP = {"redteam": 1, "qa": 1}  # when the settings' loop.roles do not say
 
 
@@ -272,15 +273,32 @@ def from_providers(data):
                 profile["agent"] = m.get("agent", agent)
             profiles[name] = profile
     tiers = data.get("tiers") if isinstance(data.get("tiers"), dict) else {}
-    return {"gateways": gateways, "profiles": profiles, "tiers": copy.deepcopy(tiers)}
+    effort = data.get("tier_effort") if isinstance(data.get("tier_effort"), dict) else {}
+    return {"gateways": gateways, "profiles": profiles, "tiers": copy.deepcopy(tiers),
+            "tier_effort": copy.deepcopy(effort)}
+
+
+def _tier_effort_problems(effort, prefix):
+    """Problems in a tier_effort mapping (optional; when set, maps low/mid/high to an effort level)."""
+    if effort is None:
+        return []
+    if not isinstance(effort, dict):
+        return [f"{prefix}: tier_effort must map {', '.join(TIERS)} to effort levels"]
+    problems = []
+    for tier, level in effort.items():
+        if tier not in TIERS:
+            problems.append(f"{prefix}: tier_effort: unknown tier {tier!r}; use {', '.join(TIERS)}")
+        elif not isinstance(level, str) or level not in EFFORTS:
+            problems.append(f"{prefix}: tier_effort: {tier} must be one of {', '.join(EFFORTS)}, not {level!r}")
+    return problems
 
 
 def providers_problems(data):
     """Problems in providers.json, in its own terms."""
     if not isinstance(data, dict):
         return ["providers.json must be an object with providers and tiers"]
-    problems = [f"providers.json: unknown key {k!r}; it holds providers and tiers" for k in data
-                if k not in ("providers", "tiers")]
+    problems = [f"providers.json: unknown key {k!r}; it holds providers, tiers and optional tier_effort" for k in data
+                if k not in ("providers", "tiers", "tier_effort")]
     providers = data.get("providers")
     if not isinstance(providers, list) or not providers:
         problems.append("providers.json: providers must list at least one provider")
@@ -359,6 +377,8 @@ def providers_problems(data):
         else:
             problems += [f"providers.json: tiers: {tier} names {n!r}, which no provider has" for n in listed
                          if n not in names]
+    if "tier_effort" in data:
+        problems += _tier_effort_problems(data["tier_effort"], "providers.json")
     return problems
 
 
@@ -633,6 +653,9 @@ def validate_launch(cfg):
         for name in names:
             if name not in profiles:
                 problems.append(f"tiers: {tier} names profile {name!r}, which does not exist")
+
+    if "tier_effort" in cfg:
+        problems += _tier_effort_problems(cfg["tier_effort"], "settings")
 
     launch = cfg.get("launch", {})
     problems += [f"launch: unknown key {k!r}" + ("; name the profile when an agent starts" if k == "profile" else "")
@@ -1215,6 +1238,20 @@ def tier_profiles(cfg, tier, skip=()):
     return [p for p in cfg.get("tiers", {}).get(tier, []) if p not in skip]
 
 
+def tier_effort(cfg, tier):
+    """The configured model effort for `tier`, or None when unset."""
+    effort = cfg.get("tier_effort", {})
+    if not isinstance(effort, dict):
+        return None
+    level = effort.get(tier)
+    return level if isinstance(level, str) and level in EFFORTS else None
+
+
+def role_effort(cfg, difficulty, role="lead"):
+    """The configured model effort for `role` at `difficulty`, or None when unset."""
+    return tier_effort(cfg, role_tier(difficulty, role, cfg))
+
+
 def label(cfg, event, **values):
     """Tab label for an event or a stage, from the project's label formats."""
     fmt = cfg["labels"].get("events", {}).get(event) or cfg["labels"]["default"]
@@ -1473,7 +1510,11 @@ def _cli(argv):
                     else role_candidates(cfg, args.difficulty, args.role, skip, lead=args.lead))
         if args.kind:
             profiles = [p for p in profiles if adapters.kind_of(cfg["profiles"][p]) == args.kind]
-        print(json.dumps({"tier": tier, "profiles": profiles, "pick": profiles[0] if profiles else None}))
+        out = {"tier": tier, "profiles": profiles, "pick": profiles[0] if profiles else None}
+        effort = tier_effort(cfg, tier)
+        if effort:
+            out["effort"] = effort
+        print(json.dumps(out))
         if not profiles:
             return EXIT_SETUP_NEEDED
     elif args.command == "machines":

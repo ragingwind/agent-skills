@@ -200,6 +200,26 @@ class Codex(unittest.TestCase):
         codex.record_session("../escape", {"session_id": "x"})
         self.assertFalse(os.path.exists(os.path.join(self.home.root, "state", "agent-foreman", "escape.json")))
 
+    def test_effort_flags_only_when_set(self):
+        cfg = {
+            "gateways": {"anthropic": {"kind": "anthropic"}, "openai": {"kind": "openai"}},
+            "profiles": {
+                "sonnet": {"gateway": "anthropic", "model": "sonnet"},
+                "gpt": {"gateway": "openai", "model": "gpt-5.5", "agent": "codex"},
+            },
+            "launch": {"permission": "auto"},
+        }
+        c_none, _, _ = claude.command(cfg, "sonnet")
+        self.assertNotIn("--effort", c_none)
+        c_high, _, _ = claude.command(cfg, "sonnet", effort="high")
+        self.assertIn("--effort", c_high)
+        self.assertEqual(c_high[c_high.index("--effort") + 1], "high")
+
+        x_none, _, _ = codex.command(cfg, "gpt")
+        self.assertFalse(any("model_reasoning_effort" in a for a in x_none))
+        x_med, _, _ = codex.command(cfg, "gpt", effort="medium")
+        self.assertIn('model_reasoning_effort="medium"', x_med)
+
 
 class Hook(unittest.TestCase):
     def setUp(self):

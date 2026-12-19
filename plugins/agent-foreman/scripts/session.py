@@ -44,7 +44,7 @@ import subprocess
 import sys
 
 from adapters.codex import native_id
-from common import state_dir, utc_now as now, write_json
+from common import REPO, project_dir, read_json, state_dir, utc_now as now, write_json
 
 RECORDS = re.compile(r"(?:work\.json|ledger\.md|issue-graph\.json)(?!\.migrated)")
 
@@ -95,6 +95,134 @@ def codex_record_path(cwd):
     return os.path.join(state_dir(), "foreman", "codex", f"{key}.json")
 
 
+def turn_usage_path(repo):
+    """Per-turn foreman token usage and context size, one JSON line per turn."""
+    return os.path.join(project_dir(repo), "turn-usage.jsonl")
+
+
+def turn_usage_state_path(repo):
+    return os.path.join(project_dir(repo), "turn-usage.state.json")
+
+
+def _extract_turn_usage(transcript, harness, cursor):
+    """Read new model-call usage from `transcript` starting at byte `cursor['offset']`.
+    Returns (summary_or_None, updated_cursor)."""
+    size = os.path.getsize(transcript)
+    if cursor.get("transcript") != transcript or not isinstance(cursor.get("offset"), int) or cursor["offset"] > size:
+        cursor = {"transcript": transcript, "offset": 0, "last_message": None, "codex_total": None}
+    offset = cursor["offset"]
+    last_msg = cursor.get("last_message")
+    codex_total = cursor.get("codex_total")
+    calls = inp = cache_read = cache_write = out = 0
+    last_ctx = None
+    with open(transcript, "rb") as f:
+        f.seek(offset)
+        while True:
+            pos = f.tell()
+            raw = f.readline()
+            if not raw:
+                break
+            if not raw.endswith(b"\n"):
+                try:
+                    entry = json.loads(raw.decode("utf-8", "replace"))
+                except ValueError:
+                    break  # incomplete trailing line; leave offset at pos
+            else:
+                try:
+                    entry = json.loads(raw.decode("utf-8", "replace"))
+                except ValueError:
+                    offset = f.tell()
+                    continue
+            offset = f.tell()
+            if not isinstance(entry, dict):
+                continue
+            if harness == "claude":
+                if entry.get("isSidechain") or entry.get("type") != "assistant":
+                    continue
+                msg = entry.get("message")
+                if not isinstance(msg, dict) or msg.get("model") == "<synthetic>":
+                    continue
+                u = msg.get("usage")
+                if not isinstance(u, dict) or not isinstance(u.get("input_tokens"), int):
+                    continue
+                mid = msg.get("id") or entry.get("requestId")
+                out_tok = u.get("output_tokens") if isinstance(u.get("output_tokens"), int) else 0
+                if mid and isinstance(last_msg, dict) and last_msg.get("id") == mid:
+                    prev_out = last_msg.get("output") or 0
+                    if out_tok > prev_out:
+                        out += out_tok - prev_out
+                        last_msg = {"id": mid, "output": out_tok}
+                else:
+                    calls += 1
+                    c_in = u["input_tokens"]
+                    c_read = u.get("cache_read_input_tokens") or 0
+                    c_write = u.get("cache_creation_input_tokens") or 0
+                    inp += c_in
+                    cache_read += c_read
+                    cache_write += c_write
+                    out += out_tok
+                    last_ctx = c_in + c_read + c_write
+                    last_msg = {"id": mid, "output": out_tok} if mid else None
+            elif harness == "codex":
+                payload = entry.get("payload")
+                if not (entry.get("type") == "event_msg" and isinstance(payload, dict)
+                        and payload.get("type") == "token_count" and isinstance(payload.get("info"), dict)):
+                    continue
+                info = payload["info"]
+                last = info.get("last_token_usage")
+                total = info.get("total_token_usage")
+                if not isinstance(last, dict) or not isinstance(last.get("input_tokens"), int) \
+                        or not isinstance(last.get("output_tokens"), int):
+                    continue
+                mark = [total.get(k) for k in sorted(total)] if isinstance(total, dict) else None
+                if mark is not None and mark == codex_total:
+                    continue
+                codex_total = mark
+                calls += 1
+                c_in = last["input_tokens"]
+                inp += c_in
+                cache_read += last.get("cached_input_tokens") or 0
+                cache_write += last.get("cache_write_input_tokens") or 0
+                out += last["output_tokens"]
+                last_ctx = c_in
+    next_cursor = {"transcript": transcript, "offset": offset, "last_message": last_msg, "codex_total": codex_total}
+    if calls == 0 and out == 0:
+        return None, next_cursor
+    return {"calls": calls, "input": inp, "cache_read": cache_read, "cache_write": cache_write,
+            "output": out, "context": last_ctx}, next_cursor
+
+
+def record_turn_usage(name, session, transcript, harness, at):
+    """Append one turn's token usage and last-call context size to the project's
+    turn-usage.jsonl, tracking each session's byte offset incrementally."""
+    if not (REPO.fullmatch(name) and session and isinstance(transcript, str) and os.path.isfile(transcript)):
+        return None
+    state_file = turn_usage_state_path(name)
+    try:
+        state = read_json(state_file)
+    except ValueError:
+        state = {}
+    if not isinstance(state, dict):
+        state = {}
+    key = f"{harness}:{session}"
+    cursor = state.get(key) if isinstance(state.get(key), dict) else {}
+    try:
+        summary, next_cursor = _extract_turn_usage(transcript, harness, cursor)
+    except OSError:
+        return None
+    if next_cursor != cursor:
+        state[key] = next_cursor
+        write_json(state_file, state)
+    if summary is None:
+        return None
+    row = {"time": at, "session": session, "harness": harness, **summary}
+    path = turn_usage_path(name)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "a", encoding="utf-8") as f:
+        f.write(json.dumps(row, ensure_ascii=False) + "\n")
+    return row
+
+
 def record_codex(data):
     root = os.environ.get("AF_FOREMAN_CHECKOUT")
     cwd = data.get("cwd")
@@ -102,9 +230,12 @@ def record_codex(data):
     transcript = data.get("transcript_path")
     if (root and isinstance(cwd, str) and os.path.realpath(cwd) == root
             and session and isinstance(transcript, str) and os.path.isabs(transcript)):
+        at = now()
+        name = project(root)
         write_json(codex_record_path(root), {"session": session, "transcript": transcript, "cwd": root})
-        register(project(root), {"session": session, "transcript": transcript, "harness": "codex", "cwd": root,
-                                 "at": now()})
+        register(name, {"session": session, "transcript": transcript, "harness": "codex", "cwd": root,
+                        "at": at})
+        record_turn_usage(name, session, transcript, "codex", at)
     return 0
 
 
@@ -216,6 +347,7 @@ def main():
         write_json(path, entry)
         register(name, {"session": entry["session"], "transcript": entry["transcript"], "harness": "claude",
                         "cwd": cwd, "at": entry["at"]})
+        record_turn_usage(name, entry["session"], entry["transcript"], "claude", entry["at"])
         if data.get("stop_hook_active"):
             return 0
         found = off_the_dag()

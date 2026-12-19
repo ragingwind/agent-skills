@@ -182,6 +182,101 @@ class Session(unittest.TestCase):
     def test_a_wrong_call_is_refused(self):
         self.assertEqual(run("session.py", "save", stdin="{}").returncode, 2)
 
+    def test_turn_usage_and_log_usage_report(self):
+        # Turn 1: two calls, first streamed in two chunks (same message id), plus a sidechain call that is ignored
+        turn1 = [
+            user("Start task 1"),
+            {"type": "assistant", "message": {
+                "id": "m1", "role": "assistant", "content": [text("checking")],
+                "usage": {"input_tokens": 100, "cache_read_input_tokens": 900,
+                          "cache_creation_input_tokens": 200, "output_tokens": 20},
+            }},
+            {"type": "assistant", "message": {
+                "id": "m1", "role": "assistant", "content": [text("checking more")],
+                "usage": {"input_tokens": 100, "cache_read_input_tokens": 900,
+                          "cache_creation_input_tokens": 200, "output_tokens": 50},
+            }},
+            {"type": "assistant", "isSidechain": True, "message": {
+                "id": "side1", "role": "assistant", "content": [text("ignored")],
+                "usage": {"input_tokens": 5000, "output_tokens": 500},
+            }},
+            {"type": "assistant", "message": {
+                "id": "m2", "role": "assistant", "content": [text("done")],
+                "usage": {"input_tokens": 150, "cache_read_input_tokens": 1200,
+                          "cache_creation_input_tokens": 50, "output_tokens": 80},
+            }},
+        ]
+        tr = self.write_transcript("usage.jsonl", turn1)
+        self.hook("Stop", session="U1", transcript=tr)
+
+        usage_file = os.path.join(self.home.env["XDG_STATE_HOME"], "agent-foreman", "projects", "acme-api",
+                                  "turn-usage.jsonl")
+        with open(usage_file, encoding="utf-8") as f:
+            rows = [json.loads(line) for line in f]
+        self.assertEqual(len(rows), 1)
+        r1 = rows[0]
+        self.assertEqual((r1["session"], r1["harness"], r1["calls"]), ("U1", "claude", 2))
+        self.assertEqual((r1["input"], r1["cache_read"], r1["cache_write"], r1["output"], r1["context"]),
+                         (250, 2100, 250, 130, 1400))
+
+        # Turn 2: append one more call; only delta is recorded
+        with open(tr, "a", encoding="utf-8") as f:
+            f.write(json.dumps({"type": "assistant", "message": {
+                "id": "m3", "role": "assistant", "content": [text("next")],
+                "usage": {"input_tokens": 300, "cache_read_input_tokens": 2000,
+                          "cache_creation_input_tokens": 0, "output_tokens": 70},
+            }}) + "\n")
+        self.hook("Stop", session="U1", transcript=tr)
+        with open(usage_file, encoding="utf-8") as f:
+            rows = [json.loads(line) for line in f]
+        self.assertEqual(len(rows), 2)
+        r2 = rows[1]
+        self.assertEqual((r2["calls"], r2["input"], r2["cache_read"], r2["output"], r2["context"]),
+                         (1, 300, 2000, 70, 2300))
+
+        # log.py usage --by hour and --by turn
+        by_turn = run("log.py", "usage", "--project", "acme/api", "--by", "turn")
+        self.assertEqual(by_turn.returncode, 0, by_turn.stderr)
+        turn_data = json.loads(by_turn.stdout)
+        self.assertEqual(turn_data["totals"]["turns"], 2)
+        self.assertEqual(turn_data["totals"]["calls"], 3)
+        self.assertEqual(turn_data["totals"]["input"], 550)
+        self.assertEqual(turn_data["totals"]["cache_read"], 4100)
+        self.assertEqual(turn_data["totals"]["output"], 200)
+        self.assertEqual(turn_data["totals"]["max_context"], 2300)
+        self.assertEqual(turn_data["totals"]["last_context"], 2300)
+
+        by_hour = run("log.py", "usage", "--project", "acme/api", "--by", "hour")
+        self.assertEqual(by_hour.returncode, 0, by_hour.stderr)
+        hour_data = json.loads(by_hour.stdout)
+        self.assertEqual(len(hour_data["hours"]), 1)
+        self.assertEqual(hour_data["hours"][0]["calls"], 3)
+        self.assertEqual(hour_data["hours"][0]["output"], 200)
+
+    def test_codex_turn_usage_deduplicates_token_counts(self):
+        root = os.path.realpath(self.repo)
+        sid = "019a0000-1234-7000-8000-000000000009"
+        entries = [
+            {"type": "event_msg", "payload": {"type": "token_count", "info": {
+                "last_token_usage": {"input_tokens": 1000, "cached_input_tokens": 400, "output_tokens": 60},
+                "total_token_usage": {"input_tokens": 1000, "output_tokens": 60},
+            }}},
+            # duplicate rate-limit update with same total_token_usage must be skipped
+            {"type": "event_msg", "payload": {"type": "token_count", "info": {
+                "last_token_usage": {"input_tokens": 1000, "cached_input_tokens": 400, "output_tokens": 60},
+                "total_token_usage": {"input_tokens": 1000, "output_tokens": 60},
+            }}},
+        ]
+        tr = self.write_transcript("codex-usage.jsonl", entries)
+        r = run("session.py", "codex",
+                stdin=json.dumps({"session_id": sid, "transcript_path": tr, "cwd": root}),
+                env={"AF_FOREMAN_CHECKOUT": root})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        rep = json.loads(run("log.py", "usage", "--project", "acme/api").stdout)
+        self.assertEqual(rep["totals"]["turns"], 1)
+        self.assertEqual((rep["totals"]["calls"], rep["totals"]["input"], rep["totals"]["cache_read"],
+                          rep["totals"]["output"], rep["totals"]["last_context"]), (1, 1000, 400, 60, 1000))
+
 
 class Hooks(unittest.TestCase):
     def test_the_plugin_hooks_run_session_py(self):
