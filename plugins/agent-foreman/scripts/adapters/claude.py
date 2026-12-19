@@ -11,6 +11,7 @@ EXECUTABLE = "claude"
 GATEWAY_KINDS = ["anthropic", "anthropic-compatible"]
 ROLES = ["opus", "sonnet", "haiku"]
 HEARTBEAT = 'python3 "${CLAUDE_PLUGIN_ROOT}/scripts/heartbeat.py"'
+GUARD = 'python3 "${CLAUDE_PLUGIN_ROOT}/scripts/hook.py" guard'
 NEVER = [f"Bash({NEVER_MERGE}:*)"]
 EDIT_TOOLS = ["Edit", "Write", "NotebookEdit"]
 TRUST_SCREEN = ("Trust this folder?", "Accessing workspace")
@@ -131,6 +132,7 @@ def bundle_layout(skills):
     files["hooks/hooks.json"] = json.dumps({"hooks": {
         "SessionStart": [{"hooks": [{"type": "command", "command": HEARTBEAT + " start"}]}],
         "UserPromptSubmit": [{"hooks": [{"type": "command", "command": HEARTBEAT + " prompt"}]}],
+        "PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": GUARD}]}],
         "PostToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": HEARTBEAT + " post"}]}],
         "Stop": [{"hooks": [{"type": "command", "command": HEARTBEAT + " stop"}]}],
         "Notification": [{"matcher": "permission_prompt|elicitation_dialog|elicitation_url_dialog",

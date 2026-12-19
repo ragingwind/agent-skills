@@ -14,13 +14,15 @@ is not a sandbox). A marker in `.git` records that agent-foreman made it.
 
 Usage:
   clone.py make --project OWNER/REPO --task TASK --agent AGENT --ref REF
-                [--from PATH] [--machine MACHINE] [--no-push] [--fresh] [--force]
+                [--from PATH] [--machine MACHINE] [--lead-machine MACHINE] [--no-push] [--fresh] [--force]
                 [--instructions-from SHA]
   clone.py check PATH [--project OWNER/REPO] [--machine MACHINE]
   clone.py trust PATH --pane PANE [--project OWNER/REPO]
                  [--machine MACHINE] [--kind KIND] [--timeout SECONDS]
   clone.py remove --project OWNER/REPO --task TASK [--agent AGENT] [--machine MACHINE] [--force]
   clone.py archive --project OWNER/REPO --task TASK [--machine MACHINE]
+  clone.py sync-task --project OWNER/REPO --task TASK --from-machine SRC --to-machine DST
+                     [--only all|reviews|results]
 
 make: --from defaults to the project's checkout on that machine (its
 settings); --ref is what to check out (detached), such as `origin/main` or a
@@ -71,6 +73,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 
 WORK = "~/.cache/agent-foreman/work"
@@ -385,13 +388,112 @@ def archive(label, key, task, dest, saved=None, repo=None):
     return {"archived": dest, "files": len(want)}
 
 
+SYNC_SUBDIRS = {"all": None, "reviews": ("reviews",), "results": ("reviews", "full-tests")}
+
+
+def _filter_relpaths(paths, only):
+    subdirs = SYNC_SUBDIRS[only]
+    if subdirs is None:
+        return sorted(paths)
+    prefixes = tuple(d + "/" for d in subdirs)
+    return sorted(p for p in paths if p.startswith(prefixes))
+
+
+def _local_files(root, only="all"):
+    if not os.path.isdir(root):
+        return []
+    found = [os.path.relpath(os.path.join(d, n), root).replace(os.sep, "/")
+             for d, _, ns in os.walk(root) for n in ns]
+    return _filter_relpaths(found, only)
+
+
+def _remote_files(target, quoted, only="all"):
+    listing = subprocess.run(["ssh", "-o", "BatchMode=yes", target, f'cd "{quoted}" && find . -type f'],
+                             capture_output=True, text=True)
+    if listing.returncode != 0:
+        return None, listing.stderr.strip()[:200]
+    raw = [os.path.normpath(l).replace(os.sep, "/") for l in listing.stdout.splitlines() if l.strip()]
+    return _filter_relpaths([p for p in raw if p != "."], only), ""
+
+
+def _resolve_target(repo, label, saved):
+    from config import machine_target, project_machines
+    catalog = project_machines(repo, machine=label) if saved is None else saved
+    return machine_target(catalog, label)
+
+
+def sync_task(repo, key, task, from_machine, to_machine, only="all", saved=None):
+    """Sync a task folder (or its reviews/results) between two project machines
+    (`local` or remote labels), verifying every copied file arrived."""
+    if only not in SYNC_SUBDIRS:
+        return {"error": f"only must be one of {', '.join(SYNC_SUBDIRS)}, not {only!r}"}
+    if from_machine == to_machine:
+        return {"from": from_machine, "to": to_machine, "only": only, "files": 0, "skipped": "same machine"}
+
+    remote_path = f"{TASKS}/{key}/{task}"
+    quoted = remote_path.replace("~/", "$HOME/", 1)
+    local_root = os.path.join(local_tasks(), key, task)
+
+    with tempfile.TemporaryDirectory(prefix="af-sync-") as stage:
+        if from_machine == "local":
+            if not os.path.isdir(local_root):
+                return {"error": f"no task folder at {local_root}"}
+            want = _local_files(local_root, only)
+            src_dir = local_root
+        else:
+            from_target = _resolve_target(repo, from_machine, saved)
+            want, err = _remote_files(from_target, quoted, only)
+            if want is None:
+                return {"error": f"no task folder at {remote_path} on {from_machine}: {err}"}
+            if want:
+                args = " ".join(shlex.quote(p) for p in want)
+                with subprocess.Popen(["ssh", "-o", "BatchMode=yes", from_target,
+                                       f'tar -C "{quoted}" -cf - {args}'], stdout=subprocess.PIPE) as pack:
+                    unpack = subprocess.run(["tar", "-C", stage, "-xf", "-"], stdin=pack.stdout, capture_output=True)
+                    pack.stdout.close()
+                    pack.wait()
+                if pack.returncode != 0 or unpack.returncode != 0:
+                    return {"error": f"copying from {from_machine} failed: {unpack.stderr.decode(errors='replace')[:200]}"}
+            src_dir = stage
+
+        if not want:
+            return {"from": from_machine, "to": to_machine, "only": only, "files": 0}
+
+        if to_machine == "local":
+            for rel in want:
+                src_file = os.path.join(src_dir, rel)
+                dst_file = os.path.join(local_root, rel)
+                os.makedirs(os.path.dirname(dst_file), exist_ok=True)
+                shutil.copy2(src_file, dst_file)
+            got = set(_local_files(local_root, only))
+        else:
+            to_target = _resolve_target(repo, to_machine, saved)
+            with subprocess.Popen(["tar", "-C", src_dir, "-cf", "-", *want], stdout=subprocess.PIPE) as pack:
+                unpack = subprocess.run(["ssh", "-o", "BatchMode=yes", to_target,
+                                         f'mkdir -p "{quoted}" && tar -C "{quoted}" -xf -'],
+                                        stdin=pack.stdout, capture_output=True)
+                pack.stdout.close()
+                pack.wait()
+            if pack.returncode != 0 or unpack.returncode != 0:
+                return {"error": f"copying to {to_machine} failed: {unpack.stderr.decode(errors='replace')[:200]}"}
+            got_list, err = _remote_files(to_target, quoted, only)
+            if got_list is None:
+                return {"error": f"could not verify files on {to_machine}: {err}"}
+            got = set(got_list)
+
+    lost = [f for f in want if f not in got]
+    if lost:
+        return {"error": f"{len(lost)} file(s) did not arrive on {to_machine}: {', '.join(lost[:5])}"}
+    return {"from": from_machine, "to": to_machine, "only": only, "files": len(want)}
+
+
 def main(argv):
     if argv[:1] == ["_run"]:
         print(json.dumps(run(json.loads(argv[1]))))
         return 0
     from config import EXIT_SETUP_NEEDED, NAME, REPO, load, project_machines, terminal_settings
     ap = argparse.ArgumentParser(prog="clone.py", description="agent-foreman agent clones")
-    ap.add_argument("command", choices=["make", "check", "trust", "remove", "archive"])
+    ap.add_argument("command", choices=["make", "check", "trust", "remove", "archive", "sync-task"])
     ap.add_argument("path", nargs="?")
     ap.add_argument("--pane", help="trust: the Herdr pane the agent starts in")
     ap.add_argument("--kind", default="claude", help="trust: the profile's agent kind")
@@ -402,6 +504,11 @@ def main(argv):
     ap.add_argument("--ref")
     ap.add_argument("--from", dest="source", metavar="PATH")
     ap.add_argument("--machine")
+    ap.add_argument("--lead-machine", help="make: sync the task folder from the lead's machine when running a role elsewhere")
+    ap.add_argument("--from-machine", help="sync-task: machine holding the source task folder")
+    ap.add_argument("--to-machine", help="sync-task: machine receiving the task folder")
+    ap.add_argument("--only", choices=list(SYNC_SUBDIRS), default="all",
+                    help="sync-task: copy all files, reviews/ only, or reviews/ and full-tests/ (results)")
     ap.add_argument("--no-push", action="store_true")
     ap.add_argument("--fresh", action="store_true")
     ap.add_argument("--force", action="store_true")
@@ -460,6 +567,16 @@ def main(argv):
             if item is not None and item.get("state") == "active":
                 return bad(f"{args.task} is still active in the work record; record it done, verifying or "
                            "blocked first (work.py record)")
+        if args.command == "sync-task":
+            if not (args.from_machine and args.to_machine):
+                return bad("sync-task needs --from-machine and --to-machine")
+            try:
+                out = sync_task(args.project, key, args.task, args.from_machine, args.to_machine, only=args.only)
+            except (ValueError, RuntimeError) as e:
+                print(f"clone.py: {e}", file=sys.stderr)
+                return 1
+            print(json.dumps(out, indent=2))
+            return 1 if out.get("error") else 0
         if args.command == "archive":
             from config import project_dir
             try:
@@ -490,6 +607,15 @@ def main(argv):
     except (ValueError, RuntimeError) as e:
         print(f"clone.py: {e}", file=sys.stderr)
         return 1
+    if args.command == "make" and not out.get("error") and args.lead_machine and args.lead_machine != args.machine:
+        try:
+            sync_out = sync_task(args.project, key, args.task, args.lead_machine, args.machine, only="all")
+        except (ValueError, RuntimeError) as e:
+            sync_out = {"error": str(e)}
+        out["task_sync"] = sync_out
+        if sync_out.get("error"):
+            print(json.dumps({"machine": args.machine, **out}, indent=2))
+            return 1
     print(json.dumps({"machine": args.machine, **out}, indent=2))
     return 1 if out.get("error") or out.get("refused") else 0
 

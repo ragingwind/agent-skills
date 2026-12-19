@@ -273,6 +273,31 @@ class Hook(unittest.TestCase):
         self.assertEqual(proc.returncode, 0)
         self.assertIn("hook.py guard", out)
 
+    def test_never_run_blocks_dangerous_command_and_stops_task(self):
+        status_file = os.path.join(self.home.root, "task", "status.jsonl")
+        env = {"AF_NEVER_RUN": json.dumps([r"terraform\s+apply", r"\bdeploy\b"]),
+               "AF_STATUS_FILE": status_file, "AF_AGENT": "lead", "AF_LAUNCH_ID": "launch-1"}
+        # Matching Bash command is blocked and reported in status.jsonl
+        dangerous = {"tool_name": "Bash", "tool_input": {"command": "terraform apply -auto-approve"}}
+        r = self.hook("guard", data=dangerous, env=env)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("never_run", r.stderr)
+        with open(status_file, encoding="utf-8") as f:
+            rows = [json.loads(line) for line in f]
+        self.assertEqual([row["event"] for row in rows], ["blocked-command", "stop"])
+        self.assertEqual(rows[0]["pattern"], r"terraform\s+apply")
+        self.assertEqual(rows[0]["launch_id"], "launch-1")
+        self.assertIn("never_run", rows[1]["blocked"])
+        # Non-matching command and non-shell tool are allowed
+        safe = {"tool_name": "Bash", "tool_input": {"command": "terraform plan"}}
+        self.assertEqual(self.hook("guard", data=safe, env=env).returncode, 0)
+        edit_text = {"tool_name": "Edit", "tool_input": {"file_path": "docs.md", "new_string": "terraform apply"}}
+        self.assertEqual(self.hook("guard", data=edit_text, env=env).returncode, 0)
+        # Claude bundle includes PreToolUse guard hook
+        hooks = json.loads(claude.bundle_layout({})["hooks/hooks.json"])["hooks"]
+        self.assertIn("PreToolUse", hooks)
+        self.assertIn("hook.py", hooks["PreToolUse"][0]["hooks"][0]["command"])
+
 
 if __name__ == "__main__":
     unittest.main()

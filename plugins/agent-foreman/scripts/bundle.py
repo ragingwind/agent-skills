@@ -90,6 +90,8 @@ def contents(cfg, skill_dirs, plugins=None):
     settings = {k: cfg[k] for k in ("gateways", "profiles", "launch", "difficulty")}
     if cfg.get("tier_effort"):
         settings["tier_effort"] = cfg["tier_effort"]
+    if cfg.get("never_run"):
+        settings["never_run"] = cfg["never_run"]
     settings["plugins"] = sorted(plugins)
     files = {
         "bundle.json": json.dumps({"agents": adapters.KINDS}).encode() + b"\n",

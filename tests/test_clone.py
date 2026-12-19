@@ -477,5 +477,68 @@ class Trust(Repo):
         self.assertEqual(self.herdr()["calls"], [])
 
 
+FAKE_SSH = r'''#!/usr/bin/env python3
+import os, subprocess, sys
+args = sys.argv[1:]
+while args and args[0] == "-o":
+    args = args[2:]
+target, cmd = args[0], args[1]
+home = os.path.join(os.environ["FAKE_REMOTE_ROOT"], target)
+os.makedirs(home, exist_ok=True)
+env = {**os.environ, "HOME": home}
+sys.exit(subprocess.run(["sh", "-c", cmd], env=env).returncode)
+'''
+
+
+class SyncTask(Repo):
+    def test_sync_task_pushes_folder_and_pulls_reviews_back(self):
+        bin_dir = os.path.join(self.home.root, "bin")
+        remote_root = os.path.join(self.home.root, "remotes")
+        ssh_path = os.path.join(bin_dir, "ssh")
+        put(ssh_path, FAKE_SSH)
+        os.chmod(ssh_path, 0o755)
+        self.env.update(
+            PATH=bin_dir + os.pathsep + os.environ["PATH"],
+            FAKE_REMOTE_ROOT=remote_root,
+            AF_FOREMAN_CHECKOUT=self.checkout,
+        )
+        # Seed local task folder with plan.md and loop.json
+        local_task = os.path.join(self.home.env["XDG_STATE_HOME"], "agent-foreman", "tasks", "o-r", "7")
+        put(os.path.join(local_task, "plan.md"), "# Lead plan\n")
+        put(os.path.join(local_task, "loop.json"), json.dumps({"task": "7", "repo": "o/r"}))
+
+        saved = {"worker": {"target": "worker-host", "enabled": True}}
+        with patch.dict(os.environ, self.env):
+            # Same-machine sync is a no-op
+            noop = clone.sync_task("o/r", "o-r", "7", "local", "local", saved=saved)
+            self.assertEqual(noop["skipped"], "same machine")
+
+            # Sync local -> worker (all files)
+            push = clone.sync_task("o/r", "o-r", "7", "local", "worker", only="all", saved=saved)
+            self.assertEqual(push, {"from": "local", "to": "worker", "only": "all", "files": 2})
+            remote_task = os.path.join(remote_root, "worker-host", ".local", "state", "agent-foreman", "tasks", "o-r", "7")
+            self.assertTrue(os.path.isfile(os.path.join(remote_task, "plan.md")))
+            self.assertTrue(os.path.isfile(os.path.join(remote_task, "loop.json")))
+
+            # Role writes verdict on worker and modifies worker's plan.md (which must NOT overwrite local)
+            put(os.path.join(remote_task, "plan.md"), "# Modified on worker\n")
+            put(os.path.join(remote_task, "reviews", "redteam-1-1.json"),
+                json.dumps({"result": "Looks solid.\n\nVerdict: approved"}))
+            put(os.path.join(remote_task, "reviews", "redteam-1-1.meta.json"),
+                json.dumps({"role": "redteam", "agent": "redteam-1", "ok": True, "verdict": "approved", "head": "abc123"}))
+
+            # Sync reviews/results back from worker -> local
+            pull = clone.sync_task("o/r", "o-r", "7", "worker", "local", only="results", saved=saved)
+            self.assertEqual(pull, {"from": "worker", "to": "local", "only": "results", "files": 2})
+
+            # Gate on local sees the verdict, and local plan.md stayed untouched
+            import gate
+            answers = gate.latest_answers(local_task, "redteam")
+            self.assertEqual(len(answers), 1)
+            self.assertEqual(answers[0][1]["verdict"], "approved")
+            with open(os.path.join(local_task, "plan.md"), encoding="utf-8") as f:
+                self.assertEqual(f.read(), "# Lead plan\n")
+
+
 if __name__ == "__main__":
     unittest.main()

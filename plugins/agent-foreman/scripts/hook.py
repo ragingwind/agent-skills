@@ -1,15 +1,19 @@
 #!/usr/bin/env python3
-"""Hook commands of Codex agents; adapters/codex.py passes them with -c.
+"""PreToolUse and SessionStart hook commands for bundled agents (Claude and Codex).
 
   hook.py session            SessionStart: keep Codex's own session id under
                              the id the foreman chose (AF_SESSION_ALIAS), so
                              transcript.py and launch.py --resume find it
   hook.py guard [--no-edit]  PreToolUse: refuse `gh pr merge`, since the
-                             foreman merges, and with --no-edit the edit tool
+                             foreman merges, with --no-edit the edit tool,
+                             and any Bash/shell command matching the project's
+                             `never_run` patterns (reporting a stop/blocked
+                             event to AF_STATUS_FILE so the task goes to the
+                             person)
 
-A refused call exits 2 with the reason on stderr, which Codex shows the
-agent. Anything else that goes wrong lets the call through and prints
-nothing, so a hook never breaks the agent.
+A refused call exits 2 with the reason on stderr, which the agent harness
+shows the agent. Anything else that goes wrong lets the call through and
+prints nothing, so a hook never breaks the agent.
 """
 import json
 import os
@@ -20,13 +24,98 @@ from adapters.base import NEVER_MERGE
 from adapters.codex import EDIT_TOOLS, record_session
 
 MERGE = re.compile(r"\b" + r"\s+".join(map(re.escape, NEVER_MERGE.split())) + r"\b")
+SHELL_TOOLS = {"Bash", "shell", "exec_command", "local_shell", "shell_command", "container.exec", "exec"}
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
-def refusal(data, no_edit):
+def load_never_run():
+    """Project `never_run` command patterns from AF_NEVER_RUN (JSON list) or the bundle's config.json."""
+    env_raw = os.environ.get("AF_NEVER_RUN")
+    if env_raw:
+        try:
+            data = json.loads(env_raw)
+        except ValueError:
+            data = []
+        if isinstance(data, list):
+            return [p for p in data if isinstance(p, str) and p.strip()]
+    cfg_path = os.path.join(ROOT, "config.json")
+    if os.path.isfile(os.path.join(ROOT, "bundle.json")) and os.path.isfile(cfg_path):
+        try:
+            with open(cfg_path, encoding="utf-8") as f:
+                data = json.load(f)
+        except (OSError, ValueError):
+            return []
+        patterns = data.get("never_run") if isinstance(data, dict) else None
+        if isinstance(patterns, list):
+            return [p for p in patterns if isinstance(p, str) and p.strip()]
+    return []
+
+
+def extract_command(data):
+    """Extract the shell command string from a PreToolUse payload, or '' when not a shell call."""
+    tool = data.get("tool_name")
+    inp = data.get("tool_input")
+    if not isinstance(inp, dict):
+        return ""
+    if tool and tool not in SHELL_TOOLS and "command" not in inp and "cmd" not in inp:
+        return ""
+    raw = inp.get("command") if "command" in inp else inp.get("cmd")
+    if isinstance(raw, list):
+        return " ".join(str(x) for x in raw)
+    return raw if isinstance(raw, str) else ""
+
+
+def match_never_run(data, patterns=None):
+    """Return (pattern, command) if a shell command matches a `never_run` pattern, else None."""
+    patterns = load_never_run() if patterns is None else patterns
+    if not patterns:
+        return None
+    cmd = extract_command(data)
+    if not cmd:
+        return None
+    for pat in patterns:
+        try:
+            if re.search(pat, cmd):
+                return pat, cmd
+        except re.error:
+            continue
+    return None
+
+
+def report_blocked_command(data, pattern, command, reason):
+    """Record a blocked-command and stop entry in AF_STATUS_FILE so the task stops and goes to the person."""
+    status_file = os.environ.get("AF_STATUS_FILE")
+    if not status_file:
+        return
+    try:
+        from common import utc_now
+        from events import append
+    except Exception:
+        return
+    at = utc_now()
+    base = {"time": at, "agent": os.environ.get("AF_AGENT", ""), "tool": data.get("tool_name"),
+            "pattern": pattern, "command": command[:200], "blocked": reason}
+    for key in ("session_id", "turn_id"):
+        if isinstance(data.get(key), str):
+            base[key] = data[key]
+    if launch_id := os.environ.get("AF_LAUNCH_ID"):
+        base["launch_id"] = launch_id
+    try:
+        append(status_file, {**base, "event": "blocked-command"})
+        append(status_file, {**base, "event": "stop", "stage": "blocked-command", "step": "blocked-command"})
+    except OSError:
+        pass
+
+
+def refusal(data, no_edit, never_run=None):
     if no_edit and data.get("tool_name") in EDIT_TOOLS:
         return "this agent judges the change and edits no file"
     if MERGE.search(json.dumps(data.get("tool_input"))):
         return "the foreman merges pull requests; an agent never runs gh pr merge"
+    hit = match_never_run(data, never_run)
+    if hit:
+        pattern, _ = hit
+        return f"command blocked by project never_run pattern {pattern!r}; task stopped for the person"
     return None
 
 
@@ -47,8 +136,12 @@ def main(argv):
             record_session(os.environ["AF_SESSION_ALIAS"], data)
         return 0
     if argv[:1] == ["guard"]:
-        reason = refusal(data, "--no-edit" in argv[1:])
+        patterns = load_never_run()
+        hit = match_never_run(data, patterns)
+        reason = refusal(data, "--no-edit" in argv[1:], never_run=patterns)
         if reason:
+            if hit and "never_run" in reason:
+                report_blocked_command(data, hit[0], hit[1], reason)
             print(reason, file=sys.stderr)
             return 2
     return 0

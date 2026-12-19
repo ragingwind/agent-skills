@@ -284,3 +284,63 @@ class Terminal(unittest.TestCase):
         self.adapter.exit_command.return_value = [sys.executable, "-c", "print('exit')"]
         self.adapter.decode_exit.return_value = {"state": "exited", "exit_code": 4}
         self.assertEqual(self.call("wait", "--timeout", "3"), {"state": "exited", "exit_code": 4})
+
+    def test_blocked_command_event_stops_wait_as_blocked(self):
+        self.event("turn-start", "first")
+        events.append(self.journal, {
+            "launch_id": self.launch, "event": "blocked-command", "turn_id": "first",
+            "pattern": r"terraform\s+apply", "blocked": "command blocked by project never_run",
+        })
+        result = self.call("wait", "--timeout", "3")
+        self.assertEqual(result["state"], "blocked")
+        self.assertEqual(result["pattern"], r"terraform\s+apply")
+
+    def test_default_backend_follows_foreman_terminal_and_honors_overrides(self):
+        self.call("close")
+        path = config.project_path("o/r")
+        base_cfg = {"repo": "o/r", "machines": {"local": "/r", "worker": "/r"}}
+        remote_args = ["--machine", "worker", *self.start_args[2:]]
+        herdr_cat = {"worker": {"target": "lablup-hkmoon-dev-001", "enabled": True}}
+
+        # 1. Rex Foreman (REX_SERVER set) with a matching Rex host -> opens local & remote in Rex
+        config.write_json(path, base_cfg)
+        hosts = [{"label": "isla-hkm-dev-001", "endpoints": ["ssh://lablup-hkmoon-dev-001"]}]
+        with patch.dict("os.environ", {"REX_SERVER": "unix:///tmp/local-rex.sock"}, clear=False), \
+                patch.object(config, "herdr_machines", return_value=herdr_cat), \
+                patch("rex_terminal.list_hosts", return_value=hosts), \
+                patch.object(terminal, "sync_worker"):
+            ref_local = self.call("start", *self.start_args)
+            self.assertEqual((ref_local["backend"], ref_local["server"]), ("rex", "unix:///tmp/local-rex.sock"))
+            self.call("close")
+            ref_remote = self.call("start", *remote_args)
+            self.assertEqual((ref_remote["backend"], ref_remote["server"], ref_remote["ssh_target"]),
+                             ("rex", "isla-hkm-dev-001", "lablup-hkmoon-dev-001"))
+            self.call("close")
+
+        # 2. Rex Foreman with NO matching Rex host -> fails naming machine & target, never falls back to Herdr
+        self.adapter.open_terminal.reset_mock()
+        with patch.dict("os.environ", {"REX_SERVER": "unix:///tmp/local-rex.sock"}, clear=False), \
+                patch.object(config, "herdr_machines", return_value=herdr_cat), \
+                patch("rex_terminal.list_hosts", return_value=[]):
+            err = self.call("start", *remote_args, expected=2)
+        self.assertIn("worker", err)
+        self.assertIn("lablup-hkmoon-dev-001", err)
+        self.adapter.open_terminal.assert_not_called()
+
+        # 3. Herdr Foreman (HERDR_ENV set, no REX_SERVER) -> opens in Herdr
+        env_herdr = {"HERDR_ENV": "1", "REX_SERVER": ""}
+        with patch.dict("os.environ", env_herdr, clear=False), \
+                patch.object(config, "herdr_machines", return_value=herdr_cat), \
+                patch.object(terminal, "sync_worker"):
+            ref_h = self.call("start", *remote_args)
+            self.assertEqual(ref_h["backend"], "herdr")
+            self.call("close")
+
+        # 4. Explicit override beats the Foreman's environment
+        config.write_json(path, {**base_cfg, "terminal": {"backend": "herdr"}})
+        with patch.dict("os.environ", {"REX_SERVER": "unix:///tmp/local-rex.sock"}, clear=False), \
+                patch.object(config, "herdr_machines", return_value=herdr_cat), \
+                patch.object(terminal, "sync_worker"):
+            ref_over = self.call("start", *remote_args)
+            self.assertEqual(ref_over["backend"], "herdr")
+            self.call("close")
