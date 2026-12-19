@@ -104,7 +104,7 @@ class PublishTargets(unittest.TestCase):
         _git(dest, "checkout", "-q", "-b", "local-work")
         with open(os.path.join(dest, "app.py"), "w", encoding="utf-8") as f:
             f.write("print('local-only')\n")
-        _git(dest, "commit", "-q", "-am", "local change")
+        _git(dest, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-am", "local change")
 
         cfg = config.load("o/r")
         tloop = task_loop(cfg, difficulty="low", trivial=True, lead="haiku")
