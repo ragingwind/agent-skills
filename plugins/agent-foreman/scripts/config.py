@@ -87,6 +87,7 @@ AUTHS = ["bearer", "x-api-key"]
 ROLES = ["opus", "sonnet", "haiku"]
 PERMISSIONS = ["auto", "default", "bypass"]
 PLACEMENTS = ["least-busy", "ask"]
+PUBLISH_TARGETS = ["pr", "branch", "local"]
 # Events the foreman handles. Only the ones that rename a tab take a label.
 EVENTS = ["started", "stage", "done", "blocked", "stalled", "exited",
           "owner-decision", "approved", "merged", "all-approved"]
@@ -95,7 +96,7 @@ PLACEHOLDERS = ["task", "issue", "stage", "round", "machine", "profile", "projec
 SECTIONS = ["plugin_dirs", "gateways", "profiles", "tiers", "tier_effort", "difficulty", "launch", "bundle", "skills",
             "loop", "labels", "report", "ops"]
 PROJECT_KEYS = ["repo", "workspace", "machines", "tests", "gate", "post_answers", "terminal", "ssh_targets",
-                "never_run"]
+                "never_run", "publish"]
 MODEL_KEYS = ["gateways", "profiles", "tiers", "tier_effort"]  # from providers.json, never from config.json or project.json
 PROVIDER_KEYS = ["id", "name", "agent", "base_url", "auth", "token_env", "models"]
 MODEL_ENTRY_KEYS = ["id", "name", "context", "roles", "agent"]
@@ -844,6 +845,12 @@ def validate(cfg, saved=None, skills=None, project=False):
         if not isinstance(hosts, dict) or not hosts:
             problems.append("project: machines must name at least one machine and the project path there")
             hosts = {}
+        if "publish" in cfg:
+            pub = cfg["publish"]
+            if pub not in PUBLISH_TARGETS:
+                problems.append(f"project: publish must be one of {', '.join(PUBLISH_TARGETS)}, not {pub!r}")
+            elif pub == "local" and isinstance(hosts, dict) and set(hosts) != {LOCAL}:
+                problems.append("project: publish 'local' (no remote) works on machine 'local' only")
         problems += terminal_problems(cfg, hosts)
         targets = cfg.get("ssh_targets", {})
         if not isinstance(targets, dict):

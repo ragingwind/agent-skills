@@ -672,6 +672,8 @@ def as_data(cfg, task, difficulty, trivial, resolved, call_name, repo, base, lea
     lead_eff = tier_effort(cfg, difficulty)
     if lead_eff:
         out["lead_effort"] = lead_eff
+    if cfg.get("publish") in ("branch", "local"):
+        out["publish"] = cfg["publish"]
     if machine:
         out["machine"] = machine
     out["workflow"] = copy.deepcopy({"loop": loop, "skills": resolved, "labels": cfg["labels"], "ops": cfg["ops"],
@@ -1002,6 +1004,10 @@ def render(cfg, task, difficulty, trivial, resolved, profiles, call_name, which=
         max_lines = cfg.get("difficulty", {}).get("lines", 400)
         lines += [f"**Machine**: run only on {host}. Use no other machine, VM or container host; "
                   "report any test that cannot run there as `not run`.", ""]
+        if cfg.get("publish") == "branch":
+            lines += ["**Publish**: branch target — push the branch to `origin` and report it for the person to merge (no pull request).", ""]
+        elif cfg.get("publish") == "local":
+            lines += ["**Publish**: local fallback (no remote, single machine only) — commit on a local branch and report it for the person to merge.", ""]
         lines += [f"**Limits**: estimate changed lines per work item in `plan.md` (limit {max_lines} lines); "
                   f"if pair review passes {limit} rounds, stop and report a decision.", ""]
     missing = sorted({v for src, v in resolved.values() if src == "missing"})
@@ -1474,6 +1480,8 @@ def _cli(argv):
                                                    "full_mode": previous.get("tests_full_mode", "inline")}),
                        gate=previous["gate"],
                        post_answers=previous["post_answers"])
+            if previous.get("publish"):
+                cfg["publish"] = previous["publish"]
             cfg["difficulty"] = {"lines": previous["max_lines"]}
             cfg["promoted_defer"] = previous.get("deferred", [])  # a started task keeps what it deferred
             if args.base and args.base != previous["base"]:

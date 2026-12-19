@@ -235,3 +235,37 @@ def decode_wait(ref, completed):
             return inspect_terminal(ref)
         return _terminal_error(error)
     return _state(_details(ref, agent))
+
+
+def scan_machine(machine="local"):
+    """List open Herdr agents on `machine` with their workspace and tab labels."""
+    ref = {"backend": "herdr", "machine": machine or "local"}
+    workspaces = {}
+    for ws in _json(ref, "workspace", "list").get("workspaces") or []:
+        if isinstance(ws, dict) and ws.get("workspace_id"):
+            workspaces[ws["workspace_id"]] = ws.get("label") or ""
+    tabs = {}
+    for tab in _json(ref, "tab", "list").get("tabs") or []:
+        if isinstance(tab, dict) and tab.get("tab_id"):
+            tabs[tab["tab_id"]] = {"label": tab.get("label") or "", "workspace_id": tab.get("workspace_id") or ""}
+    found = []
+    for agent in _json(ref, "agent", "list").get("agents") or []:
+        if not isinstance(agent, dict) or not agent.get("pane_id"):
+            continue
+        tab_id = agent.get("tab_id") or ""
+        ws_id = agent.get("workspace_id") or tabs.get(tab_id, {}).get("workspace_id") or ""
+        found.append({
+            "machine": ref["machine"],
+            "backend": "herdr",
+            "workspace": ws_id,
+            "workspace_label": workspaces.get(ws_id, ""),
+            "tab": tab_id,
+            "tab_label": tabs.get(tab_id, {}).get("label", ""),
+            "pane": agent["pane_id"],
+            "terminal_id": agent.get("terminal_id") or "",
+            "agent": agent.get("agent") or "",
+            "agent_status": agent.get("agent_status") or "",
+            "cwd": agent.get("foreground_cwd") or agent.get("cwd") or "",
+            "session_id": agent.get("session_id") or "",
+        })
+    return found

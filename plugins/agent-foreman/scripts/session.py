@@ -318,7 +318,7 @@ def off_the_dag():
 
 
 def main():
-    if len(sys.argv) != 2 or sys.argv[1] not in ("stop", "start", "codex", "guard", "codex-guard"):
+    if len(sys.argv) != 2 or sys.argv[1] not in ("stop", "start", "prompt", "codex", "guard", "codex-guard"):
         print(__doc__, file=sys.stderr)
         return 2
     data = json.load(sys.stdin)
@@ -357,7 +357,33 @@ def main():
                               "reason": "Work is off the DAG (work.py check). Fix these, or tell the person why "
                                         "they stay:\n" + "\n".join(lines)}, ensure_ascii=False))
         return 0
-    if data.get("source") != "startup":
+    if sys.argv[1] == "prompt":
+        prompt_text = data.get("prompt") or ""
+        if REPO.fullmatch(name) and isinstance(prompt_text, str) and prompt_text.strip():
+            import memory
+            if os.path.isdir(memory.memories_dir(name)):
+                recalled = memory.recall_entries(name, prompt_text, session_id=data.get("session_id"),
+                                                 budget=CONTEXT_MAX)
+                if recalled["text"]:
+                    print(json.dumps({"hookSpecificOutput": {
+                        "hookEventName": "UserPromptSubmit",
+                        "additionalContext": "Project memories recalled for this request:\n" + recalled["text"],
+                    }}, ensure_ascii=False))
+        return 0
+    source = data.get("source")
+    if source == "compact":
+        if REPO.fullmatch(name):
+            import memory
+            if os.path.isdir(memory.memories_dir(name)):
+                compiled = memory.compile_context(name, event="compact", session_id=data.get("session_id"),
+                                                  budget=CONTEXT_MAX)
+                if compiled["text"]:
+                    print(json.dumps({"hookSpecificOutput": {
+                        "hookEventName": "SessionStart",
+                        "additionalContext": "Pinned rules and active memories (after compaction):\n" + compiled["text"],
+                    }}, ensure_ascii=False))
+        return 0
+    if source != "startup":
         return 0
     out = {"hookEventName": "SessionStart"}
     if not data.get("session_title"):
@@ -367,8 +393,19 @@ def main():
             saved = json.load(f)
     except FileNotFoundError:
         saved = None
+    parts = []
     if saved and saved["session"] != data["session_id"] and os.path.isfile(saved["transcript"]):
-        out["additionalContext"] = context(saved, name)
+        parts.append(context(saved, name))
+    if REPO.fullmatch(name):
+        import memory
+        if os.path.isdir(memory.memories_dir(name)):
+            rem = max(0, CONTEXT_MAX - sum(len(p) for p in parts) - 64)
+            if rem > 100:
+                compiled = memory.compile_context(name, event="startup", session_id=data.get("session_id"), budget=rem)
+                if compiled["text"]:
+                    parts.append("Pinned rules and active memories:\n" + compiled["text"])
+    if parts:
+        out["additionalContext"] = "\n\n".join(parts)
     if len(out) > 1:
         print(json.dumps({"hookSpecificOutput": out}, ensure_ascii=False))
     return 0

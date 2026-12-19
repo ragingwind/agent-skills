@@ -1247,7 +1247,62 @@ def check_command(pr, spec, ctx):
             os.unlink(script_path)
 
 
-CHECKS = {"pr-open": check_pr_open, "target": check_target, "loop-file": check_loop_file, "steps": check_steps, "docs": check_docs,
+def check_branch_pushed(pr, spec, ctx):
+    cwd = ctx.get("cwd")
+    if not cwd:
+        return False, "needs --cwd"
+    branch = pr.get("headRefName") or ""
+    head = pr.get("headRefOid") or ""
+    if not branch or branch == "HEAD":
+        return False, "HEAD is detached; commit on a named branch and push it"
+    r = subprocess.run(["git", "-C", cwd, "ls-remote", "--heads", "origin", branch],
+                       capture_output=True, text=True)
+    if r.returncode != 0:
+        return False, f"git ls-remote origin {branch} failed: {r.stderr.strip()[:200]}"
+    remote_sha = r.stdout.split()[0] if r.stdout.strip() else ""
+    if not remote_sha:
+        return False, f"branch {branch} is not pushed to origin"
+    if head and remote_sha != head:
+        return False, f"origin/{branch} is at {remote_sha[:9]}, expected {head[:9]}"
+    return True, f"origin/{branch} matches {head[:9]}"
+
+
+def local_ref(cwd, base="main"):
+    """Build a PR-shaped metadata dict from a local git checkout for branch/local publish targets."""
+    def git(*args):
+        r = subprocess.run(["git", "-C", cwd, *args], capture_output=True, text=True)
+        if r.returncode != 0:
+            raise RuntimeError(f"git {' '.join(args)}: {r.stderr.strip()[:200]}")
+        return r.stdout.strip()
+    head = git("rev-parse", "HEAD")
+    branch = git("rev-parse", "--abbrev-ref", "HEAD")
+    base_ref = base
+    for cand in (f"origin/{base}", base):
+        if subprocess.run(["git", "-C", cwd, "rev-parse", "--verify", "--quiet", f"{cand}^{{commit}}"],
+                          capture_output=True).returncode == 0:
+            base_ref = cand
+            break
+    base_oid = git("rev-parse", base_ref)
+    numstat = git("diff", "--numstat", f"{base_oid}..{head}")
+    files, additions, deletions = [], 0, 0
+    for line in numstat.splitlines():
+        parts = line.split("\t", 2)
+        if len(parts) == 3:
+            add, dele, path = parts
+            files.append({"path": path})
+            if add.isdigit():
+                additions += int(add)
+            if dele.isdigit():
+                deletions += int(dele)
+    return {
+        "state": "OPEN", "isDraft": False, "baseRefName": base, "baseRefOid": base_oid,
+        "headRefName": branch, "headRefOid": head, "files": files,
+        "additions": additions, "deletions": deletions, "commits": [], "statusCheckRollup": [],
+    }
+
+
+CHECKS = {"pr-open": check_pr_open, "target": check_target, "branch-pushed": check_branch_pushed,
+          "loop-file": check_loop_file, "steps": check_steps, "docs": check_docs,
           "ci": check_ci, "base-fresh": check_base_fresh, "verdict": check_verdict, "qa-handoff": check_qa_handoff,
           "tests-weakened": check_tests_weakened, "size": check_size, "ready": check_ready, "command": check_command}
 
@@ -1386,12 +1441,18 @@ def template(task_loop, loop_sha=None, pr=None):
     project's own checks, and the standing
     checks."""
     from loop import task_checks
+    publish = task_loop.get("publish", "pr")
     excluded = excluded_profiles(task_loop)
     roles = task_loop.get("roles", {})
     work = task_loop["work"]
     qa = task_loop.get("qa")
     last_stage = work[-1]["stage"]
-    checks = [{"check": "pr-open"}, {"check": "target", "base": task_loop["base"]}]
+    if publish == "pr":
+        checks = [{"check": "pr-open"}, {"check": "target", "base": task_loop["base"]}]
+    elif publish == "branch":
+        checks = [{"check": "branch-pushed"}]
+    else:
+        checks = []
     if loop_sha:
         checks.append({"check": "loop-file", "sha256": loop_sha})
     steps = {"check": "steps", "ids": [s["id"] for s in work if s["stage"] != last_stage]}
@@ -1400,12 +1461,15 @@ def template(task_loop, loop_sha=None, pr=None):
         steps["not_profiles"] = excluded
     if route := task_loop.get("triage"):
         steps["triage"] = {key: route[key] for key in ("mode", "dag_required")}
-    ci = {"check": "ci"}
-    if qa:
-        ci["required"] = True
-    if qa and qa["timing"] == "before-merge":
-        ci["after_qa"] = True
-    checks += [steps, {"check": "docs", "trivial": task_loop["trivial"]}, ci, {"check": "base-fresh"}]
+    if publish == "pr":
+        ci = {"check": "ci"}
+        if qa:
+            ci["required"] = True
+        if qa and qa["timing"] == "before-merge":
+            ci["after_qa"] = True
+        checks += [steps, {"check": "docs", "trivial": task_loop["trivial"]}, ci, {"check": "base-fresh"}]
+    else:
+        checks += [steps, {"check": "docs", "trivial": task_loop["trivial"]}]
     for which, at in (("work", None), ("check", "merge")):
         for role in dict.fromkeys(s["actor"] for s in task_loop[which] if s["actor"] in roles):
             spec = {"check": "verdict", "role": role, "accept": roles[role].get("accept", ["approved"])}
@@ -1413,14 +1477,14 @@ def template(task_loop, loop_sha=None, pr=None):
                 spec["not_profiles"] = excluded
             if at:
                 spec["at"] = at
-                if task_loop.get("post_answers"):
+                if publish == "pr" and task_loop.get("post_answers"):
                     spec["posted"] = True
             stage = {c["stage"]: c for c in task_checks((task_loop.get("triage") or {}).get("kinds", []),
                                                               task_loop["difficulty"])}.get("user-scenario")
             if role == "qa" and stage and not task_loop["trivial"]:
                 spec["scenario"] = ["step-results"] + (["screenshots"] if "screen" in stage["files"] else [])
             checks.append(spec)
-    if qa:
+    if qa and publish == "pr":
         checks.append({"check": "qa-handoff", "trivial": task_loop["trivial"], "at": "merge"})
     if task_loop.get("tests_full"):
         full = {"check": "command", "run": task_loop["tests_full"], "full": True,
@@ -1433,10 +1497,15 @@ def template(task_loop, loop_sha=None, pr=None):
         checks.append(full)
     checks += [dict(spec) for spec in task_loop.get("gate") or []]
     checks += [{"check": "tests-weakened", "allow": []},
-               {"check": "size", "max_lines": task_loop.get("max_lines", 400)},
-               {"check": "ready"}]
-    return {"repo": task_loop["repo"], "pr": pr, "task": task_loop["task"], "difficulty": task_loop["difficulty"],
-            "trivial": task_loop["trivial"], "checks": checks}
+               {"check": "size", "max_lines": task_loop.get("max_lines", 400)}]
+    if publish == "pr":
+        checks.append({"check": "ready"})
+    out = {"repo": task_loop["repo"], "pr": pr, "task": task_loop["task"], "difficulty": task_loop["difficulty"],
+           "trivial": task_loop["trivial"], "checks": checks}
+    if publish != "pr":
+        out["publish"] = publish
+        out["base"] = task_loop["base"]
+    return out
 
 
 def append_gate_run(task_dir, report, before_ready, skip=(), sha_checked=False, before_qa=False):
@@ -1516,9 +1585,13 @@ def main(argv):
     if gate.get("pr") is not None and args.pr is not None and gate["pr"] != args.pr:
         print(f"gate.py: the gate file is for #{gate['pr']}, not #{args.pr}", file=sys.stderr)
         return 2
+    publish = gate.get("publish", "pr")
     gate["pr"] = gate.get("pr") if gate.get("pr") is not None else args.pr
-    if gate["pr"] is None:
+    if publish == "pr" and gate["pr"] is None:
         print("gate.py: the gate file names no pull request yet; add --pr N", file=sys.stderr)
+        return 2
+    if publish in ("branch", "local") and not args.cwd:
+        print(f"gate.py: publish {publish!r} requires --cwd <checkout>", file=sys.stderr)
         return 2
     skip = {s.strip() for s in args.skip.split(",") if s.strip()}
     if "verdict" in skip:
@@ -1538,8 +1611,15 @@ def main(argv):
             append_gate_run(task_dir, report, args.before_ready, skip, sha_checked=True, before_qa=args.before_qa)
         return EXIT_GATE_FAILED
     cwd = os.path.expanduser(args.cwd) if args.cwd else None
-    comments = any(s.get("posted") for s in gate["checks"] if isinstance(s, dict))
-    pr = fetch(gate["repo"], gate["pr"], comments)
+    if publish in ("branch", "local"):
+        try:
+            pr = local_ref(cwd, gate.get("base") or "main")
+        except RuntimeError as error:
+            print(f"gate.py: {error}", file=sys.stderr)
+            return 1
+    else:
+        comments = any(s.get("posted") for s in gate["checks"] if isinstance(s, dict))
+        pr = fetch(gate["repo"], gate["pr"], comments)
     report = evaluate(pr, gate, cwd, skip, task_dir, args.before_ready, args.before_qa)
     if args.before_qa and report["pass"]:
         from fulltest import QA_RESULTS

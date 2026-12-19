@@ -333,18 +333,115 @@ def startup_trust(path, ref, wait):
     return result
 
 
+def scan_open(args):
+    """Scan configured machines for open agents/panes not yet tracked for this project."""
+    import herdr_terminal
+    import re as _re
+    cfg = config.load(args.project)
+    directory = Path(config.project_dir(args.project)) / "terminals"
+    tracked_panes = set()
+    for p in directory.glob("*.json") if directory.is_dir() else []:
+        saved = config.read_settings(str(p))
+        if saved.get("state") in ("opening", "open") and saved.get("pane"):
+            tracked_panes.add((saved.get("machine") or "local", saved["pane"]))
+    work_ids = set()
+    work_file = config.work_path(args.project)
+    if os.path.isfile(work_file):
+        doc = config.read_settings(work_file)
+        for item in doc.get("items", []):
+            if isinstance(item, dict) and isinstance(item.get("id"), str):
+                work_ids.add(item["id"])
+    hosts = cfg.get("machines") if isinstance(cfg.get("machines"), dict) else {}
+    target_machines = [args.machine] if args.machine else list(hosts)
+    workspace_label = cfg.get("workspace") or ""
+    key = args.project.replace("/", "-")
+    candidates, unmatched, errors = [], [], []
+    for machine in target_machines:
+        policy = config.terminal_settings(cfg, machine=machine)
+        if policy.get("backend") != "herdr":
+            continue
+        try:
+            items = herdr_terminal.scan_machine(machine)
+        except (OSError, RuntimeError, ValueError) as exc:
+            errors.append({"machine": machine, "error": str(exc)})
+            continue
+        checkout = os.path.expanduser(hosts.get(machine, "")) if machine == "local" else (hosts.get(machine) or "")
+        clone_marker = f"/agent-foreman/work/{key}/"
+        for entry in items:
+            if (machine, entry["pane"]) in tracked_panes:
+                continue
+            reasons = []
+            if workspace_label and entry.get("workspace_label") == workspace_label:
+                reasons.append("workspace")
+            cwd = entry.get("cwd") or ""
+            if cwd and ((checkout and (cwd == checkout or cwd.startswith(checkout.rstrip("/") + "/")))
+                        or clone_marker in cwd):
+                reasons.append("cwd")
+            tab_label = entry.get("tab_label") or ""
+            m_issue = _re.search(r"\bissue-(\d+)\b", tab_label, _re.I)
+            if m_issue or any(wid and wid in tab_label.split() for wid in work_ids):
+                reasons.append("name")
+            if reasons:
+                candidates.append({**entry, "matched_by": reasons})
+            else:
+                unmatched.append(entry)
+    return {"project": args.project, "candidates": candidates, "unmatched": unmatched, "errors": errors}
+
+
+def adopt_terminal(path, args, cfg, old):
+    """Record an already-open tab/pane as adopted (not launched by the foreman)."""
+    if old and old.get("state") != "closed":
+        raise ValueError("terminal already recorded; inspect or close it before adopting another")
+    machine = args.machine or "local"
+    if machine not in cfg.get("machines", {}):
+        raise ValueError("machine is not configured for this project")
+    policy = config.terminal_settings(cfg, machine=machine)
+    kind_backend = args.backend or policy.get("backend") or "herdr"
+    if kind_backend not in ("herdr", "rex"):
+        raise ValueError("backend must be herdr or rex")
+    ref = {
+        "backend": kind_backend,
+        "machine": machine,
+        "project": args.project,
+        "task": args.task,
+        "pane": args.pane,
+        "state": "open",
+        "adopted": True,
+        "adopted_at": utc_now(),
+    }
+    if args.workspace:
+        ref["workspace"] = args.workspace
+    if args.tab:
+        ref["tab"] = args.tab
+    if args.terminal_id:
+        ref["terminal_id"] = args.terminal_id
+    if args.cwd:
+        ref["cwd"] = args.cwd
+    if kind_backend == "rex":
+        server = args.server or policy.get("server")
+        if not config.valid_rex_server(server):
+            raise ValueError("adopt on Rex requires --server or a configured Rex server")
+        ref["server"] = server
+    persist(path, ref)
+    return ref
+
+
 def execute(args):
-    if not config.REPO.fullmatch(args.project) or (args.command != "list" and not config.NAME.fullmatch(args.task)):
+    if not config.REPO.fullmatch(args.project) or (args.command not in ("list", "scan") and not config.NAME.fullmatch(args.task)):
         raise ValueError("expected a repository owner/name and a task ID")
     directory = Path(config.project_dir(args.project)) / "terminals"
     if args.command == "list":
         return {"terminals": [config.read_settings(str(path)) for path in sorted(directory.glob("*.json"))]}
+    if args.command == "scan":
+        return scan_open(args)
     path = directory / (args.task + ".json")
     with locked(path):
         ref = config.read_json(str(path)) if path.exists() else None
         op = args.command
         if op in ("start", "resume"):
             return launch(path, args, config.load(args.project), ref)
+        if op == "adopt":
+            return adopt_terminal(path, args, config.load(args.project), ref)
         if ref is None:
             raise ValueError("no saved terminal for this task")
         if ref["state"] == "opening":
@@ -362,6 +459,8 @@ def execute(args):
         if op == "close":
             if args.confirm_absent:
                 raise ValueError("--confirm-absent is only valid for an unacknowledged launch")
+            if ref.get("adopted") and not getattr(args, "force", False):
+                raise ValueError("this terminal was adopted, not created by the foreman; ask the person and pass --force to close it")
             adapter.close(ref)
             ref["state"] = "closed"
             persist(path, ref)
@@ -383,6 +482,15 @@ def execute(args):
             native = adapter.inspect_terminal(ref)
             if native["state"] in ("exited", "disconnected"):
                 return native
+            if ref.get("adopted") and not ref.get("bundle"):
+                if op == "inspect":
+                    return {**ref, "terminal": native}
+                if op == "send":
+                    if not args.text.strip():
+                        raise ValueError("prompt must contain text")
+                    adapter.send(ref, args.text)
+                    return {"state": "submitted"}
+                raise ValueError("adopted terminal has no foreman journal for wait; use inspect or read")
             snap = sync_worker(ref, "snapshot", *boundary(ref))
             if op == "inspect":
                 return {**ref, "terminal": native, "journal": snap}
@@ -426,11 +534,22 @@ def execute(args):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("start", "list", "inspect", "send", "wait", "trust", "read", "rename", "close", "resume"):
+    for name in ("start", "list", "scan", "adopt", "inspect", "send", "wait", "trust", "read", "rename", "close", "resume"):
         sub = commands.add_parser(name)
         sub.add_argument("--project", required=True)
-        if name != "list":
+        if name not in ("list", "scan"):
             sub.add_argument("--task", required=True)
+        if name == "scan":
+            sub.add_argument("--machine", help="scan only this machine (default: all configured machines)")
+        if name == "adopt":
+            sub.add_argument("--pane", required=True)
+            sub.add_argument("--machine", default="local")
+            sub.add_argument("--workspace")
+            sub.add_argument("--tab")
+            sub.add_argument("--terminal-id")
+            sub.add_argument("--cwd")
+            sub.add_argument("--backend", choices=("herdr", "rex"))
+            sub.add_argument("--server")
         if name == "start":
             for field in ("cwd", "bundle", "profile", "task-dir"):
                 sub.add_argument("--" + field, required=True)
@@ -452,6 +571,8 @@ def main(argv=None):
         if name == "close":
             sub.add_argument("--confirm-absent", action="store_true",
                              help="clear an unacknowledged start after confirming the terminal is absent")
+            sub.add_argument("--force", action="store_true",
+                             help="close an adopted terminal when the person explicitly asked")
         if name == "rename":
             sub.add_argument("--label", required=True)
     args = parser.parse_args(argv)
