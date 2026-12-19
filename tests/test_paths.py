@@ -225,7 +225,7 @@ class PreviouslyUntestedPaths(unittest.TestCase):
         self.assertEqual(chosen, "m2")
 
     def test_setup_parts_support_direct_part_routing(self):
-        setup_skill = Path(ROOT, "plugins", "agent-foreman", "skills", "setup", "SKILL.md").read_text(encoding="utf-8")
+        setup_skill = Path(ROOT, "plugins", "agent-foreman", "skills", "foreman-setup", "SKILL.md").read_text(encoding="utf-8")
         for part in ("models", "project", "loop", "other"):
             self.assertTrue(Path(ROOT, "plugins", "agent-foreman", "setup", f"{part}.md").is_file(), part)
             self.assertIn(part, setup_skill)
