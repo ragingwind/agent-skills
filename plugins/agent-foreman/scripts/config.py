@@ -735,7 +735,8 @@ def validate(cfg, saved=None, skills=None, project=False):
     problems += report_problems(cfg.get("report", {}))
 
     ops = cfg.get("ops", {})
-    for key in ("check_minutes", "report_minutes", "stall_minutes", "start_minutes"):
+    for key in ("check_minutes", "report_minutes", "stall_minutes", "start_minutes",
+                "step_alert_minutes", "task_budget_minutes", "turn_idle_minutes"):
         if not isinstance(ops.get(key), int) or isinstance(ops[key], bool) or ops[key] <= 0:
             problems.append(f"ops: {key} must be a positive whole number")
     if (isinstance(ops.get("report_minutes"), int) and isinstance(ops.get("stall_minutes"), int)

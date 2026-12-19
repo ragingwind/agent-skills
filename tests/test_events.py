@@ -143,6 +143,97 @@ class JournalEvents(unittest.TestCase):
         self.assertFalse(select.select([folded.stdout], [], [], 0.3)[0], "repeated permission line created a new alert")
         self.stop(folded)
 
+    def test_hold_silences_stall_until_lead_writes_again(self):
+        step = {"stage": "verify", "step": "verify", "actor": "lead"}
+        events.append(self.path, {"time": stamp(time.time() - 600), "event": "start", **step})
+        held = run("status.py", "hold", "--file", str(self.path), "--reason", "waiting for Linux machine")
+        self.assertEqual(held.returncode, 0, held.stderr)
+        quiet = self.watcher(0.01)
+        self.assertFalse(select.select([quiet.stdout], [], [], 0.4)[0], "held task raised a stalled alert")
+        self.stop(quiet)
+        events.append(self.path, {"time": stamp(time.time()), "event": "progress", **step, "done": "resumed"})
+        resumed = self.watcher(0.01)
+        alert = self.receive(resumed)
+        self.assertEqual(alert["reason"], "stalled")
+        self.assertEqual(resumed.wait(timeout=3), 0)
+
+    def test_step_age_and_task_budget_alerts_fire_once_and_ack_silences_them(self):
+        old = time.time() - 7200
+        self.path.with_name("terminal.json").write_text(json.dumps({"backend": "rex", "state": "open",
+                                                                    "launched_at": stamp(old)}))
+        events.append(self.path, {"time": stamp(old + 60), "event": "start", "stage": "build", "step": "build",
+                                  "actor": "lead", "agent": "lead"})
+        events.append(self.path, {"time": stamp(time.time()), "event": "heartbeat", "agent": "lead"})
+        watch = self.watcher(30, "--step-alert", "60", "--task-budget", "90")
+        self.assertEqual(watch.wait(timeout=3), 0)
+        alerts = [json.loads(line) for line in watch.stdout.read().splitlines()]
+        by_reason = {a["reason"]: a for a in alerts}
+        self.assertEqual(set(by_reason), {"step-age", "over-budget"})
+        ack = run("status.py", "ack", "--file", str(self.path),
+                  "--alert", by_reason["step-age"]["alert_id"],
+                  "--alert", by_reason["over-budget"]["alert_id"])
+        self.assertEqual(ack.returncode, 0, ack.stderr)
+        events.append(self.path, {"time": stamp(time.time()), "event": "heartbeat", "agent": "lead"})
+        rearmed = self.watcher(30, "--step-alert", "60", "--task-budget", "90")
+        self.assertFalse(select.select([rearmed.stdout], [], [], 0.3)[0], "repeated acknowledged step-age/over-budget")
+        self.stop(rearmed)
+
+    def test_idle_after_turn_mid_step_alerts_within_short_limit(self):
+        now = time.time()
+        events.append(self.path, {"time": stamp(now - 120), "event": "start", "stage": "build", "step": "build",
+                                  "actor": "lead", "launch_id": "L1", "agent": "lead"})
+        events.append(self.path, {"time": stamp(now - 60), "event": "turn-end", "launch_id": "L1", "agent": "lead"})
+        watch = self.watcher(30, "--turn-idle", "0.5")
+        alert = self.receive(watch)
+        self.assertEqual((alert["reason"], alert["step"]), ("idle-after-turn", "build"))
+        self.assertEqual(watch.wait(timeout=3), 0)
+        self.assertEqual(run("status.py", "ack", "--file", str(self.path), "--alert", alert["alert_id"]).returncode, 0)
+
+    def test_pair_round_limit_raises_round_limit_once(self):
+        now = time.time()
+        for i in range(1, 4):
+            events.append(self.path, {"time": stamp(now - 30 + i), "event": "role-run-start",
+                                      "step": "recheck", "role": "pair", "launch_id": f"p{i}", "agent": "pair-1"})
+            events.append(self.path, {"time": stamp(now - 20 + i), "event": "role-run-end",
+                                      "step": "recheck", "role": "pair", "launch_id": f"p{i}", "ok": True})
+        watch = self.watcher(30, "--pair-round-limit", "2")
+        alert = self.receive(watch)
+        self.assertEqual((alert["reason"], alert["pair_rounds"], alert["limit"]), ("round-limit", 3, 2))
+        self.assertEqual(watch.wait(timeout=3), 0)
+        self.assertEqual(run("status.py", "ack", "--file", str(self.path), "--alert", alert["alert_id"]).returncode, 0)
+        rearmed = self.watcher(30, "--pair-round-limit", "2")
+        self.assertFalse(select.select([rearmed.stdout], [], [], 0.3)[0], "repeated acknowledged round-limit")
+        self.stop(rearmed)
+
+    def test_replan_alert_fires_once_when_diff_passes_max_lines_during_build(self):
+        clone = self.path.parent / "clone"
+        clone.mkdir()
+        git = lambda *args: subprocess.run(
+            ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-C", str(clone), *args],
+            check=True, capture_output=True, text=True)
+        git("init", "-q", "-b", "main")
+        (clone / "a.txt").write_text("base\n")
+        git("add", "a.txt")
+        git("commit", "-q", "-m", "base")
+        git("switch", "-q", "-c", "fix-1")
+        (clone / "a.txt").write_text("".join(f"line {i}\n" for i in range(25)))
+        git("commit", "-q", "-am", "grow")
+        self.path.with_name("loop.json").write_text(json.dumps({"base": "main", "max_lines": 10, "work": [
+            {"id": "build", "stage": "build", "actor": "lead"}]}))
+        self.path.with_name("terminal.json").write_text(json.dumps({"backend": "rex", "state": "open",
+                                                                    "cwd": str(clone)}))
+        events.append(self.path, {"time": stamp(time.time()), "event": "start", "stage": "build", "step": "build",
+                                  "actor": "lead"})
+        watch = self.watcher(30)
+        alert = self.receive(watch)
+        self.assertEqual((alert["reason"], alert["max_lines"]), ("replan", 10))
+        self.assertGreater(alert["changed_lines"], 10)
+        self.assertEqual(watch.wait(timeout=3), 0)
+        self.assertEqual(run("status.py", "ack", "--file", str(self.path), "--alert", alert["alert_id"]).returncode, 0)
+        rearmed = self.watcher(30)
+        self.assertFalse(select.select([rearmed.stdout], [], [], 0.3)[0], "repeated acknowledged replan")
+        self.stop(rearmed)
+
     def test_status_watcher_ignores_stall_until_new_progress_stalls_again(self):
         step = {"stage": "build", "step": "build", "actor": "lead"}
         events.append(self.path, {"time": stamp(time.time()), "event": "start", **step})

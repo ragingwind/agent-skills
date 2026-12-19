@@ -797,6 +797,36 @@ class Prompt(unittest.TestCase):
                 if role == "pair":
                     self.assertIn("Check that cleanup preserved behavior", prompt)
 
+    def test_round_two_review_limits_scope_and_third_redteam_requires_person_decision(self):
+        reviewed = self.commit("feature.txt", "v1\n")
+        self.answer("pair", "pair-1", 1, reviewed, "- must-fix [F1]: fix bug\n\nVerdict: changes")
+        head = self.commit("feature.txt", "v2\n")
+        recheck_prompt = self.filled_prompt("recheck")
+        self.assertIn(f"last reviewed head `{reviewed}`", recheck_prompt)
+        self.assertIn("put any new problem outside those lines under `could` for a follow-up issue", recheck_prompt)
+        # Third red-team round requires a recorded person decision.
+        self.answer("redteam", "redteam-1", 1, reviewed, "- must-fix [F1]: r1\n\nVerdict: changes")
+        r2_prompt = self.filled_prompt("redteam-review")
+        self.assertIn(f"last reviewed head `{reviewed}`", r2_prompt)
+        self.assertIn("put any new problem outside those lines under `could` for a follow-up issue", r2_prompt)
+        self.answer("redteam", "redteam-1", 2, head, "- must-fix [F1]: r2\n\nVerdict: changes",
+                    ended="2026-11-14T02:00:00.000000Z")
+        self.commit("feature.txt", "v3\n")
+        blocked = self.prompt("--step", "redteam-review", "--task-dir", self.task)
+        self.assertEqual(blocked.returncode, 2)
+        self.assertIn("third red-team round needs a recorded person decision", blocked.stderr)
+        self.home.write("task/reviews/redteam-decision.md", "Person: run round 3 after targeted fix\n")
+        allowed = self.prompt("--step", "redteam-review", "--task-dir", self.task)
+        self.assertEqual(allowed.returncode, 0, allowed.stderr)
+
+    def test_default_verify_runs_scenario_in_round_one_and_finalize_runs_at_final_head(self):
+        std = config.standard()["loop"]["work"]
+        verify = next(s for s in std if s["id"] == "verify")["does"]
+        finalize = next(s for s in std if s["id"] == "finalize")["does"]
+        self.assertIn("In round 1", verify)
+        self.assertIn("In round 2+", verify)
+        self.assertIn("run scenario.md once at the final head", finalize)
+
     def test_check_roles_and_a_second_agent(self):
         out = json.loads(self.prompt("--step", "test", "--task-dir", self.task).stdout)
         with open(out["prompt"]) as f:

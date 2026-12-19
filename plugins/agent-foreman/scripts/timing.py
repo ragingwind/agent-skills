@@ -59,6 +59,7 @@ class Step:
     updated: float
     revision: int
     started: float | None = None
+    started_revision: int = 0
     ended: float | None = None
     state: str = "pending"
     launch_id: str = ""
@@ -67,6 +68,9 @@ class Step:
     harness: str = ""
     head: str | None = None
     headless: bool = False
+    pair_counted: bool = False
+    turn_ended_at: float | None = None
+    turn_ended_revision: int = 0
     problem: dict | None = None
 
     def context(self):
@@ -107,7 +111,13 @@ class Timing:
         self.history = []
         self.revision = 0
         self.updated = None
+        self.first_at = None
+        self.first_revision = 0
         self.cancelled = False
+        self.held = None
+        self.pair_runs = []
+        self.replan = None
+        self.replan_seen = False
 
     def add(self, row):
         at = parse_time(row.get("time"))
@@ -119,7 +129,31 @@ class Timing:
                 return
             self.cancelled = False
         self.revision += 1
+        if self.first_at is None:
+            self.first_at = at
+            self.first_revision = self.revision
+        if event == "hold":
+            self.held = {"at": at, "reason": str(row.get("reason") or "")}
+            return
+        if event == "unhold":
+            self.held = None
+            return
+        if event == "replan":
+            self.replan_seen = True
+            self.replan = {
+                "revision": self.revision, "at": at, "reason": "replan",
+                "step": row.get("step") or "build", "stage": row.get("stage") or "build",
+                "changed_lines": row.get("changed_lines"), "max_lines": row.get("max_lines"),
+                "evidence": str(row.get("evidence") or "git diff"),
+            }
+            return
         self.updated = at if self.updated is None else max(at, self.updated)
+        if event in STATUS_EVENTS or event in ACTIVITY:
+            if self.held is not None:
+                self.held = None
+                for live_step in self.live.values():
+                    if live_step.state in ("running", "pending"):
+                        self.touch(live_step, at)
         if event in STATUS_EVENTS:
             self.note(row, at)
         elif event in ("role-run-start", "role-run-end"):
@@ -203,6 +237,9 @@ class Timing:
         if event == "stop" or (event in ("start", "end") and phase == "work"):
             self.end_alert = None
         if event == "end":
+            if step.actor == "pair" and not step.pair_counted:
+                self.pair_runs.append((self.revision, at))
+                step.pair_counted = True
             self.close(step, at, "finished")
             target = row.get("to")
             capped = bool(row.get("cap_reached"))
@@ -238,8 +275,10 @@ class Timing:
         elif event == "stop":
             self.reported(step, at, row)
         else:
+            step.turn_ended_at = None
             if event == "start" and step.started is None:
                 step.started = at
+                step.started_revision = self.revision
             if event == "start":
                 step.headless = False
             if row.get("agent"):
@@ -285,6 +324,13 @@ class Timing:
                 return
             step = self.open_step(name, row.get("round"), at, actor=row.get("role"))
             step.state, step.problem, step.headless = "running", None, True
+            step.turn_ended_at = None
+            if step.started is None:
+                step.started = at
+                step.started_revision = self.revision
+            if (row.get("role") or step.actor) == "pair":
+                self.pair_runs.append((self.revision, at))
+                step.pair_counted = True
             step.launch_id, step.agent = launch_id, row.get("agent", "")
             step.profile, step.harness = row.get("profile", ""), row.get("harness", "")
             step.head = row.get("head")
@@ -320,6 +366,11 @@ class Timing:
             return
         self.touch(step, at)
         event = row["event"]
+        if event == "turn-end" and step.actor == "lead" and step.state == "running":
+            step.turn_ended_at = at
+            step.turn_ended_revision = self.revision
+        elif event in ("turn-start", "heartbeat"):
+            step.turn_ended_at = None
         if event in ("permission-requested", "input-needed"):
             if event == "permission-requested" and (step.headless or row.get("headless")):
                 return
@@ -335,7 +386,8 @@ class Timing:
         elif event in ("heartbeat", "turn-end") and step.problem and step.problem["reason"] == "permission-requested":
             step.state, step.problem = "running", None
 
-    def attention(self, stall_seconds, now, ignore=(), start_seconds=None):
+    def attention(self, stall_seconds, now, ignore=(), start_seconds=None, step_seconds=None,
+                  budget_seconds=None, turn_idle_seconds=None, pair_round_limit=None):
         pending = []
 
         def add(step, problem):
@@ -349,20 +401,49 @@ class Timing:
         for step in self.live.values():
             if step.problem:
                 add(step, step.problem)
-            elif step.state in ("running", "pending"):
+            elif step.state in ("running", "pending") and not self.held:
                 add(step, {"revision": step.revision, "reason": "stalled", "at": step.updated + stall_seconds})
+                if (turn_idle_seconds is not None and step.state == "running"
+                        and step.turn_ended_at is not None):
+                    add(step, {"revision": step.turn_ended_revision, "reason": "idle-after-turn",
+                               "at": step.turn_ended_at + turn_idle_seconds, "evidence": "status.jsonl"})
+            if (step_seconds is not None and not self.held and step.state == "running"
+                    and step.started is not None):
+                add(step, {"revision": step.started_revision or step.revision, "reason": "step-age",
+                           "at": step.started + step_seconds, "limit_seconds": step_seconds,
+                           "evidence": "status.jsonl"})
         if self.end_alert and not self.cancelled:
             add(*self.end_alert)
-        if not self.history and not self.cancelled and start_seconds is not None:
+        if not self.history and not self.cancelled and not self.held and start_seconds is not None:
             anchor = self.updated if self.updated is not None else self.launched_at
             if anchor is not None:
                 started = self.launched_at if self.launched_at is not None else anchor
                 step = Step("launch", "launch", "lead", None, anchor, self.revision, started=started, state="starting")
                 add(step, {"revision": self.revision, "reason": "silent-start",
                            "at": anchor + start_seconds, "evidence": "status.jsonl"})
+        if budget_seconds is not None and not self.cancelled and not self.held:
+            origin = self.launched_at if self.launched_at is not None else self.first_at
+            rev = 0 if self.launched_at is not None else self.first_revision
+            active = not self.history or any(s.state in ("running", "pending") for s in self.live.values())
+            if origin is not None and active:
+                step = Step("task", "task", "lead", None, origin, rev, started=origin, state="running")
+                add(step, {"revision": rev, "reason": "over-budget",
+                           "at": origin + budget_seconds, "budget_seconds": budget_seconds,
+                           "evidence": "status.jsonl"})
+        if pair_round_limit is not None and pair_round_limit > 0 and not self.cancelled and len(self.pair_runs) > pair_round_limit:
+            rev, at = self.pair_runs[pair_round_limit]
+            step = Step("review", "review", "pair", None, at, rev, started=at, state="waiting")
+            add(step, {"revision": rev, "reason": "round-limit", "at": at,
+                       "pair_rounds": len(self.pair_runs), "limit": pair_round_limit,
+                       "evidence": "status.jsonl"})
+        if self.replan and not self.cancelled:
+            step = Step(self.replan["stage"], self.replan["step"], "lead", None, self.replan["at"],
+                        self.replan["revision"], started=self.replan["at"], state="waiting")
+            add(step, {k: v for k, v in self.replan.items() if k not in ("step", "stage")})
         return sorted(pending, key=lambda item: item[0])
 
-    def report(self, now, stall_seconds, start_seconds=None):
+    def report(self, now, stall_seconds, start_seconds=None, step_seconds=None,
+               budget_seconds=None, turn_idle_seconds=None, pair_round_limit=None):
         stages = defaultdict(list)
         for step in self.history:
             if step.started is not None:
@@ -370,7 +451,10 @@ class Timing:
                 stages[step.stage].append((step.started, end))
         return {"updated_at": stamp(self.updated), "seconds_since_update": delta(now, self.updated),
                 "cancelled": self.cancelled,
+                "held": self.held["reason"] if self.held else None,
                 "step_timings": [step.report(now) for step in self.history],
                 "stage_timings": {stage: elapsed_union(spans) for stage, spans in stages.items()},
-                "attention": [alert for due, alert in self.attention(stall_seconds, now, start_seconds=start_seconds)
-                              if due <= now]}
+                "attention": [alert for due, alert in self.attention(
+                    stall_seconds, now, start_seconds=start_seconds, step_seconds=step_seconds,
+                    budget_seconds=budget_seconds, turn_idle_seconds=turn_idle_seconds,
+                    pair_round_limit=pair_round_limit) if due <= now]}
