@@ -10,13 +10,13 @@ description: >-
 
 # Assay — Verification & Control CLI
 
-Thin entry point for Agent Foreman's separated verification and control core
-(`../../scripts/assay/`). All invariants are enforced in code; this skill only
-guides calling `cli.py` and interpreting its output. See
-[ASSAY.md](../../ASSAY.md) for architecture and contract details.
+Thin entry point for Agent Foreman's self-contained verification and control
+skill (`scripts/assay/`). All invariants are enforced in code; this skill only
+guides calling `cli.py` and interpreting its output. See [ASSAY.md](ASSAY.md)
+for architecture and contract details.
 
-Resolve `<assay>` as `../../scripts/assay/cli.py` relative to this file and run
-it with `python3`.
+Resolve `<assay>` as `scripts/assay/cli.py` relative to this file and run it
+with `python3`.
 
 ## 1. Verify Foreman health (sandboxed, zero mutation)
 

@@ -116,7 +116,7 @@ class ForemanAssayIntegrationTests(unittest.TestCase):
     def test_live_verify_cli_passes_all_probes(self):
         import subprocess, sys
         from helpers import ROOT
-        cli = os.path.join(ROOT, "plugins", "agent-foreman", "scripts", "assay", "cli.py")
+        cli = os.path.join(ROOT, "plugins", "agent-foreman", "skills", "assay", "scripts", "assay", "cli.py")
         r = subprocess.run([sys.executable, cli, "verify", "--json"], capture_output=True, text=True, check=True)
         report = json.loads(r.stdout)
         self.assertTrue(report["ok"], report)

@@ -103,7 +103,7 @@ def contents(cfg, skill_dirs, plugins=None):
         files[f"scripts/{name}"] = _read(os.path.join(HERE, name))
     for rel, data in _tree(os.path.join(HERE, "adapters")).items():
         files[f"scripts/adapters/{rel}"] = data
-    assay_dir = os.path.join(HERE, "assay")
+    assay_dir = os.path.join(SKILL_DIR, "skills", "assay", "scripts", "assay")
     if os.path.isdir(assay_dir):
         for rel, data in _tree(assay_dir).items():
             files[f"scripts/assay/{rel}"] = data

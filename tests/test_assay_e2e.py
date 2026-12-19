@@ -23,6 +23,7 @@ import assay
 import bundle
 
 SCRIPTS = os.path.join(ROOT, "plugins", "agent-foreman", "scripts")
+ASSAY_SCRIPTS = os.path.join(ROOT, "plugins", "agent-foreman", "skills", "assay", "scripts")
 GIT = [
     "git",
     "-c", "user.name=Assay E2E",
@@ -69,7 +70,7 @@ class AssayFullLifecycleE2E(unittest.TestCase):
 
     def test_full_foreman_and_assay_lifecycle_with_adversarial_attacks(self):
         # 1. Initialize PolicySnapshot via real Assay CLI & verify unpacked bundle carries Assay.
-        cli = os.path.join(SCRIPTS, "assay", "cli.py")
+        cli = os.path.join(ASSAY_SCRIPTS, "assay", "cli.py")
         r_init = subprocess.run(
             [sys.executable, cli, "policy", "init", "--store", self.assay_root],
             capture_output=True, text=True, check=True,
@@ -301,7 +302,7 @@ class AssaySigkillChaosE2E(unittest.TestCase):
         ledger = assay.EpisodeLedger(self.root)
         writer = (
             "import sys, time\n"
-            f"sys.path.insert(0, {SCRIPTS!r})\n"
+            f"sys.path.insert(0, {ASSAY_SCRIPTS!r})\n"
             "from assay.ledger import EpisodeLedger\n"
             "led = EpisodeLedger(sys.argv[1])\n"
             "start = int(sys.argv[2])\n"

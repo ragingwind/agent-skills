@@ -39,7 +39,8 @@ from .outer import (
 from .policy import PolicySnapshot, PolicyStore, default_policy_data, validate_policy
 from .state import StaleOwnerError, TaskStateStore
 
-SCRIPTS_DIR = Path(__file__).resolve().parent.parent
+ASSAY_SCRIPTS_DIR = Path(__file__).resolve().parents[1]
+SCRIPTS_DIR = Path(__file__).resolve().parents[4] / "scripts"
 GIT_CMD = ["git", "-c", "user.name=Assay Verify", "-c", "user.email=assay@example.invalid",
            "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"]
 
@@ -98,7 +99,7 @@ def _probe_multiprocess_race() -> str:
         start_at = time.time() + 0.15
         worker_code = (
             "import json, sys, time\n"
-            f"sys.path.insert(0, {str(SCRIPTS_DIR)!r})\n"
+            f"sys.path.insert(0, {str(ASSAY_SCRIPTS_DIR)!r})\n"
             "from assay.state import TaskStateStore\n"
             "from assay.handoff import HandoffStore, HandoffConflictError\n"
             "root, gen_id, owner, start_at = sys.argv[1], sys.argv[2], sys.argv[3], float(sys.argv[4])\n"
@@ -147,7 +148,7 @@ def _probe_sigkill_and_crash_recovery() -> str:
 
         writer_code = (
             "import sys, time\n"
-            f"sys.path.insert(0, {str(SCRIPTS_DIR)!r})\n"
+            f"sys.path.insert(0, {str(ASSAY_SCRIPTS_DIR)!r})\n"
             "from assay.ledger import EpisodeLedger\n"
             "led = EpisodeLedger(sys.argv[1])\n"
             "for i in range(1, 500):\n"
@@ -254,6 +255,7 @@ def _probe_memory_and_session() -> str:
     with tempfile.TemporaryDirectory(prefix="assay-verify-mem-") as tmp:
         code = (
             "import json, os, sys\n"
+            f"sys.path.insert(0, {str(ASSAY_SCRIPTS_DIR)!r})\n"
             f"sys.path.insert(0, {str(SCRIPTS_DIR)!r})\n"
             "import memory, session\n"
             "from assay.context import ContextCompileError\n"

@@ -8,6 +8,7 @@ import datetime
 import json
 import os
 import re
+import sys
 import tempfile
 import time
 
@@ -29,6 +30,14 @@ SKILL_DIR = os.path.dirname(HERE)
 # for agents, whether it is installed as a plugin or as a user skill.
 SELF = "agent-foreman"
 SELF_DIR = SKILL_DIR
+ASSAY_SCRIPTS = os.path.join(SKILL_DIR, "skills", "assay", "scripts")
+
+
+def ensure_assay_path():
+    """Ensure the self-contained `skills/assay/scripts` package root is on sys.path."""
+    if os.path.isdir(ASSAY_SCRIPTS) and ASSAY_SCRIPTS not in sys.path:
+        sys.path.insert(0, ASSAY_SCRIPTS)
+    return ASSAY_SCRIPTS
 
 
 def _xdg(var, fallback):

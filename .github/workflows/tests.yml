@@ -45,7 +45,7 @@ jobs:
           PY
 
       - name: Run live Assay verification probes
-        run: python3 plugins/agent-foreman/scripts/assay/cli.py verify
+        run: python3 plugins/agent-foreman/skills/assay/scripts/assay/cli.py verify
 
   unit:
     runs-on: ubuntu-latest
