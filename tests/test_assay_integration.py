@@ -123,6 +123,59 @@ class ForemanAssayIntegrationTests(unittest.TestCase):
         self.assertGreaterEqual(report["passed"], 7)
         self.assertEqual(report["passed"], report["total"])
 
+    def test_every_companion_skill_is_wired_into_all_harnesses(self):
+        """Prevent silent skill registration drift across Claude, Codex, and Antigravity."""
+        from pathlib import Path
+        import re
+        import subprocess
+        import sys
+        from helpers import ROOT
+        import install
+
+        plugin = Path(ROOT) / "plugins" / "agent-foreman"
+        skills_root = plugin / "skills"
+        on_disk = sorted(
+            d.name for d in skills_root.iterdir()
+            if d.is_dir() and (d / "SKILL.md").is_file()
+        )
+        self.assertIn("assay", on_disk)
+        companions = [s for s in on_disk if s != "agent-foreman"]
+
+        # 1. Every SKILL.md has valid frontmatter matching its folder and stays under 24 KB.
+        for name in on_disk:
+            raw = (skills_root / name / "SKILL.md").read_text(encoding="utf-8")
+            self.assertLess(len(raw.encode("utf-8")), 24 * 1024, f"{name}/SKILL.md exceeds 24 KB")
+            self.assertRegex(raw, rf"(?m)^name:\s*{re.escape(name)}\s*$", f"{name}: frontmatter name mismatch")
+            self.assertRegex(raw, r"(?m)^description:\s*\S+", f"{name}: missing frontmatter description")
+
+        # 2. Antigravity mainAgent YAML `skills:` list includes EVERY skill on disk.
+        agy_agent = (plugin / "antigravity" / "agents" / "agent-foreman.md").read_text(encoding="utf-8")
+        agy_declared = set(re.findall(r"^\s*-\s*skills/([a-z0-9-]+)\s*$", agy_agent, re.M))
+        self.assertEqual(agy_declared, set(on_disk), f"Antigravity agent missing skills: {set(on_disk) - agy_declared}")
+
+        # 3. Foreman main SKILL.md companion table lists EVERY companion skill with a valid relative path.
+        main_skill = (skills_root / "agent-foreman" / "SKILL.md").read_text(encoding="utf-8")
+        for name in companions:
+            self.assertIn(f"../{name}/SKILL.md", main_skill, f"skills/agent-foreman/SKILL.md missing link to {name}")
+
+        # 4. Codex installer entry names EVERY companion skill.
+        for name in companions:
+            self.assertIn(f"`{name}`", install.CODEX_ENTRY, f"install.py CODEX_ENTRY missing {name}")
+
+        # 5. Claude plugin manifest exposes `./skills` and agent-foreman.md routes `/agent-foreman:assay`.
+        claude_manifest = json.loads((plugin / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
+        self.assertEqual(claude_manifest.get("skills"), "./skills")
+        claude_agent = (plugin / "agents" / "agent-foreman.md").read_text(encoding="utf-8")
+        self.assertIn("/agent-foreman:assay", claude_agent)
+
+        # 6. Every file path referenced by `skills/assay/SKILL.md` resolves and cli.py runs from its relative path.
+        assay_dir = skills_root / "assay"
+        self.assertTrue((assay_dir / "ASSAY.md").is_file())
+        assay_cli = assay_dir / "scripts" / "assay" / "cli.py"
+        self.assertTrue(assay_cli.is_file())
+        r = subprocess.run([sys.executable, str(assay_cli), "version"], capture_output=True, text=True, check=True)
+        self.assertEqual(json.loads(r.stdout)["assay_version"], assay.ASSAY_VERSION)
+
     def test_gate_failure_classification_and_retro_unknown_escape_contract(self):
         # Verify gate failure classifier maps pending_ci -> RETRY_BACKOFF and weakened_test -> WAITING_HUMAN (F8).
         ci_fail = assay.classify_gate_failure("pending_ci", retry_count=1)
