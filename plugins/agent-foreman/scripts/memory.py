@@ -8,15 +8,18 @@ Cache index:     `<state>/agent-foreman/projects/<owner>-<repo>/memories/index.s
 Usage:
   memory.py add --project OWNER/REPO --id ID --kind rule|decision|fact|lesson|event
                 --title TEXT --body TEXT [--scope SCOPE] [--keywords WORDS]
+                [--actions ACTS] [--subjects SUBJS]
                 [--source TEXT] [--pinned] [--expires YYYY-MM-DD]
   memory.py get --project OWNER/REPO --id ID
   memory.py list --project OWNER/REPO [--include-inactive]
   memory.py supersede --project OWNER/REPO --id OLD_ID --by NEW_ID
   memory.py search --project OWNER/REPO --query TEXT [--limit N] [--scope SCOPE] [--include-inactive]
   memory.py recall --project OWNER/REPO --query TEXT [--session SID] [--limit N] [--budget CHARS]
-  memory.py compile --project OWNER/REPO [--event startup|compact|turn] [--task TASK]
+  memory.py compile --project OWNER/REPO [--event startup|compact|turn|rotate] [--task TASK]
+                    [--task-dir DIR] [--action ACT] [--subject SUBJ ...]
                     [--query TEXT] [--session SID] [--budget CHARS]
-  memory.py pack --project OWNER/REPO --task TASK [--query TEXT] [--budget CHARS]
+  memory.py pack --project OWNER/REPO --task TASK [--task-dir DIR] [--action ACT]
+                 [--subject SUBJ ...] [--query TEXT] [--budget CHARS]
   memory.py reset-session --project OWNER/REPO --session SID
   memory.py eval --project OWNER/REPO --cases FILE [--limit N]
   memory.py stats --project OWNER/REPO
@@ -58,6 +61,19 @@ def _parse_bool(val):
     return str(val or "").strip().lower() in ("true", "yes", "1")
 
 
+def _split_tags(val):
+    if isinstance(val, (list, tuple, set)):
+        raw = [str(x) for x in val]
+    else:
+        raw = re.split(r"[,;]", str(val or ""))
+    out = []
+    for item in raw:
+        norm = item.strip().lower()
+        if norm and norm not in out:
+            out.append(norm)
+    return out
+
+
 def parse_entry(path):
     """Parse one Markdown memory entry file with YAML-like frontmatter."""
     with open(path, encoding="utf-8") as f:
@@ -93,6 +109,8 @@ def parse_entry(path):
         "kind": meta.get("kind") if meta.get("kind") in KINDS else "fact",
         "scope": meta.get("scope") or "project",
         "keywords": meta.get("keywords") or "",
+        "actions": ", ".join(_split_tags(meta.get("actions") or "")),
+        "subjects": ", ".join(_split_tags(meta.get("subjects") or "")),
         "source": meta.get("source") or "",
         "status": status if status in STATUSES else "active",
         "pinned": _parse_bool(meta.get("pinned")),
@@ -113,6 +131,8 @@ def format_entry(entry):
         f"kind: {entry['kind']}",
         f"scope: {entry.get('scope') or 'project'}",
         f"keywords: {entry.get('keywords') or ''}",
+        f"actions: {', '.join(_split_tags(entry.get('actions') or ''))}",
+        f"subjects: {', '.join(_split_tags(entry.get('subjects') or ''))}",
         f"source: {entry.get('source') or ''}",
         f"status: {entry.get('status') or 'active'}",
         f"pinned: {'true' if entry.get('pinned') else 'false'}",
@@ -143,16 +163,26 @@ def _manifest(folder):
     return out
 
 
+SCHEMA_VERSION = "2"
+
+
 def _open_db(repo):
     folder = memories_dir(repo)
     os.makedirs(folder, exist_ok=True)
     db = sqlite3.connect(index_path(repo))
     db.row_factory = sqlite3.Row
     db.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)")
+    ver = db.execute("SELECT value FROM meta WHERE key = 'schema'").fetchone()
+    if not ver or ver["value"] != SCHEMA_VERSION:
+        with db:
+            db.execute("DROP TABLE IF EXISTS entries")
+            db.execute("DROP TABLE IF EXISTS entries_fts")
+            db.execute("DELETE FROM meta WHERE key IN ('manifest', 'tokenizer')")
+            db.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('schema', ?)", (SCHEMA_VERSION,))
     db.execute(
         "CREATE TABLE IF NOT EXISTS entries ("
-        "id TEXT PRIMARY KEY, kind TEXT, scope TEXT, keywords TEXT, source TEXT, "
-        "status TEXT, pinned INTEGER, expires TEXT, superseded_by TEXT, created TEXT, "
+        "id TEXT PRIMARY KEY, kind TEXT, scope TEXT, keywords TEXT, actions TEXT, subjects TEXT, "
+        "source TEXT, status TEXT, pinned INTEGER, expires TEXT, superseded_by TEXT, created TEXT, "
         "title TEXT, body TEXT, summary TEXT)"
     )
     db.execute(
@@ -207,10 +237,10 @@ def sync_index(repo):
             db.execute("DELETE FROM entries_fts")
         for e in entries:
             db.execute(
-                "INSERT INTO entries VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                (e["id"], e["kind"], e["scope"], e["keywords"], e["source"], e["status"],
-                 1 if e["pinned"] else 0, e["expires"], e["superseded_by"], e["created"],
-                 e["title"], e["body"], e["summary"]),
+                "INSERT INTO entries VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (e["id"], e["kind"], e["scope"], e["keywords"], e["actions"], e["subjects"],
+                 e["source"], e["status"], 1 if e["pinned"] else 0, e["expires"],
+                 e["superseded_by"], e["created"], e["title"], e["body"], e["summary"]),
             )
             if tok != "none":
                 db.execute(
@@ -227,7 +257,8 @@ def _row_to_dict(row):
     return d
 
 
-def add_entry(repo, entry_id, kind, title, body, scope="project", keywords="", source="", pinned=False, expires=""):
+def add_entry(repo, entry_id, kind, title, body, scope="project", keywords="", actions="", subjects="",
+              source="", pinned=False, expires=""):
     if not NAME.fullmatch(entry_id):
         raise ValueError("id may hold letters, digits, '.', '_' and '-' only")
     if kind not in KINDS:
@@ -238,6 +269,7 @@ def add_entry(repo, entry_id, kind, title, body, scope="project", keywords="", s
     os.makedirs(folder, exist_ok=True)
     entry = {
         "id": entry_id, "kind": kind, "scope": scope or "project", "keywords": keywords or "",
+        "actions": ", ".join(_split_tags(actions)), "subjects": ", ".join(_split_tags(subjects)),
         "source": source or "", "status": "active", "pinned": bool(pinned),
         "expires": expires or "", "superseded_by": "", "created": utc_now(),
         "title": title.strip(), "body": body.strip(),
@@ -381,10 +413,82 @@ def reset_session(repo, session_id):
         db.close()
 
 
-def compile_context(repo, event="startup", task=None, query=None, session_id=None, budget=DEFAULT_BUDGET):
-    """Compile bounded working context: mandatory pinned rules first, then active
-    task/scope entries, then query matches. Reports any omitted mandatory items."""
-    if event == "compact" and session_id:
+def subjects_from_task_dir(task_dir):
+    """Derive structured subjects (kinds, difficulty, machine, task, base) from `<task_dir>/loop.json`."""
+    if not task_dir:
+        return []
+    path = os.path.join(os.path.expanduser(task_dir), "loop.json")
+    if not os.path.isfile(path):
+        return []
+    try:
+        with open(path, encoding="utf-8") as f:
+            saved = json.load(f)
+    except (OSError, ValueError):
+        return []
+    if not isinstance(saved, dict):
+        return []
+    out = []
+    triage = saved.get("triage") if isinstance(saved.get("triage"), dict) else {}
+    for k in triage.get("kinds") or []:
+        if isinstance(k, str) and k.strip():
+            out.append(k.strip().lower())
+    if isinstance(saved.get("difficulty"), str) and saved["difficulty"]:
+        out.append(f"difficulty:{saved['difficulty'].lower()}")
+    if isinstance(saved.get("machine"), str) and saved["machine"]:
+        out.append(f"machine:{saved['machine'].lower()}")
+    if isinstance(saved.get("task"), str) and saved["task"]:
+        out.append(f"task:{saved['task'].lower()}")
+    if isinstance(saved.get("base"), str) and saved["base"]:
+        out.append(f"base:{saved['base'].lower()}")
+    return _split_tags(out)
+
+
+def match_structured(repo, action=None, subjects=(), limit=10):
+    """Retrieve active entries by structured (action, subjects) rather than text words.
+    An entry that declares both `actions` and `subjects` requires both to match when
+    both are given; an entry declaring only one matches on that dimension."""
+    want_action = (action or "").strip().lower()
+    want_subjects = set(_split_tags(subjects))
+    if not want_action and not want_subjects:
+        return []
+    db, _ = sync_index(repo)
+    try:
+        rows = [_row_to_dict(r) for r in db.execute(
+            "SELECT * FROM entries WHERE status = 'active'").fetchall()]
+    finally:
+        db.close()
+    scored = []
+    for e in rows:
+        e_actions = set(_split_tags(e.get("actions") or ""))
+        e_subjects = set(_split_tags(e.get("subjects") or ""))
+        if not e_actions and not e_subjects:
+            continue
+        act_hit = bool(want_action and want_action in e_actions)
+        sub_hits = want_subjects & e_subjects
+        # If an entry constrains both action and subject, both constraints must hold
+        if e_actions and e_subjects:
+            if not (act_hit and sub_hits):
+                continue
+            score = 10.0 + len(sub_hits) * 2.0
+        elif e_actions:
+            if not act_hit:
+                continue
+            score = 6.0
+        else:
+            if not sub_hits:
+                continue
+            score = 4.0 + len(sub_hits) * 2.0
+        scored.append({**e, "score": round(score, 3), "matched_by": "structured"})
+    scored.sort(key=lambda e: (-e["score"], -int(e["pinned"]), e["id"]))
+    return scored[:limit]
+
+
+def compile_context(repo, event="startup", task=None, task_dir=None, action=None, subjects=(),
+                    query=None, session_id=None, budget=DEFAULT_BUDGET):
+    """Compile bounded working context: mandatory pinned rules first, then structured
+    (action, subjects) matches, then active task/scope entries, then query matches.
+    Reports any omitted mandatory items."""
+    if event in ("compact", "rotate") and session_id:
         reset_session(repo, session_id)
     db, _ = sync_index(repo)
     try:
@@ -393,6 +497,10 @@ def compile_context(repo, event="startup", task=None, query=None, session_id=Non
     finally:
         db.close()
     pinned = [e for e in active if e["pinned"]]
+    all_subjects = _split_tags(list(subjects or []) + subjects_from_task_dir(task_dir))
+    if task:
+        all_subjects = _split_tags(all_subjects + [f"task:{task}"])
+
     included, omitted_mandatory, lines, chars = [], [], [], 0
     seen = set()
 
@@ -414,7 +522,11 @@ def compile_context(repo, event="startup", task=None, query=None, session_id=Non
     for e in pinned:
         try_add(e, mandatory=True)
 
-    # 2. Task-scoped or active-work entries.
+    # 2. Structured (action, subjects) matches — finds rules even when query text has no matching words.
+    for e in match_structured(repo, action=action, subjects=all_subjects, limit=10):
+        try_add(e)
+
+    # 3. Task-scoped or active-work entries.
     if task:
         for e in search_entries(repo, str(task), limit=5):
             try_add(e)
@@ -431,7 +543,7 @@ def compile_context(repo, event="startup", task=None, query=None, session_id=Non
                 for e in search_entries(repo, str(tid), limit=2):
                     try_add(e)
 
-    # 3. Query-specific recall.
+    # 4. Query-specific recall.
     if query:
         for e in search_entries(repo, query, limit=5):
             try_add(e)
@@ -440,6 +552,8 @@ def compile_context(repo, event="startup", task=None, query=None, session_id=Non
         "event": event,
         "budget": budget,
         "chars": chars,
+        "action": action or "",
+        "subjects": all_subjects,
         "entries": included,
         "omitted_mandatory": omitted_mandatory,
         "text": "\n".join(lines),
@@ -447,7 +561,8 @@ def compile_context(repo, event="startup", task=None, query=None, session_id=Non
 
 
 def eval_cases(repo, cases_file, limit=5):
-    """Evaluate recall@k, precision, staleness, mandatory misses, and chars on a regression JSON file."""
+    """Evaluate recall@k, precision, staleness, mandatory misses, and chars on a regression JSON file.
+    Each case may provide `query`, optional `action`, and optional `subjects`."""
     with open(cases_file, encoding="utf-8") as f:
         cases = json.load(f)
     if not isinstance(cases, list):
@@ -457,9 +572,19 @@ def eval_cases(repo, cases_file, limit=5):
     stale_hits = mandatory_misses = 0
     for case in cases:
         q = case.get("query") or ""
+        action = case.get("action")
+        subjects = case.get("subjects") or []
         expected = set(case.get("expected") or [])
         mandatory = set(case.get("mandatory") or [])
-        hits = search_entries(repo, q, limit=limit)
+        structured = match_structured(repo, action=action, subjects=subjects, limit=limit)
+        text_hits = search_entries(repo, q, limit=limit) if q else []
+        hits, seen = [], set()
+        for h in structured + text_hits:
+            if h["id"] not in seen:
+                seen.add(h["id"])
+                hits.append(h)
+            if len(hits) >= limit:
+                break
         hit_ids = [h["id"] for h in hits]
         hit_set = set(hit_ids)
         chars = sum(len(f"- [m:{h['id']}] ({h['kind']}, {h['scope']}) {h['summary']}\n") for h in hits)
@@ -473,7 +598,8 @@ def eval_cases(repo, cases_file, limit=5):
         mandatory_misses += len(missed_mand)
         stale_hits += len(stale)
         results.append({
-            "query": q, "expected": sorted(expected), "returned": hit_ids,
+            "query": q, "action": action or "", "subjects": _split_tags(subjects),
+            "expected": sorted(expected), "returned": hit_ids,
             "recall": round(rec, 3), "precision": round(prec, 3),
             "mandatory_missed": missed_mand, "stale": stale, "chars": chars,
         })
@@ -532,13 +658,18 @@ def main(argv=None):
     ap.add_argument("--body", default="")
     ap.add_argument("--scope", default="project")
     ap.add_argument("--keywords", default="")
+    ap.add_argument("--actions", default="", help="add: comma-separated structured actions (e.g. launch_qa,request_merge)")
+    ap.add_argument("--subjects", default="", help="add: comma-separated structured subjects (e.g. ui,api,machine:m1)")
     ap.add_argument("--source", default="")
     ap.add_argument("--pinned", action="store_true")
     ap.add_argument("--expires", default="")
     ap.add_argument("--query", default="")
     ap.add_argument("--session", default=None)
     ap.add_argument("--task", default=None)
-    ap.add_argument("--event", choices=("startup", "compact", "turn"), default="startup")
+    ap.add_argument("--task-dir", default=None, help="compile, pack: read triage kinds/machine/difficulty from loop.json")
+    ap.add_argument("--action", default=None, help="compile, pack: structured action trigger (e.g. launch_qa)")
+    ap.add_argument("--subject", action="append", default=[], help="compile, pack: structured subject (repeatable)")
+    ap.add_argument("--event", choices=("startup", "compact", "turn", "rotate"), default="startup")
     ap.add_argument("--limit", type=int, default=5)
     ap.add_argument("--budget", type=int, default=None)
     ap.add_argument("--include-inactive", action="store_true")
@@ -553,7 +684,8 @@ def main(argv=None):
             if not (args.id and args.title):
                 ap.error("add needs --id and --title")
             res = add_entry(args.project, args.id, args.kind, args.title, args.body,
-                            scope=args.scope, keywords=args.keywords, source=args.source,
+                            scope=args.scope, keywords=args.keywords, actions=args.actions,
+                            subjects=args.subjects, source=args.source,
                             pinned=args.pinned, expires=args.expires)
         elif cmd == "get":
             if not args.id:
@@ -578,12 +710,14 @@ def main(argv=None):
             res = recall_entries(args.project, args.query, session_id=args.session,
                                  limit=args.limit, budget=args.budget or DEFAULT_BUDGET)
         elif cmd == "compile":
-            res = compile_context(args.project, event=args.event, task=args.task, query=args.query,
+            res = compile_context(args.project, event=args.event, task=args.task, task_dir=args.task_dir,
+                                  action=args.action, subjects=args.subject, query=args.query,
                                   session_id=args.session, budget=args.budget or DEFAULT_BUDGET)
         elif cmd == "pack":
             if not args.task:
                 ap.error("pack needs --task")
-            res = compile_context(args.project, event="turn", task=args.task, query=args.query,
+            res = compile_context(args.project, event="turn", task=args.task, task_dir=args.task_dir,
+                                  action=args.action, subjects=args.subject, query=args.query,
                                   budget=args.budget or PACK_BUDGET)
         elif cmd == "reset-session":
             if not args.session:
