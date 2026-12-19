@@ -4,6 +4,7 @@ order, its state and where it runs, in one file with one writer.
 
   work.py read     --project R [--batch N|none]
   work.py show     --project R
+  work.py digest   --project R [--gh]
   work.py add      --project R --id ID --kind issue|chore [--issue N ...] [--milestone M]
                    [--depends-on ID ... --evidence TEXT] [--from-issue] [--guide G] [--priority M ...]
                    [--promotes BRANCH [--defer STAGE ...|none]]
@@ -594,6 +595,275 @@ def cmd_followups(args):
     return {"violations": found, "outside": outside}, (1 if found else 0)
 
 
+def _item_local_info(repo, item):
+    """Best-effort local metadata for an item from its task folder (title, base, machine, step)."""
+    run = item.get("run") or {}
+    folders = []
+    if text(run.get("task_folder")) and run.get("machine") in (None, "local"):
+        folders.append(os.path.expanduser(run["task_folder"]))
+    folders.append(os.path.join(project_dir(repo), "tasks", item["id"]))
+    info = {"title": "", "base": run.get("base") or "", "machine": run.get("machine") or "", "step": "", "stage": ""}
+    for folder in folders:
+        if not os.path.isdir(folder):
+            continue
+        loop_file = os.path.join(folder, "loop.json")
+        if os.path.isfile(loop_file):
+            try:
+                saved = read_json(loop_file)
+            except ValueError:
+                saved = {}
+            if isinstance(saved, dict):
+                triage = saved.get("triage") if isinstance(saved.get("triage"), dict) else {}
+                if not info["title"] and text(triage.get("title")):
+                    info["title"] = triage["title"].strip()
+                if not info["base"] and text(saved.get("base")):
+                    info["base"] = saved["base"].strip()
+                if not info["machine"] and text(saved.get("machine")):
+                    info["machine"] = saved["machine"].strip()
+        status_file = os.path.join(folder, "status.jsonl")
+        if os.path.isfile(status_file) and not info["step"]:
+            try:
+                with open(status_file, encoding="utf-8") as f:
+                    for raw in f:
+                        try:
+                            row = json.loads(raw)
+                        except ValueError:
+                            continue
+                        if isinstance(row, dict) and row.get("event") in ("start", "progress", "end", "stop"):
+                            if text(row.get("step")):
+                                info["step"] = row["step"]
+                            if text(row.get("stage")):
+                                info["stage"] = row["stage"]
+            except OSError:
+                pass
+        break
+    return info
+
+
+def _log_item_info(repo):
+    """Best-effort per-task PR, title, base, and recent actions from the project's log.jsonl."""
+    from log import project_events
+    per_task = {}
+    recent = []
+    for row in project_events(repo):
+        event = row.get("event")
+        task = row.get("task") or ""
+        data = row.get("data") if isinstance(row.get("data"), dict) else {}
+        if event == "status-report":
+            recent = []
+            continue
+        if text(row.get("text")) and event in ("merge", "decision", "launch", "brief", "cleanup", "stall", "report"):
+            recent.append(f"[{event}] {task + ': ' if task else ''}{row['text'].strip()}")
+        if not task:
+            continue
+        rec = per_task.setdefault(task, {})
+        pr = data.get("pr")
+        if isinstance(pr, int) and pr > 0:
+            rec["pr"] = pr
+        if text(data.get("title")):
+            rec["title"] = data["title"].strip()
+        if text(data.get("base")):
+            rec["base"] = data["base"].strip()
+    return per_task, recent[-10:]
+
+
+def _extract_pr(item, log_rec):
+    run = item.get("run") or {}
+    if isinstance(run.get("pr"), int) and run["pr"] > 0:
+        return run["pr"]
+    if isinstance(log_rec.get("pr"), int) and log_rec["pr"] > 0:
+        return log_rec["pr"]
+    sources = []
+    if isinstance(item.get("evidence"), str):
+        sources.append(item["evidence"])
+    for h in reversed(item.get("history", [])):
+        if isinstance(h, dict) and isinstance(h.get("evidence"), str):
+            sources.append(h["evidence"])
+    for ev in sources:
+        m = re.search(r"(?:\bPR\s*#?|/pull/)(\d+)\b", ev, re.I)
+        if m:
+            return int(m.group(1))
+    return None
+
+
+def _gh_issue_title(repo, number):
+    out = subprocess.run(["gh", "issue", "view", str(number), "--repo", repo, "--json", "title", "--jq", ".title"],
+                         capture_output=True, text=True)
+    return out.stdout.strip() if out.returncode == 0 else ""
+
+
+def _gh_pr_info(repo, pr):
+    out = subprocess.run(["gh", "pr", "view", str(pr), "--repo", repo, "--json", "state,mergedAt,baseRefName"],
+                         capture_output=True, text=True)
+    if out.returncode != 0:
+        return {}
+    try:
+        data = json.loads(out.stdout)
+    except ValueError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _digest_locale(repo):
+    import config
+    try:
+        lang = config.report_settings(config.load(repo)["report"])["language"]
+    except (OSError, ValueError, KeyError, TypeError):
+        lang = "en"
+    code = lang.casefold().replace("_", "-").split("-", 1)[0]
+    return "ko" if code in ("ko", "korean", "한국어", "한글") else "en"
+
+
+def cmd_digest(args):
+    """Print the person's status report directly from work.json, log.jsonl and local task records."""
+    doc = load(args.project)
+    repo = doc["repo"]
+    plan = schedule(doc)
+    locale = _digest_locale(repo)
+    ko = locale == "ko"
+    by_id = {item["id"]: item for item in doc["items"]}
+    log_info, recent = _log_item_info(repo)
+
+    # Map promotion items (epics) and their child tasks.
+    promos = [item for item in doc["items"] if "promotes" in item]
+    promo_on_main = {}
+    child_promo = {}
+    for p in promos:
+        on_main = p["state"] == "done"
+        if not on_main and args.gh and branch_merged(repo, p["promotes"]):
+            on_main = True
+        promo_on_main[p["id"]] = on_main
+        for cid in p.get("depends_on", []):
+            child_promo[cid] = p
+
+    lines = [f"# {repo}"]
+
+    # One line per epic.
+    if promos:
+        lines += ["", "## 에픽" if ko else "## Epics"]
+        for p in promos:
+            children = [by_id[c] for c in p.get("depends_on", []) if c in by_id]
+            done_n = sum(1 for c in children if c["state"] == "done")
+            total_n = len(children)
+            label = p.get("milestone") or p["id"]
+            branch = p["promotes"]
+            pr = _extract_pr(p, log_info.get(p["id"], {}))
+            pr_part = f" · PR #{pr} (https://github.com/{repo}/pull/{pr})" if pr else ""
+            if promo_on_main[p["id"]]:
+                where = "main 반영됨" if ko else "on main"
+            else:
+                where = f"{p['state']}"
+            progress = f"{done_n}/{total_n} 완료" if ko else f"{done_n}/{total_n} done"
+            lines.append(f"- **{label}** (`{branch}`): {progress} · {where}{pr_part}")
+    else:
+        milestones = list(dict.fromkeys(item["milestone"] for item in doc["items"] if item.get("milestone")))
+        if milestones:
+            lines += ["", "## 에픽" if ko else "## Epics"]
+            for ms in milestones:
+                ms_items = [i for i in doc["items"] if i.get("milestone") == ms]
+                done_n = sum(1 for i in ms_items if i["state"] == "done")
+                progress = f"{done_n}/{len(ms_items)} 완료" if ko else f"{done_n}/{len(ms_items)} done"
+                lines.append(f"- **{ms}**: {progress}")
+
+    # Classify items into done / built / building / waiting.
+    buckets = {"done": [], "built": [], "building": [], "waiting": []}
+    for item in doc["items"]:
+        iid = item["id"]
+        local = _item_local_info(repo, item)
+        lrec = log_info.get(iid, {})
+        pr = _extract_pr(item, lrec)
+        title = local["title"] or lrec.get("title") or ""
+        if args.gh and not title and item.get("issues"):
+            title = _gh_issue_title(repo, item["issues"][0])
+        gh_pr = _gh_pr_info(repo, pr) if (args.gh and pr) else {}
+        base = gh_pr.get("baseRefName") or local["base"] or lrec.get("base") or ""
+        promo = child_promo.get(iid)
+        if not base and promo:
+            base = promo["promotes"]
+
+        state = item["state"]
+        step = local["step"]
+        stage = local["stage"]
+        if state == "done":
+            group = "done"
+        elif state == "verifying" or (state == "active" and pr and (stage in ("test", "merge") or step in ("redteam", "qa", "merge"))):
+            group = "built"
+        elif state == "active":
+            group = "building"
+        else:
+            group = "waiting"
+
+        # Determine branch / main placement.
+        if promo:
+            epic_branch = promo["promotes"]
+            if promo_on_main[promo["id"]]:
+                placement = "main 반영됨" if ko else "on main"
+            elif state == "done" or gh_pr.get("mergedAt"):
+                placement = f"`{epic_branch}`에만 반영" if ko else f"on `{epic_branch}` only"
+            else:
+                placement = f"대상 `{epic_branch}`" if ko else f"target `{epic_branch}`"
+        elif "promotes" in item:
+            if promo_on_main[iid]:
+                placement = "main 반영됨" if ko else "on main"
+            else:
+                placement = f"`{item['promotes']}` → `main`"
+        else:
+            if state == "done" or (gh_pr.get("mergedAt") and (base in ("", "main"))):
+                placement = "main 반영됨" if ko else "on main"
+            elif base and base != "main":
+                placement = f"대상 `{base}`" if ko else f"target `{base}`"
+            else:
+                placement = ""
+
+        parts = [f"**{iid}**" + (f" {title}" if title else "")]
+        if item.get("issues"):
+            urls = ", ".join(f"#{n} (https://github.com/{repo}/issues/{n})" for n in item["issues"])
+            parts.append(urls)
+        if pr:
+            parts.append(f"PR #{pr} (https://github.com/{repo}/pull/{pr})")
+        if placement:
+            parts.append(placement)
+        if group in ("building", "built"):
+            if local["machine"]:
+                parts.append((f"머신: {local['machine']}" if ko else f"machine: {local['machine']}"))
+            if step:
+                parts.append((f"단계: {step}" if ko else f"step: {step}"))
+            elif state == "verifying":
+                parts.append("검증 중" if ko else "verifying")
+        elif group == "waiting":
+            if state == "blocked":
+                why = item.get("waits_on") or item.get("next_action") or item.get("evidence") or ""
+                parts.append((f"차단됨: {why}" if why else "차단됨") if ko else (f"blocked: {why}" if why else "blocked"))
+            elif iid in plan["ready"]:
+                parts.append("시작 가능" if ko else "ready")
+            else:
+                open_deps = [d for d in item.get("depends_on", []) if by_id.get(d, {}).get("state") != "done"]
+                if open_deps:
+                    deps_str = ", ".join(open_deps)
+                    parts.append((f"선행 대기: {deps_str}" if ko else f"waits on: {deps_str}"))
+        buckets[group].append("- " + " · ".join(parts))
+
+    headings = {
+        "done": "완료" if ko else "Done",
+        "built": "빌드 완료" if ko else "Built",
+        "building": "진행 중" if ko else "Building",
+        "waiting": "대기 중" if ko else "Waiting",
+    }
+    for key in ("done", "built", "building", "waiting"):
+        entries = buckets[key]
+        lines += ["", f"## {headings[key]} ({len(entries)})"]
+        if entries:
+            lines += entries
+        else:
+            lines.append("- 없음" if ko else "- none")
+
+    if recent:
+        lines += ["", "## Foreman이 한 일" if ko else "## Foreman did"]
+        lines += [f"- {entry}" for entry in recent]
+
+    return "\n".join(lines)
+
+
 def cmd_show(args):
     doc = load(args.project)
     plan = schedule(doc)
@@ -743,13 +1013,13 @@ def batch_limit(value):
 
 
 NEEDS = {
-    "read": (), "show": (), "check": (), "migrate": (), "followups": ("id", "file"),
+    "read": (), "show": (), "digest": (), "check": (), "migrate": (), "followups": ("id", "file"),
     "add": ("id", "kind"), "link": ("id", "depends_on", "evidence"), "claim": ("owner",),
     "adopt": ("id", "owner", "evidence"), "update": ("id", "data"), "record": ("id", "state", "evidence"),
     "defer": ("id", "defer"),
 }
 ALLOWED = {
-    "read": {"batch"}, "show": set(), "check": {"batch", "gh"}, "migrate": {"resolve", "write"},
+    "read": {"batch"}, "show": set(), "digest": {"gh"}, "check": {"batch", "gh"}, "migrate": {"resolve", "write"},
     "followups": {"id", "file", "gh"},
     "add": {"id", "kind", "issue", "milestone", "depends_on", "evidence", "guide", "priority", "from_issue",
             "promotes", "defer"}, "defer": {"id", "defer"},
@@ -825,6 +1095,9 @@ def main(argv):
             result["runs"] = {item["id"]: item["run"] for item in doc["items"] if item.get("run")}
         elif args.command == "show":
             print(cmd_show(args))
+            return 0
+        elif args.command == "digest":
+            print(cmd_digest(args))
             return 0
         elif args.command in ("check", "migrate", "followups"):
             result, code = globals()[f"cmd_{args.command}"](args)

@@ -5,6 +5,7 @@ JSON line each, appended and never rewritten.
 Usage:
   log.py add --project OWNER/REPO --event EVENT [--task TASK] [--text TEXT] [--data JSON]
   log.py tail --project OWNER/REPO [-n N] [--event EVENT] [--task TASK]
+  log.py usage --project OWNER/REPO [--by hour|turn]
   log.py pending-testers --project OWNER/REPO [--task TASK]
   log.py deferred --project OWNER/REPO --task TASK
   log.py compare plan-check --project OWNER/REPO --task TASK --file STATUS.jsonl|-
@@ -34,7 +35,7 @@ import os
 import sys
 import time
 
-from common import REPO, log_path, utc_now
+from common import REPO, log_path, project_dir, utc_now
 from timing import delta, parse_time
 
 
@@ -170,9 +171,56 @@ def compare(repo, task, check, text=None, head=None):
     return True, f"plan-check go for round {mine.get('round')} in both"
 
 
+def turn_usage_rows(repo):
+    """Per-turn foreman token usage rows from `<project>/turn-usage.jsonl`."""
+    path = os.path.join(project_dir(repo), "turn-usage.jsonl")
+    if not os.path.exists(path):
+        return []
+    rows = []
+    with open(path, encoding="utf-8") as f:
+        for raw in f:
+            try:
+                row = json.loads(raw)
+            except ValueError:
+                continue
+            if isinstance(row, dict):
+                rows.append(row)
+    return rows
+
+
+def _sum_usage(rows):
+    totals = {"turns": len(rows), "calls": 0, "input": 0, "cache_read": 0, "cache_write": 0, "output": 0,
+              "max_context": None, "last_context": None}
+    for row in rows:
+        for key in ("calls", "input", "cache_read", "cache_write", "output"):
+            val = row.get(key)
+            if isinstance(val, int) and not isinstance(val, bool):
+                totals[key] += val
+        ctx = row.get("context")
+        if isinstance(ctx, int) and not isinstance(ctx, bool):
+            totals["max_context"] = ctx if totals["max_context"] is None else max(totals["max_context"], ctx)
+            totals["last_context"] = ctx
+    return totals
+
+
+def usage_report(repo, by="turn"):
+    """Summarize per-turn foreman token use and context size, by turn or by hour."""
+    rows = turn_usage_rows(repo)
+    totals = _sum_usage(rows)
+    if by == "hour":
+        buckets = {}
+        for row in rows:
+            t = row.get("time")
+            key = f"{t[:13]}:00Z" if isinstance(t, str) and len(t) >= 13 else "unknown"
+            buckets.setdefault(key, []).append(row)
+        hours = [{"hour": key, **_sum_usage(buckets[key])} for key in sorted(buckets)]
+        return {"project": repo, "by": "hour", "hours": hours, "totals": totals}
+    return {"project": repo, "by": "turn", "turns": rows, "totals": totals}
+
+
 def main(argv):
     ap = argparse.ArgumentParser(prog="log.py", description="agent-foreman project log")
-    ap.add_argument("command", choices=["add", "tail", "pending-testers", "deferred", "compare"])
+    ap.add_argument("command", choices=["add", "tail", "usage", "pending-testers", "deferred", "compare"])
     ap.add_argument("check", nargs="?", choices=["plan-check", "merge-gate", "deferral"], help="compare: what to check")
     ap.add_argument("--project", required=True, metavar="OWNER/REPO")
     ap.add_argument("--event")
@@ -180,6 +228,7 @@ def main(argv):
     ap.add_argument("--text", default="")
     ap.add_argument("--data", default="{}")
     ap.add_argument("-n", type=int, default=30)
+    ap.add_argument("--by", choices=["hour", "turn"], default="turn", help="usage: group by hour or show each turn")
     ap.add_argument("--file", help="compare: the task's status.jsonl or reviews/deferred.md; - reads stdin")
     ap.add_argument("--head", help="compare merge-gate: the merged head SHA")
     args = ap.parse_args(argv)
@@ -223,6 +272,9 @@ def main(argv):
         ok, reason = compare(args.project, args.task, args.check, text, args.head)
         print(json.dumps({"check": args.check, "ok": ok, "reason": reason}, ensure_ascii=False))
         return 0 if ok else 1
+    if args.command == "usage":
+        print(json.dumps(usage_report(args.project, args.by), ensure_ascii=False, indent=2))
+        return 0
     if args.command == "pending-testers":
         print(json.dumps(pending_testers(args.project, args.task), ensure_ascii=False))
         return 0

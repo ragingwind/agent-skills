@@ -54,7 +54,7 @@ def gateway_env(gateway, profile, environ):
 
 
 def command(cfg, profile_name, name=None, session_id=None, bundle=None, environ=None,
-            print_mode=False, no_edit=False, resume=None, plugin_dirs=()):
+            print_mode=False, no_edit=False, resume=None, plugin_dirs=(), effort=None):
     """Return (argv, variables to set, variable names to clear). In print mode
     the agent answers one prompt read from stdin and prints JSON (`claude -p`).
     Either way it runs in the folder it is started in, its own clone. `resume`
@@ -75,6 +75,8 @@ def command(cfg, profile_name, name=None, session_id=None, bundle=None, environ=
     elif session_id:
         argv += ["--session-id", session_id]
     argv += ["--model", model]
+    if effort:
+        argv += ["--effort", effort]
     permission = cfg["launch"]["permission"]
     if permission == "auto":
         argv += ["--permission-mode", "auto"]

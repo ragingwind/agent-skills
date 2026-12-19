@@ -4,6 +4,10 @@ Part of the `agent-foreman` skill (`../skills/agent-foreman/SKILL.md`); its word
 
 ## Merge gate
 
+Start with `python3 <bundle>/scripts/loop.py summary --task-dir <task folder>`
+to check the latest verdicts, open `must-fix` count, and previous gate blockers;
+read full review answers or logs only when a blocker or decision requires them.
+
 When a review cites an approved deferral, run `log.py compare deferral
 --project <repo> --task <task> --file -` with the task machine's
 `reviews/deferred.md` on stdin before accepting the verdict. Exit 1 means

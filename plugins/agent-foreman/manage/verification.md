@@ -51,8 +51,10 @@ the staging handoff.
    in the saved order on launch exit 5, and retries an interrupted answer
    with no mention of a verdict once. It records the checked outcome and
    returns JSON with the answer path and next step. Exit 0 includes a
-   valid failing verdict. Read the answer for the exceptions below before
-   acting on `to`. A QA failure containing only script mismatches goes to
+   valid failing verdict. Run `python3 <bundle>/scripts/loop.py summary
+   --task-dir <task folder>` first to see each role's latest verdict, open
+   `must-fix` count and titles, and latest gate blockers; open a full review
+   answer only when a decision or exception below needs its exact lines. A QA failure containing only script mismatches goes to
    Verify. Use `loop.py prompt` to inspect launch commands separately.
 3. Exit 5 means no profile finished with a verdict. Exit 6 needs attention.
    Inspect the journal and saved answer before retrying. Free disk first

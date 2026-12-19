@@ -136,15 +136,23 @@ async def wait_result(ref, until, timeout, after=None):
         await asyncio.gather(*jobs, return_exceptions=True)
 
 
-def task_lead(ref):
-    """The lead's profile from the task's loop.json, which a profile switch rewrites."""
+def _task_loop(ref):
+    """Read loop.json for the task on its machine, returning {} when unreadable."""
     command = ["cat", ref["task_dir"] + "/loop.json"]
     proc = subprocess.run(remote_argv(ref["ssh_target"], command) if ref.get("ssh_target") else command,
                           capture_output=True, text=True)
+    if proc.returncode != 0:
+        return {}
     try:
-        lead = json.loads(proc.stdout)["lead_profile"] if proc.returncode == 0 else None
-    except (ValueError, KeyError, TypeError):
-        lead = None
+        data = json.loads(proc.stdout)
+    except ValueError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def task_lead(ref):
+    """The lead's profile from the task's loop.json, which a profile switch rewrites."""
+    lead = _task_loop(ref).get("lead_profile")
     if not isinstance(lead, str):
         raise ValueError(f"cannot read lead_profile from {ref['task_dir']}/loop.json")
     return lead
@@ -167,6 +175,8 @@ def launch(path, args, cfg, old):
             raise ValueError(f"the lead moved to {lead}, a {kind} profile; the saved {ref['kind']} session "
                              "cannot resume there, so start a new lead")
         ref["profile"] = lead
+        loop_effort = _task_loop(ref).get("lead_effort")
+        effort = getattr(args, "effort", None) or (loop_effort if isinstance(loop_effort, str) else None) or ref.get("effort")
     else:
         machine = args.machine
         policy = config.terminal_settings(cfg, machine=machine)
@@ -189,11 +199,20 @@ def launch(path, args, cfg, old):
             if not target or not target["enabled"]:
                 raise ValueError("remote machine is unavailable")
             ref["ssh_target"] = target["target"]
+        effort = getattr(args, "effort", None)
+        if not effort and machine == "local" and os.path.isfile(os.path.join(args.task_dir, "loop.json")):
+            saved_effort = config.read_settings(os.path.join(args.task_dir, "loop.json")).get("lead_effort")
+            if isinstance(saved_effort, str) and saved_effort in config.EFFORTS:
+                effort = saved_effort
+    if effort:
+        ref["effort"] = effort
     ref.update(task=args.task, project=args.project, launch_id=uuid.uuid4().hex,
                initial_prompt=bool(args.initial_prompt), launched_at=utc_now(), state="opening")
     command = ["python3", ref["bundle"] + "/scripts/launch.py", ref["profile"], "--name", args.task,
                "--launch-id", ref["launch_id"], "--task-dir", ref["task_dir"]]
     command += ["--resume" if args.command == "resume" else "--session-id", ref["session_id"]]
+    if effort:
+        command += ["--effort", effort]
     if ref["kind"] == "codex":
         command.append("--managed-turn")
     if args.initial_prompt:
@@ -406,6 +425,7 @@ def main(argv=None):
             sub.add_argument("--machine", default="local")
         if name in ("start", "resume"):
             sub.add_argument("--initial-prompt", default="Report ready for the Foreman brief and wait for instructions.")
+            sub.add_argument("--effort", choices=config.EFFORTS, help="reasoning/model effort level for the lead")
         if name == "send":
             sub.add_argument("--text", required=True)
         if name in ("send", "trust"):

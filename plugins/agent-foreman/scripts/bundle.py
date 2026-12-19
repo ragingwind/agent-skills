@@ -88,6 +88,8 @@ def contents(cfg, skill_dirs, plugins=None):
     config.json's `plugins`."""
     plugins = plugins or {}
     settings = {k: cfg[k] for k in ("gateways", "profiles", "launch", "difficulty")}
+    if cfg.get("tier_effort"):
+        settings["tier_effort"] = cfg["tier_effort"]
     settings["plugins"] = sorted(plugins)
     files = {
         "bundle.json": json.dumps({"agents": adapters.KINDS}).encode() + b"\n",

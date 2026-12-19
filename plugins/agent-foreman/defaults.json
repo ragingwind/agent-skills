@@ -31,6 +31,7 @@
       "sonnet"
     ]
   },
+  "tier_effort": {},
   "difficulty": {
     "lines": 400,
     "files": 10,

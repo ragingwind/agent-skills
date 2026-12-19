@@ -35,7 +35,10 @@ When a step ends ("stage" under `manage/watch.md`):
 
 **When the saved loop includes a plan checkpoint, the lead waits after plan.** This wait is
 `plan-check`, the foreman's step, and the lead's stop report says `waiting`.
-Read `task.md`, `plan.md`, the plan evidence and, for nontrivial work, `scenario.md`. Check
+Start with `python3 <bundle>/scripts/loop.py summary --task-dir <task folder>`
+for the plan's estimated lines, work items, and latest status. Open the full
+`task.md`, `plan.md`, or `scenario.md` only when a scope, done-when, or approval
+decision needs details not in the summary. Check
 two things. First, every done-when of `task.md` has a work item and an
 applicable test that would show it. Second, the plan stays inside the task's
 scope. When the task requires an implementation graph, check its latest
