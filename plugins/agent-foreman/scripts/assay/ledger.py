@@ -83,7 +83,16 @@ class EpisodeLedger:
         if event_id in self._existing_ids_unlocked():
             return False
         self.ledger_dir.mkdir(parents=True, exist_ok=True)
+        # If a prior SIGKILL left a torn trailing line without '\n', terminate it
+        # first so the newly appended record is never glued onto corrupt bytes.
+        needs_newline = False
+        if self.events_path.is_file() and self.events_path.stat().st_size > 0:
+            with open(self.events_path, "rb") as check_fh:
+                check_fh.seek(-1, os.SEEK_END)
+                needs_newline = check_fh.read(1) != b"\n"
         with open(self.events_path, "a", encoding="utf-8") as handle:
+            if needs_newline:
+                handle.write("\n")
             handle.write(canonical_json(row) + "\n")
             handle.flush()
             os.fsync(handle.fileno())

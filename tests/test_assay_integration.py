@@ -1,4 +1,4 @@
-"""Integration tests verifying Foreman scripts directly use the separated engine package."""
+"""Integration tests verifying Foreman scripts directly use the separated Assay package."""
 from __future__ import annotations
 
 import json
@@ -8,12 +8,12 @@ import unittest
 from helpers import TempHome, run
 
 import bundle
-import engine
+import assay
 import memory
 import session
 
 
-class ForemanEngineIntegrationTests(unittest.TestCase):
+class ForemanAssayIntegrationTests(unittest.TestCase):
     def setUp(self):
         self.home = TempHome()
         self.addCleanup(self.home.close)
@@ -29,7 +29,7 @@ class ForemanEngineIntegrationTests(unittest.TestCase):
         )
         self.assertEqual(r.returncode, 2)
         self.assertIn("failed closed", r.stderr)
-        records = engine.EvidenceStore(ev_dir).load_records("t-42")
+        records = assay.EvidenceStore(ev_dir).load_records("t-42")
         self.assertEqual(len(records), 1)
         self.assertEqual(records[0]["event"], "blocked_guard")
 
@@ -40,7 +40,7 @@ class ForemanEngineIntegrationTests(unittest.TestCase):
             env={"AF_NEVER_RUN": json.dumps([r"rm\s+-rf"]), "AF_EVIDENCE_DIR": ev_dir, "AF_TASK_ID": "t-43"},
         )
         self.assertEqual(r2.returncode, 2)
-        recs43 = engine.EvidenceStore(ev_dir).load_records("t-43")
+        recs43 = assay.EvidenceStore(ev_dir).load_records("t-43")
         self.assertEqual(len(recs43), 1)
         self.assertEqual(recs43[0]["pattern"], r"rm\s+-rf")
 
@@ -55,8 +55,8 @@ class ForemanEngineIntegrationTests(unittest.TestCase):
         self.assertEqual(len(compiled["mandatory_ids"]), 12)
         self.assertEqual(compiled["omitted_mandatory"], [])
 
-        # Tight budget with strict=True fails closed via engine.ContextCompileError (F12).
-        with self.assertRaises(engine.ContextCompileError):
+        # Tight budget with strict=True fails closed via assay.ContextCompileError (F12).
+        with self.assertRaises(assay.ContextCompileError):
             memory.compile_context(self.repo, action="review", subjects=["gate"], budget=120, strict=True)
 
     def test_session_usage_deduplicates_and_handoff_keeps_stable_prefix(self):
@@ -92,43 +92,43 @@ class ForemanEngineIntegrationTests(unittest.TestCase):
         self.assertLess(h["text"].index("## Pinned rules"), h["text"].index("## Session metadata"))
         self.assertIn("[m:pin-1]", h["text"])
 
-    def test_bundle_includes_separated_engine_package(self):
+    def test_bundle_includes_separated_assay_package(self):
         self.home.write("state/agent-foreman/projects/o-r/project.json", {
             "repo": "o/r", "machines": {"local": "/src/r"},
         })
         _, files, _, _ = bundle.build("o/r", [])
         for rel in (
-            "scripts/engine/__init__.py",
-            "scripts/engine/VERSION",
-            "scripts/engine/policy.py",
-            "scripts/engine/ledger.py",
-            "scripts/engine/state.py",
-            "scripts/engine/evidence.py",
-            "scripts/engine/context.py",
-            "scripts/engine/handoff.py",
-            "scripts/engine/harness.py",
-            "scripts/engine/outer.py",
-            "scripts/engine/cli.py",
-            "scripts/engine/verify.py",
+            "scripts/assay/__init__.py",
+            "scripts/assay/VERSION",
+            "scripts/assay/policy.py",
+            "scripts/assay/ledger.py",
+            "scripts/assay/state.py",
+            "scripts/assay/evidence.py",
+            "scripts/assay/context.py",
+            "scripts/assay/handoff.py",
+            "scripts/assay/harness.py",
+            "scripts/assay/outer.py",
+            "scripts/assay/cli.py",
+            "scripts/assay/verify.py",
         ):
-            self.assertIn(rel, files, f"missing bundled engine file: {rel}")
+            self.assertIn(rel, files, f"missing bundled assay file: {rel}")
 
-    def test_live_verify_cli_passes_all_seven_probes(self):
+    def test_live_verify_cli_passes_all_probes(self):
         import subprocess, sys
         from helpers import ROOT
-        cli = os.path.join(ROOT, "plugins", "agent-foreman", "scripts", "engine", "cli.py")
+        cli = os.path.join(ROOT, "plugins", "agent-foreman", "scripts", "assay", "cli.py")
         r = subprocess.run([sys.executable, cli, "verify", "--json"], capture_output=True, text=True, check=True)
         report = json.loads(r.stdout)
         self.assertTrue(report["ok"], report)
-        self.assertEqual(report["passed"], 7)
-        self.assertEqual(report["total"], 7)
+        self.assertGreaterEqual(report["passed"], 7)
+        self.assertEqual(report["passed"], report["total"])
 
     def test_gate_failure_classification_and_retro_unknown_escape_contract(self):
         # Verify gate failure classifier maps pending_ci -> RETRY_BACKOFF and weakened_test -> WAITING_HUMAN (F8).
-        ci_fail = engine.classify_gate_failure("pending_ci", retry_count=1)
+        ci_fail = assay.classify_gate_failure("pending_ci", retry_count=1)
         self.assertEqual(ci_fail["action"], "RETRY_BACKOFF")
         self.assertTrue(ci_fail["retryable"])
-        wt_fail = engine.classify_gate_failure("weakened_test")
+        wt_fail = assay.classify_gate_failure("weakened_test")
         self.assertEqual(wt_fail["action"], "WAITING_HUMAN")
         self.assertFalse(wt_fail["retryable"])
 

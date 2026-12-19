@@ -1622,7 +1622,7 @@ def main(argv):
         pr = fetch(gate["repo"], gate["pr"], comments)
     report = evaluate(pr, gate, cwd, skip, task_dir, args.before_ready, args.before_qa)
     # Distinguish diagnostic gate modes from publication-authorizing FINAL gates (F3, F8).
-    from engine.evidence import classify_gate_failure
+    from assay.evidence import classify_gate_failure
 
     if args.before_qa:
         run_phase = "BEFORE_QA"

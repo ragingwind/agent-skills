@@ -44,8 +44,8 @@ jobs:
               json.loads(pathlib.Path(rel).read_text(encoding="utf-8"))
           PY
 
-      - name: Run live Dual-Loop Engine verification probes
-        run: python3 plugins/agent-foreman/scripts/engine/cli.py verify
+      - name: Run live Assay verification probes
+        run: python3 plugins/agent-foreman/scripts/assay/cli.py verify
 
   unit:
     runs-on: ubuntu-latest

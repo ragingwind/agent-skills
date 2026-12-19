@@ -36,6 +36,21 @@ def _parse_iso(ts: str) -> datetime:
     return datetime.fromisoformat(ts.replace("Z", "+00:00"))
 
 
+def _append_jsonl_safe(path: Path, row: dict[str, Any]) -> None:
+    """Append one canonical JSON line, terminating any prior SIGKILL-torn trailing line first."""
+    needs_newline = False
+    if path.is_file() and path.stat().st_size > 0:
+        with open(path, "rb") as check_fh:
+            check_fh.seek(-1, os.SEEK_END)
+            needs_newline = check_fh.read(1) != b"\n"
+    with open(path, "a", encoding="utf-8") as handle:
+        if needs_newline:
+            handle.write("\n")
+        handle.write(canonical_json(row) + "\n")
+        handle.flush()
+        os.fsync(handle.fileno())
+
+
 def _digest_record(payload: dict[str, Any]) -> str:
     body = {k: v for k, v in payload.items() if k != "record_digest"}
     return "evd-" + hashlib.sha256(canonical_json(body).encode("utf-8")).hexdigest()[:16]
@@ -123,11 +138,7 @@ class EvidenceStore:
         rec["record_digest"] = _digest_record(rec)
         with file_lock(self.lock_path):
             self.ensure_isolated_dir(task_id)
-            path = self._records_path(task_id)
-            with open(path, "a", encoding="utf-8") as handle:
-                handle.write(canonical_json(rec) + "\n")
-                handle.flush()
-                os.fsync(handle.fileno())
+            _append_jsonl_safe(self._records_path(task_id), rec)
         return rec
 
     def record_guard_block(
@@ -155,11 +166,7 @@ class EvidenceStore:
         rec["record_digest"] = _digest_record(rec)
         with file_lock(self.lock_path):
             self.ensure_isolated_dir(task_id)
-            path = self._records_path(task_id)
-            with open(path, "a", encoding="utf-8") as handle:
-                handle.write(canonical_json(rec) + "\n")
-                handle.flush()
-                os.fsync(handle.fileno())
+            _append_jsonl_safe(self._records_path(task_id), rec)
         return rec
 
     def load_records(self, task_id: str) -> list[dict[str, Any]]:
@@ -238,10 +245,7 @@ class ApprovalStore:
         rec["approval_id"] = self._binding_digest(rec)
         with file_lock(self.lock_path):
             self.approvals_dir.mkdir(parents=True, exist_ok=True)
-            with open(self._path(task_id), "a", encoding="utf-8") as handle:
-                handle.write(canonical_json(rec) + "\n")
-                handle.flush()
-                os.fsync(handle.fileno())
+            _append_jsonl_safe(self._path(task_id), rec)
         return rec
 
     def verify(

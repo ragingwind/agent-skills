@@ -490,7 +490,7 @@ def compile_context(repo, event="startup", task=None, task_dir=None, action=None
     structured matches, active task/scope entries, and query matches (F12).
     Verifies post-assembly inclusion of every required entry and raises
     ContextCompileError when `strict=True` and any mandatory rule is omitted."""
-    from engine.context import ContextCompileError
+    from assay.context import ContextCompileError
 
     if event in ("compact", "rotate") and session_id:
         reset_session(repo, session_id)

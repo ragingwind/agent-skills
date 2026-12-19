@@ -357,7 +357,7 @@ def _extract_turn_usage(transcript, harness, cursor):
 
 def telemetry_capability(harness):
     """Return the declared usage telemetry capability mode for `harness` (F15, F33)."""
-    from engine.harness import harness_capabilities
+    from assay.harness import harness_capabilities
     try:
         return harness_capabilities(harness)["usage_telemetry"]
     except ValueError:
@@ -368,8 +368,8 @@ def record_turn_usage(name, session, transcript, harness, at):
     """Append one turn's token usage and last-call context size to the project's
     turn-usage.jsonl, persisting the event BEFORE advancing the byte cursor with
     stable event_id deduplication (F27)."""
-    from engine.ledger import stable_event_id
-    from engine.policy import file_lock
+    from assay.ledger import stable_event_id
+    from assay.policy import file_lock
 
     if not (REPO.fullmatch(name) and session and isinstance(transcript, str) and os.path.isfile(transcript)):
         return None

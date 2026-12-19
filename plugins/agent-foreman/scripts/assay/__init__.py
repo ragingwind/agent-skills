@@ -1,13 +1,13 @@
-"""Separated, independently versioned Dual-Loop Orchestration & Policy Engine.
+"""Assay: separated, independently versioned verification & control core for Agent Foreman.
 
 Pure Python 3.11+ standard library package consumed by `agent-foreman` scripts
-and independently testable/updatable via deterministic unit and fault-injection suites.
+and independently testable/updatable via unit, E2E, SIGKILL chaos, and live probes.
 """
 from __future__ import annotations
 
 from pathlib import Path
 
-ENGINE_VERSION = (Path(__file__).resolve().parent / "VERSION").read_text(encoding="utf-8").strip()
+ASSAY_VERSION = (Path(__file__).resolve().parent / "VERSION").read_text(encoding="utf-8").strip()
 
 from .context import CompiledContext, ContextCompileError, build_derived_nav, compile_context_packet, select_mandatory_rules
 from .evidence import (
@@ -70,7 +70,7 @@ from .state import (
 from .verify import format_report, run_verification
 
 __all__ = [
-    "ENGINE_VERSION",
+    "ASSAY_VERSION",
     "PolicyError",
     "PolicySnapshot",
     "PolicyStore",

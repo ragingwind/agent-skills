@@ -22,8 +22,8 @@ import sys
 
 from adapters.base import NEVER_MERGE
 from adapters.codex import EDIT_TOOLS, record_session
-from engine.evidence import EvidenceStore
-from engine.harness import evaluate_guard_call, validate_never_run_patterns
+from assay.evidence import EvidenceStore
+from assay.harness import evaluate_guard_call, validate_never_run_patterns
 
 MERGE = re.compile(r"\b" + r"\s+".join(map(re.escape, NEVER_MERGE.split())) + r"\b")
 SHELL_TOOLS = {"Bash", "shell", "exec_command", "local_shell", "shell_command", "container.exec", "exec"}

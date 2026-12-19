@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Standalone CLI for the separated Dual-Loop Orchestration & Policy Engine.
+"""Standalone CLI for Assay — independent verification & control core for Agent Foreman.
 
 Examples:
-  python3 plugins/agent-foreman/scripts/engine/cli.py version
-  python3 plugins/agent-foreman/scripts/engine/cli.py policy init --store /path/to/store
-  python3 plugins/agent-foreman/scripts/engine/cli.py policy validate policy.json
-  python3 plugins/agent-foreman/scripts/engine/cli.py harness matrix
-  python3 plugins/agent-foreman/scripts/engine/cli.py ledger summary --store /path/to/store
+  python3 plugins/agent-foreman/scripts/assay/cli.py version
+  python3 plugins/agent-foreman/scripts/assay/cli.py verify
+  python3 plugins/agent-foreman/scripts/assay/cli.py policy init --store /path/to/store
+  python3 plugins/agent-foreman/scripts/assay/cli.py policy validate policy.json
+  python3 plugins/agent-foreman/scripts/assay/cli.py harness matrix
+  python3 plugins/agent-foreman/scripts/assay/cli.py ledger summary --store /path/to/store
 """
 from __future__ import annotations
 
@@ -18,12 +19,12 @@ import sys
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from engine import ENGINE_VERSION
-from engine.harness import capability_matrix, check_workflow_requirements
-from engine.ledger import EpisodeLedger
-from engine.outer import deterministic_compatibility_check, summarize_uncensored_friction
-from engine.policy import PolicySnapshot, PolicyStore, default_policy_data, validate_policy
-from engine.verify import format_report, run_verification
+from assay import ASSAY_VERSION
+from assay.harness import capability_matrix, check_workflow_requirements
+from assay.ledger import EpisodeLedger
+from assay.outer import deterministic_compatibility_check, summarize_uncensored_friction
+from assay.policy import PolicySnapshot, PolicyStore, default_policy_data, validate_policy
+from assay.verify import format_report, run_verification
 
 
 def _print_json(data: object) -> None:
@@ -31,16 +32,21 @@ def _print_json(data: object) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="foreman-engine", description=__doc__)
+    parser = argparse.ArgumentParser(prog="assay", description=__doc__)
     sub = parser.add_subparsers(dest="cmd", required=True)
 
-    sub.add_parser("version", help="Print engine semantic version")
+    sub.add_parser("version", help="Print Assay semantic version")
 
-    p_ver = sub.add_parser("verify", help="Run 7 live end-to-end & adversarial verification probes")
+    p_ver = sub.add_parser("verify", help="Run live end-to-end, SIGKILL, and adversarial verification probes")
     p_ver.add_argument("--json", action="store_true", help="Emit machine-readable JSON report")
-    p_ver.add_argument("--store", help="Optional real engine store to audit read-only")
+    p_ver.add_argument("--store", help="Optional real Assay store to audit read-only")
     p_ver.add_argument("--policy", help="Optional real policy JSON file to validate read-only")
     p_ver.add_argument("--harness", choices=("claude", "codex", "antigravity"), help="Optional harness to inspect")
+    p_ver.add_argument(
+        "--live-harness",
+        choices=("claude", "codex", "antigravity"),
+        help="Opt-in Layer 4 live smoke check against an installed harness CLI binary",
+    )
 
     p_pol = sub.add_parser("policy", help="Inspect, initialize, validate, diff, suspend, or rollback policies")
     pol_sub = p_pol.add_subparsers(dest="policy_cmd", required=True)
@@ -83,11 +89,16 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     if args.cmd == "version":
-        _print_json({"engine_version": ENGINE_VERSION})
+        _print_json({"assay_version": ASSAY_VERSION})
         return 0
 
     if args.cmd == "verify":
-        report = run_verification(store_path=args.store, policy_path=args.policy, harness=args.harness)
+        report = run_verification(
+            store_path=args.store,
+            policy_path=args.policy,
+            harness=args.harness,
+            live_harness=args.live_harness,
+        )
         if args.json:
             _print_json(report)
         else:

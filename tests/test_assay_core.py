@@ -1,4 +1,4 @@
-"""Unit and contract tests for the separated Dual-Loop Engine core modules."""
+"""Unit and contract tests for Assay core modules."""
 from __future__ import annotations
 
 from datetime import date
@@ -10,41 +10,41 @@ import unittest
 
 from helpers import ROOT, TempHome
 
-ENGINE_CLI = os.path.join(ROOT, "plugins", "agent-foreman", "scripts", "engine", "cli.py")
+ASSAY_CLI = os.path.join(ROOT, "plugins", "agent-foreman", "scripts", "assay", "cli.py")
 
-import engine
+import assay
 
 
 class PolicySnapshotTests(unittest.TestCase):
     def setUp(self):
         self.home = TempHome()
         self.addCleanup(self.home.close)
-        self.store = engine.PolicyStore(os.path.join(self.home.root, "engine"))
+        self.store = assay.PolicyStore(os.path.join(self.home.root, "engine"))
 
     def test_atomic_validation_rejects_bad_regex_and_oversized_mandatory(self):
-        bad_regex = engine.default_policy_data()
+        bad_regex = assay.default_policy_data()
         bad_regex["guards"]["never_run"] = ["[unterminated"]
-        errs = engine.validate_policy(bad_regex)
+        errs = assay.validate_policy(bad_regex)
         self.assertTrue(any("invalid regex" in e for e in errs))
 
-        oversized = engine.default_policy_data()
+        oversized = assay.default_policy_data()
         oversized["budgets"]["max_context_bytes"] = 200
         oversized["budgets"]["headroom_bytes"] = 100
         oversized["context_rules"] = [
             {"id": "r-big", "title": "Huge", "body": "x" * 300, "pinned": True, "status": "active"}
         ]
-        errs2 = engine.validate_policy(oversized)
+        errs2 = assay.validate_policy(oversized)
         self.assertTrue(any("exceed usable context budget" in e for e in errs2))
 
     def test_activate_suspend_and_rollback(self):
-        p1 = engine.PolicySnapshot.create(engine.default_policy_data("1.0.0"))
+        p1 = assay.PolicySnapshot.create(assay.default_policy_data("1.0.0"))
         self.store.activate(p1, actor="alice", reason="initial", require_approval_for_update=False)
         self.assertEqual(self.store.active().digest, p1.digest)
 
-        p2_data = engine.default_policy_data("1.1.0")
+        p2_data = assay.default_policy_data("1.1.0")
         p2_data["guards"]["required_checks"] = ["unit", "lint"]
-        p2 = engine.PolicySnapshot.create(p2_data)
-        with self.assertRaises(engine.PolicyError):
+        p2 = assay.PolicySnapshot.create(p2_data)
+        with self.assertRaises(assay.PolicyError):
             self.store.activate(p2, actor="alice")  # missing approval_id
         self.store.activate(p2, approval_id="apr-123", actor="alice", reason="add lint")
         self.assertEqual(self.store.active().digest, p2.digest)
@@ -61,11 +61,11 @@ class PolicySnapshotTests(unittest.TestCase):
         self.assertTrue(self.store.is_admission_allowed()[0])
 
     def test_rule_expiration_is_policy_tier(self):
-        d1 = engine.default_policy_data("1.0.0")
+        d1 = assay.default_policy_data("1.0.0")
         d1["context_rules"] = [{"id": "r1", "title": "No prod drop", "body": "Never drop", "pinned": True, "status": "active"}]
-        d2 = engine.default_policy_data("1.0.1")
+        d2 = assay.default_policy_data("1.0.1")
         d2["context_rules"] = [{"id": "r1", "title": "No prod drop", "body": "Never drop", "pinned": True, "status": "expired"}]
-        diff = engine.classify_policy_change(engine.PolicySnapshot.create(d1), engine.PolicySnapshot.create(d2))
+        diff = assay.classify_policy_change(assay.PolicySnapshot.create(d1), assay.PolicySnapshot.create(d2))
         self.assertEqual(diff["tier"], "policy")
         self.assertTrue(diff["requires_human_approval"])
         self.assertEqual(diff["removed_mandatory_rules"], ["r1"])
@@ -75,7 +75,7 @@ class StateMachineAndBudgetsTests(unittest.TestCase):
     def setUp(self):
         self.home = TempHome()
         self.addCleanup(self.home.close)
-        self.store = engine.TaskStateStore(os.path.join(self.home.root, "engine"))
+        self.store = assay.TaskStateStore(os.path.join(self.home.root, "engine"))
 
     def test_durable_states_and_finite_budgets(self):
         self.store.admit("t-1", episode_id="ep-1", policy_digest="policy@abc", owner_id="orch-1", risk="mid",
@@ -87,12 +87,12 @@ class StateMachineAndBudgetsTests(unittest.TestCase):
         self.store.transition("t-1", "VERIFYING", owner_generation=1, attempt_id=2, charge_budget="review_round")
 
         # Stale attempt rejected (F5).
-        with self.assertRaises(engine.StaleAttemptError):
+        with self.assertRaises(assay.StaleAttemptError):
             self.store.transition("t-1", "RUNNING", owner_generation=1, attempt_id=1)
 
         # Round 3 blocked until explicit +1 approval (F6).
         self.store.transition("t-1", "RUNNING", owner_generation=1, attempt_id=2, charge_budget="product_revision")
-        with self.assertRaises(engine.BudgetExhaustedError):
+        with self.assertRaises(assay.BudgetExhaustedError):
             self.store.transition("t-1", "VERIFYING", owner_generation=1, charge_budget="review_round")
 
         self.store.grant_extra_review_round("t-1", owner_generation=1, approval_id="apr-r3")
@@ -101,19 +101,19 @@ class StateMachineAndBudgetsTests(unittest.TestCase):
         # Scenario mismatch retries also consume finite verification_attempts budget (F6).
         self.store.transition("t-1", "VERIFYING", owner_generation=1, charge_budget="verification_attempt")
         self.store.transition("t-1", "VERIFYING", owner_generation=1, charge_budget="verification_attempt")
-        with self.assertRaises(engine.BudgetExhaustedError):
+        with self.assertRaises(assay.BudgetExhaustedError):
             self.store.transition("t-1", "VERIFYING", owner_generation=1, charge_budget="verification_attempt")
 
     def test_split_guard_and_reclassification_and_stall(self):
         # Indivisible change escalates instead of infinite loop (F11).
-        bad = engine.validate_split(
+        bad = assay.validate_split(
             parent_lines=500, child_estimates=[500, 100], parent_risk="high",
             current_depth=0, max_depth=2, max_children=4, parent_acceptance_criteria=["ac-1"],
         )
         self.assertFalse(bad["allowed"])
         self.assertEqual(bad["escalate_state"], "WAITING_HUMAN")
 
-        ok = engine.validate_split(
+        ok = assay.validate_split(
             parent_lines=500, child_estimates=[200, 220], parent_risk="high",
             current_depth=0, max_depth=2, max_children=4, parent_acceptance_criteria=["ac-1"],
         )
@@ -122,14 +122,14 @@ class StateMachineAndBudgetsTests(unittest.TestCase):
 
         # Actual diff cannot downgrade below parent risk (F11).
         self.assertEqual(
-            engine.reclassify_actual_diff(
+            assay.reclassify_actual_diff(
                 declared_risk="low", parent_risk="high", actual_lines=20, max_lines_for_risk={"low": 250, "mid": 400}
             ),
             "high",
         )
 
         # Slow external test never triggers orchestrator rotation (F28).
-        stall = engine.classify_stall(
+        stall = assay.classify_stall(
             orchestrator_healthy=True, worker_active=False, heartbeat_missing=False,
             step_deadline_expired=False, waiting_external_dependency=True,
         )
@@ -142,9 +142,9 @@ class EvidenceApprovalAndPublicationTests(unittest.TestCase):
         self.home = TempHome()
         self.addCleanup(self.home.close)
         self.root = os.path.join(self.home.root, "engine")
-        self.ev = engine.EvidenceStore(self.root)
-        self.approvals = engine.ApprovalStore(self.root)
-        self.findings = engine.FindingTracker(self.root)
+        self.ev = assay.EvidenceStore(self.root)
+        self.approvals = assay.ApprovalStore(self.root)
+        self.findings = assay.FindingTracker(self.root)
 
     def test_authenticated_approval_invalidates_on_any_input_change(self):
         apr = self.approvals.record(
@@ -162,7 +162,7 @@ class EvidenceApprovalAndPublicationTests(unittest.TestCase):
         )
 
     def test_can_publish_rejects_diagnostic_missing_checks_and_same_identity(self):
-        indep = engine.default_policy_data()["independence_by_risk"]
+        indep = assay.default_policy_data()["independence_by_risk"]
         diag = self.ev.record_verifier_result(
             task_id="t-1", attempt_id=1, head_sha="h1", tree_digest="tr1",
             verifier_id="v1", verifier_identity="reviewer-1", lead_identity="lead-1",
@@ -170,7 +170,7 @@ class EvidenceApprovalAndPublicationTests(unittest.TestCase):
             phase="BEFORE_QA", verdict="pass", checks={"unit": "passed"},
         )
         self.assertFalse(
-            engine.can_publish(
+            assay.can_publish(
                 [diag], expected_gate_digest="g1", required_checks=["unit"], current_head_sha="h1",
                 expected_tree_digest="tr1", policy_digest="policy@1", risk="low", independence_policy=indep,
             ).allowed
@@ -189,7 +189,7 @@ class EvidenceApprovalAndPublicationTests(unittest.TestCase):
             role="qa", policy_digest="policy@1", gate_digest="g1",
             phase="FINAL", verdict="pass", checks={"unit": "passed"},
         )
-        dec_same = engine.can_publish(
+        dec_same = assay.can_publish(
             [same_id, qa_ok], expected_gate_digest="g1", required_checks=["unit"], current_head_sha="h1",
             expected_tree_digest="tr1", policy_digest="policy@1", risk="mid", independence_policy=indep,
         )
@@ -202,7 +202,7 @@ class EvidenceApprovalAndPublicationTests(unittest.TestCase):
             role="pair", policy_digest="policy@1", gate_digest="g1",
             phase="FINAL", verdict="pass", checks={"unit": "passed", "lint": "passed"},
         )
-        dec_ok = engine.can_publish(
+        dec_ok = assay.can_publish(
             [pair_ok, qa_ok], expected_gate_digest="g1", required_checks=["unit", "lint"], current_head_sha="h1",
             expected_tree_digest="tr1", policy_digest="policy@1", risk="mid", independence_policy=indep,
         )
@@ -212,7 +212,7 @@ class EvidenceApprovalAndPublicationTests(unittest.TestCase):
         f1 = self.findings.register("t-1", role="pair", head_sha="h1", summary="null deref")
         uid = f1["finding_uid"]
         # Missing disposition rejected (F7).
-        with self.assertRaises(engine.EvidenceError):
+        with self.assertRaises(assay.EvidenceError):
             self.findings.apply_review_round("t-1", role="redteam", head_sha="h2", dispositions={})
         r2 = self.findings.apply_review_round("t-1", role="redteam", head_sha="h2",
                                               dispositions={uid: {"disposition": "retained"}})
@@ -222,7 +222,7 @@ class EvidenceApprovalAndPublicationTests(unittest.TestCase):
         self.assertEqual(r3["escalate_to_human"], [uid])
 
         # Base change requires integration checks and conservative QA rerun (F9).
-        reb = engine.evaluate_rebase_reuse(patch_id_same=True, base_changed=True, dependency_impact_unknown=True)
+        reb = assay.evaluate_rebase_reuse(patch_id_same=True, base_changed=True, dependency_impact_unknown=True)
         self.assertTrue(reb["reuse_narrow_review"])
         self.assertTrue(reb["require_integration_checks"])
         self.assertTrue(reb["require_qa_rerun"])
@@ -231,9 +231,9 @@ class EvidenceApprovalAndPublicationTests(unittest.TestCase):
 class OuterLoopStatisticsTests(unittest.TestCase):
     def test_simpsons_paradox_detection_and_zero_escape_upper_bound(self):
         # Exact F18 math: 0/10 -> ~25.9%, 0/5 -> ~45.1%
-        self.assertAlmostEqual(engine.zero_escape_upper_bound(10), 0.258865, places=4)
-        self.assertAlmostEqual(engine.zero_escape_upper_bound(5), 0.450719, places=4)
-        elig = engine.check_statistical_eligibility(settled_n=10, confirmed_escapes=0)
+        self.assertAlmostEqual(assay.zero_escape_upper_bound(10), 0.258865, places=4)
+        self.assertAlmostEqual(assay.zero_escape_upper_bound(5), 0.450719, places=4)
+        elig = assay.check_statistical_eligibility(settled_n=10, confirmed_escapes=0)
         self.assertEqual(elig["status"], "INSUFFICIENT_DATA")
 
         # Reproduce Codex F19 Simpson's paradox table exactly:
@@ -253,25 +253,25 @@ class OuterLoopStatisticsTests(unittest.TestCase):
                     "outcome": outcome,
                     "pre_attributes": {"difficulty": diff, "risk": "low", "kind": "bug", "repo": "o/r", "harness": "codex", "effort": effort},
                 }
-        rep = engine.stratified_cohort_report(tasks, compare_field="effort", variant_a="low", variant_b="high")
+        rep = assay.stratified_cohort_report(tasks, compare_field="effort", variant_a="low", variant_b="high")
         self.assertTrue(rep["simpson_reversal_detected"])
         self.assertGreater(rep["aggregate_unadjusted"]["delta_a_minus_b"], 0.0)
         self.assertLess(rep["stratified_weighted"]["delta_a_minus_b"], 0.0)
         self.assertFalse(rep["auto_optimization_permitted"])
 
     def test_offline_replay_reports_unknown_escapes_and_goodhart_blocker(self):
-        p1 = engine.PolicySnapshot.create(engine.default_policy_data("1.0.0"))
-        d2 = engine.default_policy_data("1.1.0")
+        p1 = assay.PolicySnapshot.create(assay.default_policy_data("1.0.0"))
+        d2 = assay.default_policy_data("1.1.0")
         d2["guards"]["required_checks"] = ["smoke"]  # drops `unit`!
-        p2 = engine.PolicySnapshot.create(d2)
-        compat = engine.deterministic_compatibility_check(
+        p2 = assay.PolicySnapshot.create(d2)
+        compat = assay.deterministic_compatibility_check(
             p1, p2, seeded_incident_fixtures=[{"id": "fx-1", "requires_check": "unit"}],
         )
         self.assertEqual(compat["candidate_escape_outcome"], "UNKNOWN")
         self.assertTrue(compat["requires_prospective_evaluation"])
         self.assertFalse(compat["deterministic_checks_passed"])
 
-        health = engine.check_observability_health(
+        health = assay.check_observability_health(
             reconciliation_report={"unobservable_ratio": 0.25},
             seeded_regression_detection_rate=1.0,
             required_check_coverage=1.0,
@@ -279,7 +279,7 @@ class OuterLoopStatisticsTests(unittest.TestCase):
         self.assertTrue(health["promotion_blocked"])
 
     def test_derived_nav_never_mutates_source_rules_and_cli_runs(self):
-        nav = engine.build_derived_nav(
+        nav = assay.build_derived_nav(
             [{"date": "2026-12-19", "summary": "recent"}, {"date": "2026-11-01", "summary": "old"}],
             today=date(2026, 12, 19), retain_days=7,
         )
@@ -287,9 +287,9 @@ class OuterLoopStatisticsTests(unittest.TestCase):
         self.assertEqual(nav["pruned_display_count"], 1)
         self.assertFalse(nav["mutated_source_rules"])
 
-        r = subprocess.run([sys.executable, ENGINE_CLI, "version"], capture_output=True, text=True, check=True)
-        self.assertEqual(json.loads(r.stdout)["engine_version"], engine.ENGINE_VERSION)
-        r2 = subprocess.run([sys.executable, ENGINE_CLI, "harness", "matrix"], capture_output=True, text=True, check=True)
+        r = subprocess.run([sys.executable, ASSAY_CLI, "version"], capture_output=True, text=True, check=True)
+        self.assertEqual(json.loads(r.stdout)["assay_version"], assay.ASSAY_VERSION)
+        r2 = subprocess.run([sys.executable, ASSAY_CLI, "harness", "matrix"], capture_output=True, text=True, check=True)
         self.assertEqual(json.loads(r2.stdout)["antigravity"]["usage_telemetry"], "UNAVAILABLE")
 
 
