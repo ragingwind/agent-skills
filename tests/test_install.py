@@ -55,7 +55,7 @@ class TestInstall(unittest.TestCase):
         bashrc, zshrc = self.home / ".bashrc", self.home / ".zshrc"
         bashrc.write_text("# Bash settings\n")
         zshrc.write_text("# Zsh settings\n")
-        launcher = self.bin / "codex-foreman"
+        launcher = self.bin / "foreman-codex"
         with patch.object(installer.shutil, "which", return_value="codex"):
             self.run_installer("--harness", "codex")
             original = launcher.read_bytes()
@@ -64,7 +64,7 @@ class TestInstall(unittest.TestCase):
         self.assertEqual(launcher.read_bytes(), original)
         self.assertEqual(bashrc.read_text(), "# Bash settings\n")
         self.assertEqual(zshrc.read_text(), "# Zsh settings\n")
-        self.assertFalse((self.bin / "claude-foreman").exists())
+        self.assertFalse((self.bin / "foreman-claude").exists())
         self.assertTrue((self.skill / "SKILL.md").is_file())
         for name in ("agent-foreman", "setup", "config-report", "assign-tester", "retro", "error-report", "assay"):
             self.assertTrue((self.skill / "skills" / name / "SKILL.md").is_file(), name)
@@ -72,8 +72,8 @@ class TestInstall(unittest.TestCase):
         self.assertFalse((self.skill / ".claude-plugin").exists())
         self.assertFalse((self.skill / "antigravity").exists())
         arguments = ["-C", str(self.home / "project with spaces"), "--model", "example-model"]
-        self.check_command("codex-foreman", "codex", arguments, ["--yolo", "$agent-foreman", *arguments])
-        self.check_command("codex-foreman-auto", "codex", arguments, ["--approve-for-me", "$agent-foreman", *arguments])
+        self.check_command("foreman-codex", "codex", arguments, ["--yolo", "$agent-foreman", *arguments])
+        self.check_command("foreman-codex-auto", "codex", arguments, ["--approve-for-me", "$agent-foreman", *arguments])
 
     def test_interactive_selection_installs_both_modes_for_each_harness(self):
         with patch("builtins.input", return_value="1,2"), \
@@ -85,15 +85,15 @@ class TestInstall(unittest.TestCase):
             ["claude", "plugin", "install", "agent-foreman", "--marketplace", str(ROOT), "--scope", "user"],
             check=True,
         )
-        commands = ("codex-foreman", "codex-foreman-auto", "claude-foreman", "claude-foreman-auto")
+        commands = ("foreman-codex", "foreman-codex-auto", "foreman-claude", "foreman-claude-auto")
         self.assertEqual({line for line in output.splitlines() if line.startswith(f"  {self.bin}/")},
                          {f"  {self.bin / name}" for name in commands})
         self.assertFalse((self.home / ".bashrc").exists())
         self.assertFalse((self.home / ".zshrc").exists())
         arguments = ["--model", "sonnet"]
-        self.check_command("claude-foreman", "claude", arguments,
+        self.check_command("foreman-claude", "claude", arguments,
                            ["--dangerously-skip-permissions", "--agent", "agent-foreman", *arguments])
-        self.check_command("claude-foreman-auto", "claude", arguments,
+        self.check_command("foreman-claude-auto", "claude", arguments,
                            ["--permission-mode", "auto", "--agent", "agent-foreman", *arguments])
 
     def test_claude_uses_configured_marketplace_without_replacing_it(self):
@@ -106,7 +106,7 @@ class TestInstall(unittest.TestCase):
             check=True,
         )
         self.assertFalse(self.skill.exists())
-        self.assertFalse((self.bin / "codex-foreman").exists())
+        self.assertFalse((self.bin / "foreman-codex").exists())
 
     def test_antigravity_installs_plugin_and_launcher(self):
         staged = None
@@ -140,12 +140,12 @@ class TestInstall(unittest.TestCase):
         self.assertEqual(cli.call_count, 2)
         self.assertFalse(staged.parent.exists())
         self.assertFalse(self.skill.exists())
-        self.assertEqual(sorted(path.name for path in self.bin.glob("[a-z]*-foreman*")),
-                         ["antigravity-foreman", "antigravity-foreman-auto"])
+        self.assertEqual(sorted(path.name for path in self.bin.glob("foreman-*")),
+                         ["foreman-antigravity", "foreman-antigravity-auto"])
         arguments = ["--model", "example-model", "Read these instructions"]
-        self.check_command("antigravity-foreman", "agy", arguments,
+        self.check_command("foreman-antigravity", "agy", arguments,
                            ["--dangerously-skip-permissions", "--agent", "agent-foreman", *arguments])
-        self.check_command("antigravity-foreman-auto", "agy", arguments,
+        self.check_command("foreman-antigravity-auto", "agy", arguments,
                            ["--mode", "auto", "--agent", "agent-foreman", *arguments])
 
     def test_antigravity_missing_cli_leaves_home_untouched(self):
@@ -157,7 +157,7 @@ class TestInstall(unittest.TestCase):
         self.assertEqual(list(self.home.iterdir()), [])
 
     def test_antigravity_failed_install_does_not_write_launcher(self):
-        launcher = self.bin / "antigravity-foreman"
+        launcher = self.bin / "foreman-antigravity"
         original = installer.LAUNCHER_HEADER + b"# Previously installed wrapper\n"
         for installed in (False, True):
             with self.subTest(installed=installed):
@@ -175,10 +175,10 @@ class TestInstall(unittest.TestCase):
                     self.assertEqual(launcher.read_bytes(), original)
                 else:
                     self.assertFalse(launcher.exists())
-                self.assertFalse((self.bin / "antigravity-foreman-auto").exists())
+                self.assertFalse((self.bin / "foreman-antigravity-auto").exists())
 
     def test_antigravity_preserves_unmanaged_plugin_or_launcher(self):
-        launcher = self.bin / "antigravity-foreman"
+        launcher = self.bin / "foreman-antigravity"
         self.bin.mkdir(parents=True)
         launcher.write_text("An existing command")
         with patch.object(installer.shutil, "which", return_value="agy"), \
@@ -221,8 +221,8 @@ class TestInstall(unittest.TestCase):
         self.assertIn("agent-foreman", plugin["agents"])
         for name in ("agent-foreman", "setup", "config-report", "assign-tester", "retro", "error-report", "assay"):
             self.assertIn(name, plugin["skills"])
-        self.assertTrue(os.access(self.bin / "antigravity-foreman", os.X_OK))
-        self.assertTrue(os.access(self.bin / "antigravity-foreman-auto", os.X_OK))
+        self.assertTrue(os.access(self.bin / "foreman-antigravity", os.X_OK))
+        self.assertTrue(os.access(self.bin / "foreman-antigravity-auto", os.X_OK))
 
     def test_downloaded_installer_uses_a_temporary_checkout_and_durable_marketplace(self):
         git_command = None
@@ -252,8 +252,8 @@ class TestInstall(unittest.TestCase):
             check=True,
         )
         self.assertTrue((self.skill / "scripts" / "install.py").is_file())
-        self.check_command("codex-foreman", "codex", ["-C", "/example"], ["--yolo", "$agent-foreman", "-C", "/example"])
-        self.check_command("claude-foreman", "claude", [], ["--dangerously-skip-permissions", "--agent", "agent-foreman"])
+        self.check_command("foreman-codex", "codex", ["-C", "/example"], ["--yolo", "$agent-foreman", "-C", "/example"])
+        self.check_command("foreman-claude", "claude", [], ["--dangerously-skip-permissions", "--agent", "agent-foreman"])
 
     def test_failed_bootstrap_clone_cleans_up_without_installing(self):
         clone_path = None
@@ -284,9 +284,9 @@ class TestInstall(unittest.TestCase):
 
     def test_unmanaged_command_or_skill_is_preserved(self):
         self.bin.mkdir(parents=True)
-        launcher = self.bin / "codex-foreman"
+        launcher = self.bin / "foreman-codex"
         with patch.object(installer.shutil, "which", return_value="codex"):
-            for name in ("codex-foreman", "codex-foreman-auto"):
+            for name in ("foreman-codex", "foreman-codex-auto"):
                 with self.subTest(name=name):
                     existing = self.bin / name
                     existing.write_text("Existing command")

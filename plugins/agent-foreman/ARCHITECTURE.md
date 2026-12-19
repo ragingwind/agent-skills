@@ -180,7 +180,7 @@ refuses the other one.
 - `config.py check` reports any difficulty without an eligible lead or
   checking profile.
 - **No `providers.json`** means the standard tiers above: the harness's own
-  models. `config.py providers --init` copies `providers.json.sample`, which
+  models. `config.py providers --init` copies `skills/setup/providers.json.sample`, which
   holds them, into the file to edit.
 
 ## 5. Difficulty
@@ -841,9 +841,9 @@ Codex (`$agent-foreman`).
 | `skills/error-report/SKILL.md` | Structured error report workflow (`errors.py`) |
 | `manage/*.md` | The foreman's step guides read on demand (`evidence`, `preflight`, `terminal-ops`, `watch`, `triage`, `brief`, `verification`, `merge`, `person`, `work-guide`, `work-record`) |
 | `setup/*.md` | Setup parts (`models.md`, `project.md`, `loop.md`, `other.md`) |
-| `loop.md` | The lead's guide to its loop; every bundle carries it |
+| `skills/agent-foreman/loop.md` | The lead's guide to its loop; every bundle carries it as `loop.md` |
 | `scripts/`, `terminals/`, `adapters/`, `defaults.json` | The scripts, the terminal layer, the agent kinds, the standard settings |
-| `providers.json.sample` | The standard models by provider; setup copies it to `~/.config/agent-foreman/providers.json` for the person to edit |
+| `skills/setup/providers.json.sample` | The standard models by provider; setup copies it to `~/.config/agent-foreman/providers.json` for the person to edit |
 | `agents/agent-foreman.md` | `claude --agent agent-foreman`; only with the Claude Code plugin installed |
-| `antigravity/` | Native Antigravity plugin manifest and main agent (`antigravity-foreman`) |
+| `antigravity/` | Native Antigravity plugin manifest and main agent (`foreman-antigravity`) |
 | `hooks/hooks.json` | The foreman's place across sessions (section 11); only with the plugin installed |

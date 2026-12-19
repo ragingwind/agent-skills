@@ -25,14 +25,14 @@ your `PATH`, use the full path printed by the installer.
 
 **Skip tool approvals for the Foreman session**
 
-- `codex-foreman` uses `--yolo`, which also disables the Codex sandbox.
-- `claude-foreman` and `antigravity-foreman` use `--dangerously-skip-permissions`.
+- `foreman-codex` uses `--yolo`, which also disables the Codex sandbox.
+- `foreman-claude` and `foreman-antigravity` use `--dangerously-skip-permissions`.
 
 **Use the CLI's automatic approval mode**
 
-- `codex-foreman-auto` uses `--approve-for-me` with the workspace sandbox.
-- `claude-foreman-auto` uses `--permission-mode auto`.
-- `antigravity-foreman-auto` uses `--mode auto`.
+- `foreman-codex-auto` uses `--approve-for-me` with the workspace sandbox.
+- `foreman-claude-auto` uses `--permission-mode auto`.
+- `foreman-antigravity-auto` uses `--mode auto`.
 
 Both launchers forward options to their CLI. Use `/resume` to reopen a
 conversation in Codex or Antigravity. Codex may ask you to trust a new checkout.

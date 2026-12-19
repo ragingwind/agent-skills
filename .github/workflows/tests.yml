@@ -37,8 +37,7 @@ jobs:
               "plugins/agent-foreman/hooks/hooks.json",
               "plugins/agent-foreman/i18n/en.json",
               "plugins/agent-foreman/i18n/ko.json",
-              "plugins/agent-foreman/providers.json.sample",
-              "plugins/agent-foreman/providers.codex.json.sample",
+              "plugins/agent-foreman/skills/setup/providers.json.sample",
           ]
           for rel in paths:
               json.loads(pathlib.Path(rel).read_text(encoding="utf-8"))

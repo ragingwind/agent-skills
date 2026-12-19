@@ -97,7 +97,7 @@ def contents(cfg, skill_dirs, plugins=None):
         "bundle.json": json.dumps({"agents": adapters.KINDS}).encode() + b"\n",
         "config.json": json.dumps(settings, indent=2, sort_keys=True).encode() + b"\n",
         "defaults.json": _read(os.path.join(SKILL_DIR, "defaults.json")),
-        "loop.md": _read(os.path.join(SKILL_DIR, "loop.md")),
+        "loop.md": _read(os.path.join(SKILL_DIR, "skills", "agent-foreman", "loop.md")),
     }
     for name in BUNDLED:
         files[f"scripts/{name}"] = _read(os.path.join(HERE, name))

@@ -14,7 +14,7 @@ never token values.
 The models are in one file the person edits, by provider:
 $XDG_CONFIG_HOME/agent-foreman/providers.json. When it exists, it replaces
 the standard gateways, profiles and tiers whole; `providers --init` copies
-providers.json.sample, which holds the standard's models, when it is missing.
+skills/setup/providers.json.sample (or generates the Codex draft) when it is missing.
 A provider's `agent` names the agent kind its models run (default claude). A
 provider without `base_url` is that agent's own login: Claude Code's
 (gateway kind anthropic) or Codex's (openai). One with it is
@@ -106,29 +106,27 @@ EFFORTS = ["none", "minimal", "low", "medium", "high", "max", "xhigh"]
 ROLE_STEP = {"redteam": 1, "qa": 1}  # when the settings' loop.roles do not say
 
 
+CODEX_DEFAULT_MODELS = ("gpt-6.2-sol", "gpt-6.1-sol")
+
+
 def providers_sample_path(agent=adapters.DEFAULT):
-    """The models file to start from: the standard's models, by provider."""
-    filename = "providers.codex.json.sample" if agent == "codex" else "providers.json.sample"
-    return os.path.join(SKILL_DIR, filename)
+    """The single bundled models sample file under skills/setup/."""
+    return os.path.join(SKILL_DIR, "skills", "setup", "providers.json.sample")
 
 
 def provider_sample(agent):
-    path = providers_sample_path(agent)
-    with open(path, encoding="utf-8") as sample:
-        text = sample.read()
     if agent != "codex":
-        return text
+        with open(providers_sample_path(agent), encoding="utf-8") as sample:
+            return sample.read()
+    names = []
     try:
         models = json.loads(os.environ.get("AF_FOREMAN_CODEX_MODELS", "[]"))
     except ValueError:
-        return text
-    if not isinstance(models, list):
-        return text
-    names = list(dict.fromkeys(model for model in models
-                               if isinstance(model, str) and re.fullmatch(r"[a-zA-Z0-9_.-]+", model)))
-    if len(names) < 2:
-        return text
-    lead, alternate = names[:2]
+        models = []
+    if isinstance(models, list):
+        names = list(dict.fromkeys(model for model in models
+                                   if isinstance(model, str) and re.fullmatch(r"[a-zA-Z0-9_.-]+", model)))
+    lead, alternate = names[:2] if len(names) >= 2 else CODEX_DEFAULT_MODELS
     draft = {"providers": [{"id": "openai", "agent": "codex",
                             "models": [{"id": lead}, {"id": alternate}]}],
              "tiers": {"low": [alternate, lead], "mid": [lead, alternate], "high": [lead, alternate]}}

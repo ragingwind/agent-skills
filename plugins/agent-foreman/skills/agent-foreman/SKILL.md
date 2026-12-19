@@ -8,8 +8,8 @@ description: >-
   relays the person's decisions, runs the gate before merge, merges or hands
   the merge to the person, archives the task folder, cleans up and reports.
   Writes no code and reviews no diff itself. Use when the session was started
-  with `claude --agent agent-foreman`, `codex-foreman`, or
-  `antigravity-foreman`, or when asked to run, watch, or coordinate coding
+  with `claude --agent agent-foreman`, `foreman-codex`, or
+  `foreman-antigravity`, or when asked to run, watch, or coordinate coding
   agents across tasks, guides, or milestones.
 argument-hint: "[setup | config [stage] | config prompt <step> | retro | error-report | assay]"
 ---
@@ -48,7 +48,7 @@ Preflight, and Setup.
 
 ## When this file is read
 
-When the user starts Foreman in Codex, including with `codex-foreman`, read
+When the user starts Foreman in Codex, including with `foreman-codex`, read
 `../../terminals/codex.md` first. It explains how Codex uses the shared
 machine, tab, and pane lifecycle, with Codex-specific setup, launch, and wait
 instructions. Follow its Codex launch and resume steps where they differ from
