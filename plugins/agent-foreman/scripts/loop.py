@@ -832,7 +832,7 @@ def role_run(task_loop, task_dir, step_id, agent, head, launch, preview=None, *,
         raise ValueError(f"--agent may hold letters, digits, '.', '_' and '-' only, not {agent!r}")
     candidates = role.get("profiles", [])
     if not candidates:
-        raise ValueError(f"role {r} has no eligible profile; add one with /agent-foreman:setup")
+        raise ValueError(f"role {r} has no eligible profile; add one with /agent-foreman:foreman-setup")
     base = task_loop["base"]
     diff = f"from origin/{base} to HEAD"
     skills = ", ".join(REPLACED_NOTE.sub("", s) for s in step["skills"])

@@ -64,7 +64,7 @@ class Bundle(unittest.TestCase):
             self.assertEqual(r.returncode, 0, f"{name}: {r.stderr[-300:]}")
 
     def test_tester_is_a_skill_in_qa_bundles(self):
-        skill_path = "skills/assign-tester/SKILL.md"
+        skill_path = "skills/foreman-tester/SKILL.md"
         _, files, _, _ = bundle.build("o/r", [])
         self.assertNotIn(skill_path, files)
 
@@ -73,8 +73,8 @@ class Bundle(unittest.TestCase):
             "ops": {"qa": {"default": "before-merge"}},
         })
         _, files, skills, warnings = bundle.build("o/r", [])
-        self.assertIn("foreman-kit:assign-tester", skills)
-        self.assertIn(b"name: assign-tester", files[skill_path])
+        self.assertIn("foreman-kit:foreman-tester", skills)
+        self.assertIn(b"name: foreman-tester", files[skill_path])
         self.assertNotIn("tester.md", files)
         self.assertEqual(warnings, [])
 

@@ -1,5 +1,5 @@
 ---
-name: assign-tester
+name: foreman-tester
 description: >-
   Run Tester coordination for an agent-foreman task. Load it when Foreman
   chooses pre-merge or staging QA in triage, prepares Preview QA, or follows

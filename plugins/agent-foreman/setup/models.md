@@ -28,7 +28,7 @@ and the check says what is wrong.
 python3 <skill>/scripts/config.py providers --init
 ```
 
-When the file is missing, it copies `skills/setup/providers.json.sample` from this
+When the file is missing, it copies `skills/foreman-setup/providers.json.sample` from this
 skill's directory: Claude's own `opus`, `sonnet` and `haiku`; low `haiku`,
 mid `sonnet`, high `opus` then `sonnet`. An existing file is kept. It prints
 the path and the file's problems.

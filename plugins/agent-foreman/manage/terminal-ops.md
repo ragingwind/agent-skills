@@ -77,11 +77,11 @@ For prompt-mode agents use `terminals/prompt.md`.
 | `scripts/errors.py` | Error reports: `new`, `collect`, `set`, `add`, `list`, `show`, `check` |
 | `scripts/session.py` | Plugin hooks (`start`, `stop`, `guard`, `codex`, `codex-guard`) |
 | `scripts/common.py` | Shared zero-dependency paths, JSON I/O, identifiers, and UTC timestamps |
-| `skills/` | Standalone Foreman skills: `agent-foreman`, `setup`, `config-report`, `assign-tester`, `retro`, `error-report` |
+| `skills/` | Foreman skills: `agent-foreman`, `foreman-setup`, `foreman-config`, `foreman-tester`, `foreman-retro`, `foreman-error`, `foreman-assay` |
 | `manage/` | Foreman step guides (`evidence`, `preflight`, `terminal-ops`, `watch`, `triage`, `brief`, `verification`, `merge`, `person`, `work-guide`, `work-record`) |
-| `setup/` | Setup parts (`models.md`, `project.md`, `loop.md`, `other.md`) used by `skills/setup` |
+| `setup/` | Setup parts (`models.md`, `project.md`, `loop.md`, `other.md`) used by `skills/foreman-setup` |
 | `terminals/` | `codex.md`, `herdr.md`, `prompt.md` |
 | `adapters/<kind>.md` | Trust prompt, input line, and exit for `claude` or `codex` |
 | `skills/agent-foreman/loop.md` | The lead's guide to its build session; every bundle carries it as `loop.md` |
 | `defaults.json` | Standard settings |
-| `skills/setup/providers.json.sample` | Standard models by provider; `config.py providers --init` copies it for the person to edit |
+| `skills/foreman-setup/providers.json.sample` | Standard models by provider; `config.py providers --init` copies it for the person to edit |

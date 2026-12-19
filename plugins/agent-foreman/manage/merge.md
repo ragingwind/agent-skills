@@ -75,7 +75,7 @@ replay also needs the gained base commits to leave the PR's files alone.
 
 ## Merge
 
-For `qa.timing: after-merge`, load `assign-tester` and follow **Save the
+For `qa.timing: after-merge`, load `foreman-tester` and follow **Save the
 staging handoff** after the gate passes and before the PR is merged.
 
 - **Low and mid**: merge as the project's memory says, once the gate

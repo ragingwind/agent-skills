@@ -116,7 +116,7 @@ class ForemanAssayIntegrationTests(unittest.TestCase):
     def test_live_verify_cli_passes_all_probes(self):
         import subprocess, sys
         from helpers import ROOT
-        cli = os.path.join(ROOT, "plugins", "agent-foreman", "skills", "assay", "scripts", "assay", "cli.py")
+        cli = os.path.join(ROOT, "plugins", "agent-foreman", "skills", "foreman-assay", "scripts", "assay", "cli.py")
         r = subprocess.run([sys.executable, cli, "verify", "--json"], capture_output=True, text=True, check=True)
         report = json.loads(r.stdout)
         self.assertTrue(report["ok"], report)
@@ -138,7 +138,7 @@ class ForemanAssayIntegrationTests(unittest.TestCase):
             d.name for d in skills_root.iterdir()
             if d.is_dir() and (d / "SKILL.md").is_file()
         )
-        self.assertIn("assay", on_disk)
+        self.assertIn("foreman-assay", on_disk)
         companions = [s for s in on_disk if s != "agent-foreman"]
 
         # 1. Every SKILL.md has valid frontmatter matching its folder and stays under 24 KB.
@@ -162,14 +162,14 @@ class ForemanAssayIntegrationTests(unittest.TestCase):
         for name in companions:
             self.assertIn(f"`{name}`", install.CODEX_ENTRY, f"install.py CODEX_ENTRY missing {name}")
 
-        # 5. Claude plugin manifest exposes `./skills` and agent-foreman.md routes `/agent-foreman:assay`.
+        # 5. Claude plugin manifest exposes `./skills` and agent-foreman.md routes `/agent-foreman:foreman-assay`.
         claude_manifest = json.loads((plugin / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
         self.assertEqual(claude_manifest.get("skills"), "./skills")
         claude_agent = (plugin / "agents" / "agent-foreman.md").read_text(encoding="utf-8")
-        self.assertIn("/agent-foreman:assay", claude_agent)
+        self.assertIn("/agent-foreman:foreman-assay", claude_agent)
 
-        # 6. Every file path referenced by `skills/assay/SKILL.md` resolves and cli.py runs from its relative path.
-        assay_dir = skills_root / "assay"
+        # 6. Every file path referenced by `skills/foreman-assay/SKILL.md` resolves and cli.py runs from its relative path.
+        assay_dir = skills_root / "foreman-assay"
         self.assertTrue((assay_dir / "ASSAY.md").is_file())
         assay_cli = assay_dir / "scripts" / "assay" / "cli.py"
         self.assertTrue(assay_cli.is_file())

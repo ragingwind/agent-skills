@@ -1,16 +1,16 @@
 ---
-name: setup
+name: foreman-setup
 description: >-
   Set up or update Agent Foreman settings for models, project machines, loop
   stages and skills, and operational defaults. Use when the person runs
-  `/agent-foreman:setup`, `/agent-foreman setup`, asks to change a setting, or
+  `/agent-foreman:foreman-setup`, `/agent-foreman setup`, asks to change a setting, or
   when `config.py check` reports missing or invalid settings.
 argument-hint: "[project or setting to change]"
 ---
 
 # Setup
 
-Run this skill when the person runs `/agent-foreman:setup` (or
+Run this skill when the person runs `/agent-foreman:foreman-setup` (or
 `/agent-foreman setup`), asks in words to change a setting, or when
 `config.py check` fails.
 

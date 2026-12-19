@@ -1,5 +1,5 @@
 ---
-name: retro
+name: foreman-retro
 description: >-
   Run an Agent Foreman retrospective for a project: gather finished-task facts,
   escapes, and Foreman token usage, simulate candidate step-rule changes with
@@ -58,7 +58,7 @@ the person asks, run one.
    saved and added, and escapes. Leave `hindsight` out of the case for it.
 4. **Ask** with AskUserQuestion (or the harness question tool), one question
    per change, up to four per call, the recommended option first. Save the
-   ones the person picks (`../setup/SKILL.md` saves).
+   ones the person picks (`../foreman-setup/SKILL.md` saves).
 5. **Log** it: `log.py add --project <repo> --event retro --text "<one
    line>" --data '{"changes": [...], "expect": [...], "rules": "<version>"}'`,
    with `rules` the version the step rules now have: the replay's

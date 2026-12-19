@@ -26,7 +26,7 @@ from adapters.codex import EDIT_TOOLS, record_session
 MERGE = re.compile(r"\b" + r"\s+".join(map(re.escape, NEVER_MERGE.split())) + r"\b")
 SHELL_TOOLS = {"Bash", "shell", "exec_command", "local_shell", "shell_command", "container.exec", "exec"}
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-_ASSAY_SCRIPTS = os.path.join(ROOT, "skills", "assay", "scripts")
+_ASSAY_SCRIPTS = os.path.join(ROOT, "skills", "foreman-assay", "scripts")
 if os.path.isdir(_ASSAY_SCRIPTS) and _ASSAY_SCRIPTS not in sys.path:
     sys.path.insert(0, _ASSAY_SCRIPTS)
 

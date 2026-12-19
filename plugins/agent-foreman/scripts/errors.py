@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Error reports: what went wrong in a project's run of agent-foreman, kept
 in one form so that it can be tracked, reproduced, analysed and fixed
-(`skills/error-report/SKILL.md`).
+(`skills/foreman-error/SKILL.md`).
 
 A report is one JSON file in the project's folder (`config.py paths
 --project`, state): `projects/<owner>-<repo>/error-reports/E<n>.json`. The
