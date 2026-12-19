@@ -166,5 +166,6 @@ python3 plugins/agent-foreman/scripts/assay/cli.py verify
 
 ## Related Docs
 
+- [Assay companion skill (`skills/assay/SKILL.md`)](skills/assay/SKILL.md) — thin `/agent-foreman:assay` entry point for calling `cli.py` from chat
 - [Agent Foreman README](README.md)
 - [Agent Foreman Architecture](ARCHITECTURE.md)

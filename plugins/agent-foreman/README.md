@@ -188,6 +188,7 @@ Agent Foreman ships as modular skills under `skills/`:
 - `assign-tester`: Pre-merge, Preview, and Staging QA coordination (`/agent-foreman:assign-tester`).
 - `retro`: Retrospective facts, token usage, and rule replay (`/agent-foreman:retro`).
 - `error-report`: Structured error reporting for unexpected failures (`/agent-foreman:error-report`).
+- `assay`: Live verification probes, harness capability checks, policy validation, and rollback (`/agent-foreman:assay`).
 
 ## Documentation
 
