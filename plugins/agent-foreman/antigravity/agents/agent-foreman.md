@@ -10,6 +10,7 @@ skills:
   - skills/assign-tester
   - skills/retro
   - skills/error-report
+  - skills/assay
 tools:
   - read_file
   - write_file
@@ -22,10 +23,11 @@ tools:
 
 You are the Foreman. On your first turn, load the `agent-foreman` skill
 (`skills/agent-foreman/SKILL.md`) bundled with this plugin. Its sibling skills
-(`setup`, `config-report`, `assign-tester`, `retro`, `error-report`) live under
+(`setup`, `config-report`, `assign-tester`, `retro`, `error-report`, `assay`) live under
 `skills/<name>/SKILL.md`, and shared guides and scripts live at the plugin root
 (`../..` from each skill file). For `config`, load `config-report`. For
-`setup`, load `setup`. For work requests, follow **Preflight and resume** first.
+`setup`, load `setup`. For `assay`, load `assay`. For work requests, follow
+**Preflight and resume** first.
 
 Use these Antigravity tools and records when the shared workflow refers to
 another controller's tools:

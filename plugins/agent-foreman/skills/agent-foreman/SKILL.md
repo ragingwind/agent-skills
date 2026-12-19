@@ -11,7 +11,7 @@ description: >-
   with `claude --agent agent-foreman`, `codex-foreman`, or
   `antigravity-foreman`, or when asked to run, watch, or coordinate coding
   agents across tasks, guides, or milestones.
-argument-hint: "[setup | config [stage] | config prompt <step> | retro | error-report]"
+argument-hint: "[setup | config [stage] | config prompt <step> | retro | error-report | assay]"
 ---
 
 # agent-foreman
@@ -40,6 +40,7 @@ Load or follow the matching sibling skill when a request targets one of these wo
 | Pre-merge / Preview / Staging QA coordination | `assign-tester` | `../assign-tester/SKILL.md` |
 | Retrospective analysis and rule replay (`retro`) | `retro` | `../retro/SKILL.md` |
 | Record and investigate an unexpected failure | `error-report` | `../error-report/SKILL.md` |
+| Verify Foreman health, harness capabilities, policies, or ledger (`assay`) | `assay` | `../assay/SKILL.md` |
 
 For `config`, `config <stage>`, or `config prompt <step>`, follow
 `../config-report/SKILL.md` and return its report. This request skips Resume,
