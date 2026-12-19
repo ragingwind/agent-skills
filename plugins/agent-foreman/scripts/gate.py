@@ -552,7 +552,60 @@ def finding_problems(task_dir):
     return problems
 
 
-def planning_problems(ctx, route, rows):
+def plan_estimated_lines(plan_text):
+    """Estimated changed lines from plan.md: explicit Estimated lines line or sum of Lines/Size column."""
+    if not plan_text:
+        return None
+    m = re.search(r"^\s*(?:[-*]\s*)?(?:\*\*)?Estimated(?: changed)? lines(?:\*\*)?:\s*~?(\d+)\b",
+                  plan_text, re.I | re.M)
+    if m:
+        return int(m.group(1))
+    found = table(plan_text, "Work breakdown")
+    if found is None:
+        return None
+    header, rows = found
+    names = [h.lower().strip() for h in header]
+    col = next((i for i, h in enumerate(names)
+                if h in ("lines", "est. lines", "estimated lines", "changed lines", "size")), None)
+    if col is None:
+        return None
+    nums = [int(n) for r in rows if col < len(r) for n in re.findall(r"\d+", r[col])]
+    return sum(nums) if nums else None
+
+
+def size_approved(task_dir, allow_split=False):
+    """True when reviews/size-approved.md records Person: approval (or Split: at plan-check)."""
+    if not task_dir:
+        return False
+    try:
+        with open(os.path.join(task_dir, "reviews", "size-approved.md"), encoding="utf-8") as f:
+            text = f.read()
+    except (OSError, UnicodeError):
+        return False
+    labels = ("Person", "Split") if allow_split else ("Person",)
+    return any(re.search(rf"^{label}:\s*\S", text, re.M) for label in labels)
+
+
+def plan_size_problem(task_dir, task_loop):
+    """Return a problem string when plan.md estimates more than max_lines without split/approval."""
+    limit = (task_loop or {}).get("max_lines")
+    if not (isinstance(limit, int) and limit > 0 and task_dir):
+        return None
+    try:
+        with open(os.path.join(task_dir, "plan.md"), encoding="utf-8") as f:
+            plan_text = f.read()
+    except (OSError, UnicodeError):
+        return None
+    estimated = plan_estimated_lines(plan_text)
+    if estimated is None or estimated <= limit:
+        return None
+    if size_approved(task_dir, allow_split=True):
+        return None
+    return (f"plan estimates {estimated} changed lines (limit {limit}): split into tasks of at most {limit} lines "
+            "or record split/approval in reviews/size-approved.md (Person: ... or Split: ...)")
+
+
+def planning_problems(ctx, route, rows, max_lines=None):
     ended = {row.get("step"): index for index, row in enumerate(rows) if row.get("event") == "end"}
     plan_end = ended.get("plan", -1)
     if plan_end < 0:
@@ -571,6 +624,9 @@ def planning_problems(ctx, route, rows):
                 or plan_round_problem(rows, step) or (step == "plan-check" and rows[end].get("outcome") != "go")):
             return [f"complete {step} for the current plan before implementation"]
         previous = end
+    size_issue = plan_size_problem(ctx.get("task_dir"), {"max_lines": max_lines}) if max_lines else None
+    if size_issue:
+        return [size_issue]
     return graph_problems(ctx) if route["dag_required"] else []
 
 
@@ -897,7 +953,11 @@ def check_tests_weakened(pr, spec, ctx):
 def check_size(pr, spec, ctx):
     lines = pr.get("additions", 0) + pr.get("deletions", 0)
     limit = spec.get("max_lines", 400)
-    return lines <= limit, f"{lines} changed lines (limit {limit})"
+    if lines <= limit:
+        return True, f"{lines} changed lines (limit {limit})"
+    if ctx.get("task_dir") and size_approved(ctx["task_dir"]):
+        return True, f"{lines} changed lines (limit {limit}, approved in reviews/size-approved.md)"
+    return False, f"{lines} changed lines (limit {limit}); split or record approval in reviews/size-approved.md"
 
 
 def check_ready(pr, spec, ctx):
@@ -1373,7 +1433,7 @@ def template(task_loop, loop_sha=None, pr=None):
         checks.append(full)
     checks += [dict(spec) for spec in task_loop.get("gate") or []]
     checks += [{"check": "tests-weakened", "allow": []},
-               {"check": "size", "max_lines": task_loop.get("max_lines", 400), "severity": "warn"},
+               {"check": "size", "max_lines": task_loop.get("max_lines", 400)},
                {"check": "ready"}]
     return {"repo": task_loop["repo"], "pr": pr, "task": task_loop["task"], "difficulty": task_loop["difficulty"],
             "trivial": task_loop["trivial"], "checks": checks}

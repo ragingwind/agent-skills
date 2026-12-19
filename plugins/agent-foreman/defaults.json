@@ -153,6 +153,7 @@
   },
   "loop": {
     "roles_may_share_lead_profile": false,
+    "pair_round_limit": 5,
     "roles": {
       "pair": {
         "mode": "prompt",
@@ -254,7 +255,7 @@
         "id": "verify",
         "stage": "verify",
         "actor": "lead",
-        "does": "Run the focused checks. For nontrivial work, also run the smoke test and scenario.md in a fresh clone with scenario.py run --write. Record actual results.",
+        "does": "Run the focused checks. In round 1 of nontrivial work, also run the smoke test and scenario.md in a fresh clone with scenario.py run --write. In round 2+, run only the tests the fix touches; finalize runs scenario.md once at the final pushed head. Record actual results.",
         "skills": [],
         "next": {
           "fail": "build",
@@ -302,7 +303,7 @@
         "id": "fix",
         "stage": "review",
         "actor": "lead",
-        "does": "Fix the pair's must-fix and should-fix findings. If a should-fix should wait, ask the foreman to get the person's decision and record the reason. Treat the finding as open until the person agrees. Record any disputed finding in plan.md's Decisions. Could findings are optional. A fix that needs a new work item goes back to build as a new row.",
+        "does": "Fix the pair's must-fix and should-fix findings. If a should-fix should wait, ask the foreman to get the person's decision and record the reason. Treat the finding as open until the person agrees. Record any disputed finding in plan.md's Decisions. Could findings are optional. A finding whose fix would add a work item outside the plan goes to a follow-up issue by default; otherwise a fix that needs a new work item goes back to build as a new row.",
         "skills": [],
         "next": {
           "large": "build",
@@ -336,7 +337,7 @@
         "id": "finalize",
         "stage": "finalize",
         "actor": "lead",
-        "does": "Rebase onto the base (back to build if you had to fix a conflict). Write handoff.md. Push and open a draft pull request whose body is handoff.md. Once the pull request has a number, record approved pair deferrals that remain open as described in loop.md. Follow the gate and draft or ready handoff for the saved full-test mode in loop.md.",
+        "does": "Rebase onto the base (back to build if you had to fix a conflict). For nontrivial work, run scenario.md once at the final head with scenario.py run --write. Write handoff.md. Push and open a draft pull request whose body is handoff.md. Once the pull request has a number, record approved pair deferrals that remain open as described in loop.md. Follow the gate and draft or ready handoff for the saved full-test mode in loop.md.",
         "skills": [],
         "next": {
           "conflict": "build",
@@ -490,6 +491,9 @@
     "report_minutes": 15,
     "stall_minutes": 30,
     "start_minutes": 5,
+    "step_alert_minutes": 60,
+    "task_budget_minutes": 180,
+    "turn_idle_minutes": 5,
     "backoff": {
       "first_hours": 1,
       "factor": 2

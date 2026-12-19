@@ -103,11 +103,12 @@ async def file_command(monitor, path, args, timeout=None):
     return await execute(cmd, timeout)
 
 
-async def follow(repo, task, location, stall, monitors, start_timeout=None):
+async def follow(repo, task, location, stall, monitors, start_timeout=None, extra_args=()):
     machine, path = location
     args = ["watch", "--stall", str(stall)]
     if start_timeout is not None:
         args += ["--start-timeout", str(start_timeout)]
+    args += list(extra_args)
     for attempt in range(3):
         if machine not in monitors:
             monitors[machine] = asyncio.create_task(monitor_command(repo, machine))
@@ -121,7 +122,7 @@ async def follow(repo, task, location, stall, monitors, start_timeout=None):
             enriched = []
             for alert in alerts:
                 item = dict(alert, project=repo, task=task, machine=machine)
-                if item.get("reason") == "silent-start":
+                if item.get("reason") in ("silent-start", "idle-after-turn"):
                     try:
                         screen, err = await asyncio.wait_for(asyncio.to_thread(_pane_screen, repo, task),
                                                              SCREEN_TIMEOUT)
@@ -143,7 +144,7 @@ async def follow(repo, task, location, stall, monitors, start_timeout=None):
             await asyncio.sleep(2 ** attempt)
 
 
-async def watch(repo, stall, interval, start_timeout=None):
+async def watch(repo, stall, interval, start_timeout=None, extra_args=()):
     """Reconcile registrations until an alert or the next scheduled project review."""
     loop = asyncio.get_running_loop()
     deadline = loop.time() + interval
@@ -164,8 +165,12 @@ async def watch(repo, stall, interval, start_timeout=None):
                 if key in failed:
                     continue
                 if key not in workers:
-                    call = (repo, key, loc, stall, monitors) if start_timeout is None else (
-                        repo, key, loc, stall, monitors, start_timeout)
+                    if start_timeout is None and not extra_args:
+                        call = (repo, key, loc, stall, monitors)
+                    elif not extra_args:
+                        call = (repo, key, loc, stall, monitors, start_timeout)
+                    else:
+                        call = (repo, key, loc, stall, monitors, start_timeout, extra_args)
                     workers[key] = loc, asyncio.create_task(follow(*call))
                 elif workers[key][1].done():
                     result = workers.pop(key)[1].result()
@@ -202,12 +207,37 @@ async def dispatch(args):
         flags = [arg for key in args.alert for arg in ("--alert", key)]
         await file_command(monitor, loc[1], ["ack", *flags], 60)
         return 0
+    if args.command == "hold":
+        loc = targets(repo).get(args.task)
+        if loc and (not args.machine or loc[0] == args.machine):
+            machine, journal = loc
+        else:
+            import status as status_mod
+            machine = args.machine or config.LOCAL
+            journal = status_mod.path_for(repo, args.task, machine)
+        monitor = await monitor_command(repo, machine)
+        flags = ["hold", "--release"] if args.release else ["hold", "--reason", args.reason.strip()]
+        out = await file_command(monitor, journal, flags, 60)
+        for line in out:
+            print(line, flush=True)
+        return 0
     if args.ignore_alert or args.machine or args.task:
         raise ValueError("watch --project follows all active runs; use ack for handled alerts")
     ops = config.load(repo)["ops"]
     start_timeout = args.start_timeout if getattr(args, "start_timeout", None) is not None else ops["start_minutes"]
+    extra = []
+    for flag, attr, key in (("--step-alert", "step_alert", "step_alert_minutes"),
+                            ("--task-budget", "task_budget", "task_budget_minutes"),
+                            ("--turn-idle", "turn_idle", "turn_idle_minutes")):
+        val = getattr(args, attr, None)
+        if val is None:
+            val = ops.get(key)
+        if val is not None:
+            extra += [flag, str(val)]
+    if getattr(args, "pair_round_limit", None) is not None:
+        extra += ["--pair-round-limit", str(args.pair_round_limit)]
     alerts = await watch(repo, args.stall or ops["stall_minutes"], ops["check_minutes"] * 60,
-                         start_timeout=start_timeout)
+                         start_timeout=start_timeout, extra_args=tuple(extra))
     for alert in alerts:
         print(json.dumps(alert, ensure_ascii=False), flush=True)
     return int(any(a["reason"] == "watch-error" for a in alerts))

@@ -677,13 +677,48 @@ class Template(unittest.TestCase):
         self.assertEqual([c["role"] for c in low["checks"] if c["check"] == "verdict"], ["redteam", "qa"])
         self.assertEqual([c["ids"] for c in low["checks"] if c["check"] == "steps"], [["plan", "build", "verify"]])
         self.assertTrue([c for c in low["checks"] if c["check"] == "docs"][0]["trivial"])
-        self.assertEqual([c for c in low["checks"] if c["check"] == "size"][0]["severity"], "warn")
+        self.assertEqual([c for c in low["checks"] if c["check"] == "size"][0].get("severity", "block"), "block")
         self.assertFalse([c for c in low["checks"] if c["check"] in ("command", "loop-file")])
         cmd = gate.template(task_loop(config.merge(self.cfg, {"tests": {"full": "make test"}}), difficulty="low"))
         self.assertEqual([c for c in cmd["checks"] if c["check"] == "command"],
                          [{"check": "command", "run": "make test", "full": True, "min_free_gb": 20}])
         off = config.merge(self.cfg, {"tests": {"full": "make test"}, "ops": {"disk_check": False}})
         self.assertEqual([c["min_free_gb"] for c in gate.template(task_loop(off))["checks"] if c.get("full")], [0])
+
+    def test_size_check_blocks_without_approval_and_passes_with_person_approval(self):
+        spec = gate.template(task_loop(difficulty="low", trivial=True))
+        size_only = {**spec, "checks": [c for c in spec["checks"] if c["check"] == "size"]}
+        big = {"state": "OPEN", "additions": 350, "deletions": 100, "headRefOid": "a" * 40}
+        blocked = gate.evaluate(big, size_only, task_dir=self.home.root)
+        self.assertFalse(blocked["pass"])
+        self.assertEqual(blocked["blocked"], ["size"])
+        self.home.write("reviews/size-approved.md", "Person: approved as one migration\n")
+        approved = gate.evaluate(big, size_only, task_dir=self.home.root)
+        self.assertTrue(approved["pass"])
+
+    def test_plan_over_max_lines_cannot_pass_plan_check_without_split_or_approval(self):
+        task_dir = os.path.join(self.home.root, "task")
+        journal = os.path.join(task_dir, "status.jsonl")
+        self.home.write("task/loop.json", {
+            "max_lines": 400,
+            "work": [
+                {"id": "plan", "stage": "plan", "actor": "lead", "does": "Plan", "next": {"done": "plan-check"}},
+                {"id": "plan-check", "stage": "plan", "actor": "foreman", "does": "Check",
+                 "next": {"back": "plan", "go": "build"}},
+                {"id": "build", "stage": "build", "actor": "lead", "does": "Build", "next": {"done": "stop"}},
+            ],
+        })
+        self.home.write("task/plan.md",
+                        "# Plan\n\nEstimated lines: 650\n\n## Work breakdown\n\n"
+                        "| ID | Item | Status |\n| --- | --- | --- |\n| W1 | Big change | pending |\n")
+        refused = run("status.py", "note", "--file", journal, "--stage", "plan", "--step", "plan-check",
+                      "--event", "end", "--outcome", "go", "--done", "checked")
+        self.assertEqual(refused.returncode, 6)
+        self.assertIn("650 changed lines (limit 400)", refused.stderr)
+        self.home.write("task/reviews/size-approved.md", "Split: bottom layer W1 is 250 lines\n")
+        allowed = run("status.py", "note", "--file", journal, "--stage", "plan", "--step", "plan-check",
+                      "--event", "end", "--outcome", "go", "--done", "checked split")
+        self.assertEqual(allowed.returncode, 0, allowed.stderr)
 
 
 def git_repo(home):

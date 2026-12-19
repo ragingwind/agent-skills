@@ -145,6 +145,10 @@ def validate_loop(loop):
         return ["loop: roles and prompts must be objects"]
     if not isinstance(loop.get("roles_may_share_lead_profile", False), bool):
         problems.append("loop: roles_may_share_lead_profile must be true or false")
+    if "pair_round_limit" in loop:
+        limit = loop["pair_round_limit"]
+        if not isinstance(limit, int) or isinstance(limit, bool) or limit <= 0:
+            problems.append("loop: pair_round_limit must be a positive whole number")
     epic = loop.get("epic", {"branch": "epic/*", "defer": []})
     if (not isinstance(epic, dict) or set(epic) != {"branch", "defer"} or not isinstance(epic["branch"], str)
             or not epic["branch"].strip() or not isinstance(epic["defer"], list)
@@ -661,7 +665,9 @@ def as_data(cfg, task, difficulty, trivial, resolved, call_name, repo, base, lea
            "disk_min_free_gb": cfg["ops"]["disk_min_free_gb"] if cfg["ops"].get("disk_check", True) else 0,
            "post_answers": cfg.get("post_answers") is True,
            "gate": [dict(c) for c in cfg.get("gate", [])],
-           "max_lines": cfg["difficulty"]["lines"], "roles": {}}
+           "max_lines": cfg["difficulty"]["lines"],
+           "pair_round_limit": loop.get("pair_round_limit", 5),
+           "roles": {}}
     if machine:
         out["machine"] = machine
     out["workflow"] = copy.deepcopy({"loop": loop, "skills": resolved, "labels": cfg["labels"], "ops": cfg["ops"],
@@ -829,8 +835,35 @@ def role_run(task_loop, task_dir, step_id, agent, head, launch, preview=None, *,
     review = r in ("pair", "redteam")
     has_scope = "<diff>" in text
     previous_answer = ""
+    prior_head = ""
+    scoped_diff = False
     if earlier or (review and has_scope):
         runs = successful_runs(task_dir, agent, role=r if review else None)
+        if r == "redteam":
+            from gate import last_verdict
+            completed_redteam = 0
+            for meta, answer_path in runs:
+                verdict_val = meta.get("verdict")
+                if verdict_val not in step["next"]:
+                    try:
+                        with open(answer_path, encoding="utf-8") as f:
+                            verdict_val = last_verdict(json.load(f).get("result", ""))
+                    except (OSError, ValueError, AttributeError):
+                        verdict_val = ""
+                if verdict_val in step["next"]:
+                    completed_redteam += 1
+            if completed_redteam >= 2:
+                decision_path = os.path.join(task_dir, "reviews", "redteam-decision.md")
+                try:
+                    with open(decision_path, encoding="utf-8") as f:
+                        decision_text = f.read()
+                except (OSError, UnicodeError):
+                    decision_text = ""
+                if not re.search(r"^Person:\s*\S", decision_text, re.M):
+                    raise ValueError(
+                        "a third red-team round needs a recorded person decision in reviews/redteam-decision.md "
+                        "(Person: ...)"
+                    )
         if earlier and not runs:
             raise ValueError(f"{agent} has no earlier answer to check against; run step {earlier[-1]} first")
         if review and has_scope:
@@ -841,7 +874,10 @@ def role_run(task_loop, task_dir, step_id, agent, head, launch, preview=None, *,
                     phrase in text.lower() for phrase in ("review the whole diff", "review the full diff")
                 )
                 if not whole_review and (earlier or r == "redteam" or verdict == "approved"):
-                    diff = incremental_diff(base, head, prior_head) or diff
+                    inc = incremental_diff(base, head, prior_head)
+                    if inc:
+                        diff = inc
+                        scoped_diff = True
         elif earlier and not review:
             meta, answer = runs[0]
             diff = (f"from {meta.get('head')} to HEAD: only the fixes and the clean-up since your last review, "
@@ -870,11 +906,17 @@ def role_run(task_loop, task_dir, step_id, agent, head, launch, preview=None, *,
             "cannot be confirmed."
         )
     if previous_answer:
+        head_note = f" (last reviewed head `{prior_head}`)" if prior_head else ""
         text += (
-            f"\n\nRead your previous answer at `{previous_answer}`. Check unresolved must-fix "
+            f"\n\nRead your previous answer at `{previous_answer}`{head_note}. Check unresolved must-fix "
             "findings at the current head even outside the selected diff. Repeat each finding "
             "that is still open in this answer, with its number."
         )
+        if scoped_diff and prior_head:
+            text += (
+                f" Limit new must-fix and should-fix findings to those earlier findings and the diff since "
+                f"`{prior_head}`; put any new problem outside those lines under `could` for a follow-up issue."
+            )
     reviews = os.path.join(task_dir, "reviews")
     taken = [int(m.group(1)) for p in glob.glob(os.path.join(reviews, f"{glob.escape(agent)}-*.prompt.md"))
              for m in [re.search(r"-(\d+)\.prompt\.md$", p)] if m]
@@ -942,11 +984,16 @@ def render(cfg, task, difficulty, trivial, resolved, profiles, call_name, which=
     ops = cfg["ops"]
     lines += [f"**Status**: a `start` and an `end` line for every step you run (`status.py note`, as loop.md says), "
               f"and a `progress` line at least every {ops['report_minutes']} minutes in a long step; "
-              f"{ops['stall_minutes']} minutes without a line counts as a stall.", ""]
+              f"{ops['stall_minutes']} minutes without a line counts as a stall. "
+              "Never end a turn while a step is open without writing a `stop` line.", ""]
     if which == "work":
         host = f"`{machine}`" if machine else "this assigned machine"
+        limit = loop.get("pair_round_limit", 5)
+        max_lines = cfg.get("difficulty", {}).get("lines", 400)
         lines += [f"**Machine**: run only on {host}. Use no other machine, VM or container host; "
                   "report any test that cannot run there as `not run`.", ""]
+        lines += [f"**Limits**: estimate changed lines per work item in `plan.md` (limit {max_lines} lines); "
+                  f"if pair review passes {limit} rounds, stop and report a decision.", ""]
     missing = sorted({v for src, v in resolved.values() if src == "missing"})
     if missing:
         lines += ["**Missing skills** (use the step instructions for missing optional skills and report them):", ""]

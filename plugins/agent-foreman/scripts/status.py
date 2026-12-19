@@ -33,8 +33,10 @@ Usage:
   status.py note --stage ID [--step ID] --event start|end|progress|stop [--outcome NAME] [--round N]
                  [--done TEXT] [--blocked TEXT] [--file FILE]
   status.py read --project OWNER/REPO [--machine MACHINE] [--stall MINUTES] [--start-timeout MINUTES]
-  status.py watch --file FILE --stall MINUTES [--start-timeout MINUTES] [--ignore-alert ID ...]
+  status.py watch --file FILE --stall MINUTES [--start-timeout MINUTES] [--step-alert MINUTES]
+                  [--task-budget MINUTES] [--turn-idle MINUTES] [--pair-round-limit N] [--ignore-alert ID ...]
   status.py ack --file FILE --alert ID [--alert ID ...]
+  status.py hold --file FILE --reason TEXT | --project OWNER/REPO --task TASK [--machine MACHINE] --reason TEXT [--release]
   status.py watch --project OWNER/REPO [--stall MINUTES] [--start-timeout MINUTES]
   status.py ack --project OWNER/REPO --machine MACHINE --task TASK --alert ID [--alert ID ...]
 
@@ -337,6 +339,8 @@ def summarize(lines, stall_minutes, now=None, task_loop=None, task="", launched_
         stalled = not stopped and (since is None or since > stall_minutes)
     if timing.cancelled:
         stopped, stalled = True, False
+    if timing.held:
+        stalled = False
     return {"stage": stage.get("stage"), "step": stage.get("step"), "stage_event": stage.get("event"),
             "round": stage.get("round"), "outcome": stage.get("outcome"), "to": stage.get("to"),
             "done": stage.get("done"), "blocked": stage.get("blocked") or "",
@@ -360,6 +364,33 @@ def acknowledged(path):
     return set(saved)
 
 
+def diff_lines(cwd, base):
+    """Total added + deleted lines in `cwd` against origin/<base> (or <base>), or None."""
+    if not (cwd and os.path.isdir(cwd)):
+        return None
+    for ref in (f"origin/{base}", base):
+        r = subprocess.run(["git", "-C", cwd, "diff", "--numstat", ref], capture_output=True, text=True)
+        if r.returncode == 0:
+            total = 0
+            for line in r.stdout.splitlines():
+                parts = line.split("\t")
+                if len(parts) >= 2 and parts[0].isdigit() and parts[1].isdigit():
+                    total += int(parts[0]) + int(parts[1])
+            return total
+    return None
+
+
+def _task_clone(status_file):
+    term_path = os.path.join(os.path.dirname(os.path.abspath(status_file)), "terminal.json")
+    try:
+        with open(term_path, encoding="utf-8") as f:
+            ref = json.load(f)
+        cwd = ref.get("cwd") if isinstance(ref, dict) else None
+        return cwd if isinstance(cwd, str) and os.path.isdir(cwd) else None
+    except (OSError, ValueError):
+        return None
+
+
 def ack_task(path, alerts):
     """Verify the requested revisions even if a newer event has resolved the alert."""
     with open(path, "rb") as journal:
@@ -375,16 +406,22 @@ def ack_task(path, alerts):
         revisions = {i[len(prefix):].partition(":")[0] for i in pending}
         timing = Timing(workflow_steps(load_loop(path)), os.path.basename(os.path.dirname(path)),
                         launched_at=launch_time(path) or stat.st_mtime)
+
+        def collect():
+            now = time.time()
+            limit = len(timing.pair_runs) - 1 if len(timing.pair_runs) >= 2 else None
+            return (prefix + a["alert_id"] for _, a in timing.attention(
+                0, now, start_seconds=0, step_seconds=0, budget_seconds=0,
+                turn_idle_seconds=0, pair_round_limit=limit))
+
         if "0" in revisions:
-            pending.difference_update(prefix + a["alert_id"] for _, a in timing.attention(0, time.time(),
-                                                                                          start_seconds=0))
+            pending.difference_update(collect())
         for record in entries(journal):
             if not pending:
                 break
             timing.add(record["entry"])
             if str(timing.revision) in revisions:
-                pending.difference_update(prefix + a["alert_id"] for _, a in timing.attention(0, time.time(),
-                                                                                              start_seconds=0))
+                pending.difference_update(collect())
                 if not pending:
                     break
         if pending:
@@ -392,10 +429,39 @@ def ack_task(path, alerts):
         write_json(ack_path(path), sorted(saved.union(alerts)))
 
 
-def watch_task(path, stall_seconds, ignored, start_seconds=None):
-    timing = Timing(workflow_steps(load_loop(path)), os.path.basename(os.path.dirname(path)),
+def watch_task(path, stall_seconds, ignored, start_seconds=None, step_seconds=None,
+               budget_seconds=None, turn_idle_seconds=None, pair_round_limit=None):
+    task_loop = load_loop(path)
+    if pair_round_limit is None and isinstance(task_loop, dict) and isinstance(task_loop.get("pair_round_limit"), int):
+        pair_round_limit = task_loop["pair_round_limit"]
+    timing = Timing(workflow_steps(task_loop), os.path.basename(os.path.dirname(path)),
                     launched_at=launch_time(path))
     generation = ""
+    last_diff_check = 0.0
+
+    def check_growth():
+        nonlocal last_diff_check
+        if timing.replan_seen or timing.held or not isinstance(task_loop, dict):
+            return
+        active = next((s for s in timing.live.values()
+                       if s.stage in ("build", "review") and s.state == "running"), None)
+        if active is None:
+            return
+        now_m = time.monotonic()
+        if last_diff_check and now_m - last_diff_check < 15:
+            return
+        last_diff_check = now_m
+        limit = task_loop.get("max_lines")
+        base = task_loop.get("base")
+        if not (isinstance(limit, int) and limit > 0 and isinstance(base, str) and base):
+            return
+        from gate import size_approved
+        if size_approved(os.path.dirname(os.path.abspath(path))):
+            return
+        changed = diff_lines(_task_clone(path), base)
+        if changed is not None and changed > limit:
+            append(path, {"time": now_iso(), "event": "replan", "stage": active.stage, "step": active.step,
+                          "changed_lines": changed, "max_lines": limit, "evidence": "git diff"})
 
     def alerts(now):
         """(due, alert) for each alert not yet handled, earliest first."""
@@ -404,7 +470,10 @@ def watch_task(path, stall_seconds, ignored, start_seconds=None):
             if launched is not None:
                 timing.launched_at = launched
         out = []
-        for due, alert in timing.attention(stall_seconds, now, start_seconds=start_seconds):
+        for due, alert in timing.attention(stall_seconds, now, start_seconds=start_seconds,
+                                           step_seconds=step_seconds, budget_seconds=budget_seconds,
+                                           turn_idle_seconds=turn_idle_seconds,
+                                           pair_round_limit=pair_round_limit):
             alert["alert_id"] = f"{generation}:{alert['alert_id']}"
             if alert["alert_id"] not in ignored:
                 out.append((due, alert))
@@ -425,6 +494,7 @@ def watch_task(path, stall_seconds, ignored, start_seconds=None):
             elif event["event"] == "record":
                 timing.add(event["entry"])
             elif event["event"] == "checkpoint":
+                check_growth()
                 now = time.time()
                 due = [alert for deadline, alert in alerts(now) if deadline <= now]
                 for alert in due:  # one JSON line each
@@ -451,14 +521,24 @@ def read_machine(label, repo, saved):
 
 def main(argv):
     ap = argparse.ArgumentParser(prog="status.py", description="agent-foreman status files")
-    ap.add_argument("command", choices=["dir", "path", "note", "read", "watch", "ack"])
+    ap.add_argument("command", choices=["dir", "path", "note", "read", "watch", "ack", "hold"])
     ap.add_argument("--project", metavar="OWNER/REPO")
     ap.add_argument("--task")
     ap.add_argument("--machine")
     ap.add_argument("--stall", type=float)
     ap.add_argument("--start-timeout", type=float,
                     help="minutes without a status line after launch before alerting")
+    ap.add_argument("--step-alert", type=float,
+                    help="minutes a single running step may last before raising step-age")
+    ap.add_argument("--task-budget", type=float,
+                    help="minutes from launch before raising over-budget")
+    ap.add_argument("--turn-idle", type=float,
+                    help="minutes after turn-end mid-step before raising idle-after-turn")
+    ap.add_argument("--pair-round-limit", type=int,
+                    help="maximum pair review rounds before raising round-limit")
     ap.add_argument("--file")
+    ap.add_argument("--reason", default="")
+    ap.add_argument("--release", action="store_true")
     ap.add_argument("--alert", action="append", default=[], metavar="ID")
     ap.add_argument("--ignore-alert", action="append", default=[], metavar="ID")
     ap.add_argument("--stage")
@@ -537,7 +617,7 @@ def main(argv):
             problems = finding_problems(os.path.dirname(path))
             if task_loop.get("triage"):
                 problems += planning_problems({"task_dir": os.path.dirname(path)}, task_loop["triage"],
-                                              prior_rows)
+                                              prior_rows, max_lines=task_loop.get("max_lines"))
             if problems:
                 print(f"status.py: {'; '.join(problems)}", file=sys.stderr)
                 return 2
@@ -580,6 +660,12 @@ def main(argv):
                     print(f"status.py: complete {previous['step']}'s evidence before {step}", file=sys.stderr)
                     return 6
             if args.event == "end":
+                if step == "plan-check" and args.outcome == "go":
+                    from gate import plan_size_problem
+                    size_issue = plan_size_problem(os.path.dirname(os.path.abspath(path)), task_loop)
+                    if size_issue:
+                        print(f"status.py: plan-check: {size_issue}", file=sys.stderr)
+                        return 6
                 report = record_checks(task_loop, step, os.path.dirname(os.path.abspath(path)),
                                        os.getcwd(), pending=row)
                 if not report["ok"]:
@@ -612,10 +698,28 @@ def main(argv):
                     print("next: " + describe(task_loop, target))
         return 0
 
-    if args.stall is not None and (not math.isfinite(args.stall) or args.stall <= 0):
-        ap.error("--stall must be a finite number of minutes greater than zero")
-    if args.start_timeout is not None and (not math.isfinite(args.start_timeout) or args.start_timeout <= 0):
-        ap.error("--start-timeout must be a finite number of minutes greater than zero")
+    for flag, value in (("--stall", args.stall), ("--start-timeout", args.start_timeout),
+                        ("--step-alert", args.step_alert), ("--task-budget", args.task_budget),
+                        ("--turn-idle", args.turn_idle)):
+        if value is not None and (not math.isfinite(value) or value <= 0):
+            ap.error(f"{flag} must be a finite number of minutes greater than zero")
+    if args.pair_round_limit is not None and args.pair_round_limit <= 0:
+        ap.error("--pair-round-limit must be a positive whole number")
+    if args.command == "hold":
+        if not args.release and not args.reason.strip():
+            ap.error("hold needs --reason TEXT (or --release)")
+        if args.file:
+            target_path = os.path.expanduser(args.file)
+            entry = {"time": now_iso(), "event": "unhold" if args.release else "hold"}
+            if not args.release:
+                entry["reason"] = args.reason.strip()
+            append(target_path, entry)
+            print(json.dumps(entry, ensure_ascii=False))
+            return 0
+        if not (args.project and args.task):
+            ap.error("hold needs --file or (--project and --task)")
+        import project_watch
+        return project_watch.main(args)
     if args.command in ("watch", "ack"):
         if args.project and not args.file:
             if (Path(__file__).resolve().parents[1] / "bundle.json").is_file():
@@ -632,7 +736,14 @@ def main(argv):
                 ack_task(path, args.alert)
                 return 0
             start_minutes = args.start_timeout if args.start_timeout is not None else DEFAULT_START_MINUTES
-            return watch_task(path, args.stall * 60, set(args.ignore_alert), start_seconds=start_minutes * 60)
+            return watch_task(
+                path, args.stall * 60, set(args.ignore_alert),
+                start_seconds=start_minutes * 60,
+                step_seconds=None if args.step_alert is None else args.step_alert * 60,
+                budget_seconds=None if args.task_budget is None else args.task_budget * 60,
+                turn_idle_seconds=None if args.turn_idle is None else args.turn_idle * 60,
+                pair_round_limit=args.pair_round_limit,
+            )
         except (OSError, ValueError) as error:
             print(f"status.py: {error}", file=sys.stderr)
             return 1
