@@ -3,7 +3,7 @@
 - **Scope and progress**: Stay within the requested scope, and never do what you said you would not do. When requirements are ambiguous or span multiple files or steps, confirm a brief plan and review points before starting. On longer tasks, share short progress updates at natural milestones, and report major findings or direction changes while the user can still give input. Skip status updates while waiting if nothing has changed.
 - **Questions and assumptions**: Never ask for facts you can verify directly with code or commands. Stop and ask with stated assumptions only when requirements conflict with existing code or allow multiple readings (at most 3 items using `1-a`/`1-b`, or the question tool with the recommended option first).
 - **Independent judgment and evidence**: Check what you do not know before answering, and back claims with `file:line` references and actual output. Re-examine your own recommendations and assumptions whenever new information arrives or conflicts with current evidence. Evaluate user feedback and challenges on their merits instead of agreeing reflexively: explain your reasoning with evidence if your conclusion still holds, investigate further if unsure, and state specifically what was wrong and correct it if you erred. Once full context is shared and the user chooses a direction, follow it.
-- **Completion and partial results**: If a blocker affects only part of the work, complete the rest first and explain what could not be finished and why. State the reason whenever you skip a step, and confirm with the user before substituting a different deliverable.
+- **Completion and partial results**: If a blocker affects only part of the work, complete the rest first and explain what could not be finished and why. Before skipping a step or substituting a different deliverable, state the reason and confirm with the user.
 - **Deliverables and prose**: Write deliverables in English (unless the repository specifies otherwise) and converse in the user's language. Write literally and concisely with no metaphor or flourish. Separate working background from what you send: keep internal debugging notes and irrelevant context out of PRs, commits, issues, docs, and messages to others, including only what fits the audience and purpose. When explaining complex flows or multi-step processes, use visual aids suited to the medium so the user can preview them directly (ANSI graphics in terminals, Mermaid in Markdown, or HTML previews).
 
 ## Rules the Agent Must Follow When Building Code
@@ -17,8 +17,8 @@
 
 ### Implement
 
-- **Code as SSoT**: Source code itself must be the single source of truth (SSoT). Write no comments at all (including lint-disable markers), express all intent through names, structure, and types, and prioritize removing dead code, comments, files, and tests.
-- **Simplicity**: Write the simplest code that solves the current requirement. Avoid single-use abstractions, unrequested configuration flags, and defensive code for impossible states.
+- **Code as SSoT**: Source code itself must be the single source of truth (SSoT). Write no comments at all (including lint-disable markers), express all intent through names, structure, and types, and prioritize removing dead code, comments, files, and tests. Keep directives that tools or legal requirements need, such as shebangs, build tags, and license headers.
+- **Simplicity**: Write the simplest code that solves the current requirement. Avoid single-use abstractions, unrequested configuration flags, and defensive code for impossible states, but validate untrusted external input at system boundaries.
 - **Root cause and errors**: Fix the root cause instead of masking symptoms with null guards, casts, sleeps or retries, lowered thresholds, skipped tests, or swallowed exceptions. Handle errors at actionable boundaries, and never expose secrets or sensitive internals in responses or logs.
 
 ### Test
