@@ -35,15 +35,15 @@ Load or follow the matching sibling skill when a request targets one of these wo
 
 | Request | Skill | Path |
 | --- | --- | --- |
-| First-time setup or changing a setting | `setup` | `../setup/SKILL.md` |
-| Inspect workflow, stage, or step prompt (`config`) | `config-report` | `../config-report/SKILL.md` |
-| Pre-merge / Preview / Staging QA coordination | `assign-tester` | `../assign-tester/SKILL.md` |
-| Retrospective analysis and rule replay (`retro`) | `retro` | `../retro/SKILL.md` |
-| Record and investigate an unexpected failure | `error-report` | `../error-report/SKILL.md` |
-| Verify Foreman health, harness capabilities, policies, or ledger (`assay`) | `assay` | `../assay/SKILL.md` |
+| First-time setup or changing a setting | `foreman-setup` | `../foreman-setup/SKILL.md` |
+| Inspect workflow, stage, or step prompt (`config`) | `foreman-config` | `../foreman-config/SKILL.md` |
+| Pre-merge / Preview / Staging QA coordination | `foreman-tester` | `../foreman-tester/SKILL.md` |
+| Retrospective analysis and rule replay (`retro`) | `foreman-retro` | `../foreman-retro/SKILL.md` |
+| Record and investigate an unexpected failure | `foreman-error` | `../foreman-error/SKILL.md` |
+| Verify Foreman health, harness capabilities, policies, or ledger (`assay`) | `foreman-assay` | `../foreman-assay/SKILL.md` |
 
 For `config`, `config <stage>`, or `config prompt <step>`, follow
-`../config-report/SKILL.md` and return its report. This request skips Resume,
+`../foreman-config/SKILL.md` and return its report. This request skips Resume,
 Preflight, and Setup.
 
 ## When this file is read

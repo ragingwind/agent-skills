@@ -23,7 +23,7 @@ import assay
 import bundle
 
 SCRIPTS = os.path.join(ROOT, "plugins", "agent-foreman", "scripts")
-ASSAY_SCRIPTS = os.path.join(ROOT, "plugins", "agent-foreman", "skills", "assay", "scripts")
+ASSAY_SCRIPTS = os.path.join(ROOT, "plugins", "agent-foreman", "skills", "foreman-assay", "scripts")
 GIT = [
     "git",
     "-c", "user.name=Assay E2E",

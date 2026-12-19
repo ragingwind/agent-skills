@@ -14,7 +14,7 @@ never token values.
 The models are in one file the person edits, by provider:
 $XDG_CONFIG_HOME/agent-foreman/providers.json. When it exists, it replaces
 the standard gateways, profiles and tiers whole; `providers --init` copies
-skills/setup/providers.json.sample (or generates the Codex draft) when it is missing.
+skills/foreman-setup/providers.json.sample (or generates the Codex draft) when it is missing.
 A provider's `agent` names the agent kind its models run (default claude). A
 provider without `base_url` is that agent's own login: Claude Code's
 (gateway kind anthropic) or Codex's (openai). One with it is
@@ -110,8 +110,8 @@ CODEX_DEFAULT_MODELS = ("gpt-6.2-sol", "gpt-6.1-sol")
 
 
 def providers_sample_path(agent=adapters.DEFAULT):
-    """The single bundled models sample file under skills/setup/."""
-    return os.path.join(SKILL_DIR, "skills", "setup", "providers.json.sample")
+    """The single bundled models sample file under skills/foreman-setup/."""
+    return os.path.join(SKILL_DIR, "skills", "foreman-setup", "providers.json.sample")
 
 
 def provider_sample(agent):

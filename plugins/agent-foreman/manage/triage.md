@@ -54,8 +54,8 @@ them. Never tell QA to skip or reuse scenario steps: the gate counts only
 steps QA ran and reported in that answer.
 
 Before briefing the Lead, choose the Builder roles and Tester route.
-For a project with `ops.qa` settings, load `agent-foreman:assign-tester`
-with the Skill tool in Claude Code or `$assign-tester` in Codex. Follow
+For a project with `ops.qa` settings, load `agent-foreman:foreman-tester`
+with the Skill tool in Claude Code or `$foreman-tester` in Codex. Follow
 **Choose the route**. The saved loop's `qa` entry gives the
 timing, reason and Tester profiles. Tell both teams which evidence they
 must supply. Recheck the route whenever planning or the diff raises risk.

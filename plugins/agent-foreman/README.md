@@ -131,7 +131,7 @@ the deployed main commit after merge. Show the route and its reason in
 the brief. Put the test steps and expected results in the pull request.
 ```
 
-[Set up Tester routing](setup/loop.md#tester-routing) · [Tester skill](skills/assign-tester/SKILL.md)
+[Set up Tester routing](setup/loop.md#tester-routing) · [Tester skill](skills/foreman-tester/SKILL.md)
 
 ## Run a task
 
@@ -173,7 +173,7 @@ What stage is issue #42 in? Does it need anything from me?
 
 ### Inspect the project workflow
 
-Use `/agent-foreman:config-report` (or `/agent-foreman config`) to see each stage's work, assigned skills or
+Use `/agent-foreman:foreman-config` (or `/agent-foreman config`) to see each stage's work, assigned skills or
 prompts, and expected results. Use `/agent-foreman config plan` to see
 triage and when the implementation graph runs. Use `/agent-foreman config
 prompt redteam-review` for a step's prompt template.
@@ -183,16 +183,16 @@ prompt redteam-review` for a step's prompt template.
 Agent Foreman ships as modular skills under `skills/`:
 
 - `agent-foreman`: Main coordinator for running, watching, and merging tasks.
-- `setup`: First-time setup and targeted setting updates (`/agent-foreman:setup`).
-- `config-report`: Read-only workflow, stage, and prompt report (`/agent-foreman:config-report`).
-- `assign-tester`: Pre-merge, Preview, and Staging QA coordination (`/agent-foreman:assign-tester`).
-- `retro`: Retrospective facts, token usage, and rule replay (`/agent-foreman:retro`).
-- `error-report`: Structured error reporting for unexpected failures (`/agent-foreman:error-report`).
-- `assay`: Live verification probes, harness capability checks, policy validation, and rollback (`/agent-foreman:assay`).
+- `foreman-setup`: First-time setup and targeted setting updates (`/agent-foreman:foreman-setup`).
+- `foreman-config`: Read-only workflow, stage, and prompt report (`/agent-foreman:foreman-config`).
+- `foreman-tester`: Pre-merge, Preview, and Staging QA coordination (`/agent-foreman:foreman-tester`).
+- `foreman-retro`: Retrospective facts, token usage, and rule replay (`/agent-foreman:foreman-retro`).
+- `foreman-error`: Structured error reporting for unexpected failures (`/agent-foreman:foreman-error`).
+- `foreman-assay`: Live verification probes, harness capability checks, policy validation, and rollback (`/agent-foreman:foreman-assay`).
 
 ## Documentation
 
-- [Assay — independent verification & control core](skills/assay/ASSAY.md)
+- [Assay — independent verification & control core](skills/foreman-assay/ASSAY.md)
 - [Configure stages and skills](setup/loop.md), [machine setup](setup/project.md), and [permissions](setup/other.md)
 - [Stages and retry rules](ARCHITECTURE.md#6-loops) and [status reports](ARCHITECTURE.md#9-reporting)
 - [Terminal command layer and Herdr and Rex commands](ARCHITECTURE.md#terminal-command-layer)

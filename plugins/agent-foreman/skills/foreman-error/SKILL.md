@@ -1,5 +1,5 @@
 ---
-name: error-report
+name: foreman-error
 description: >-
   Open, collect evidence for, reproduce, analyze, and track an Agent Foreman
   error report in `error-reports/E<n>.json` using `scripts/errors.py`. Use when

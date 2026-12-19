@@ -1,5 +1,5 @@
 ---
-name: assay
+name: foreman-assay
 description: >-
   Run Agent Foreman's Assay verification probes, check harness capability
   compatibility, validate or diff policy snapshots, inspect episode ledger

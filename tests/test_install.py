@@ -66,7 +66,7 @@ class TestInstall(unittest.TestCase):
         self.assertEqual(zshrc.read_text(), "# Zsh settings\n")
         self.assertFalse((self.bin / "foreman-claude").exists())
         self.assertTrue((self.skill / "SKILL.md").is_file())
-        for name in ("agent-foreman", "setup", "config-report", "assign-tester", "retro", "error-report", "assay"):
+        for name in ("agent-foreman", "foreman-setup", "foreman-config", "foreman-tester", "foreman-retro", "foreman-error", "foreman-assay"):
             self.assertTrue((self.skill / "skills" / name / "SKILL.md").is_file(), name)
         self.assertTrue((self.skill / "terminals" / "codex.md").is_file())
         self.assertFalse((self.skill / ".claude-plugin").exists())
@@ -119,7 +119,7 @@ class TestInstall(unittest.TestCase):
                 self.assertEqual(json.loads((staged / "plugin.json").read_text())["name"], "agent-foreman")
                 self.assertTrue((staged / installer.MARKER).is_file())
                 self.assertTrue((staged / "agents" / "agent-foreman.md").is_file())
-                for name in ("agent-foreman", "setup", "config-report", "assign-tester", "retro", "error-report", "assay"):
+                for name in ("agent-foreman", "foreman-setup", "foreman-config", "foreman-tester", "foreman-retro", "foreman-error", "foreman-assay"):
                     skill_file = staged / "skills" / name / "SKILL.md"
                     self.assertTrue(skill_file.is_file(), name)
                     self.assertLess(skill_file.stat().st_size, 24_000, name)
@@ -219,7 +219,7 @@ class TestInstall(unittest.TestCase):
         plugin, = [entry for entry in json.loads(plugins.stdout) if entry["name"] == "agent-foreman"]
         self.assertTrue(plugin["enabled"])
         self.assertIn("agent-foreman", plugin["agents"])
-        for name in ("agent-foreman", "setup", "config-report", "assign-tester", "retro", "error-report", "assay"):
+        for name in ("agent-foreman", "foreman-setup", "foreman-config", "foreman-tester", "foreman-retro", "foreman-error", "foreman-assay"):
             self.assertIn(name, plugin["skills"])
         self.assertTrue(os.access(self.bin / "foreman-antigravity", os.X_OK))
         self.assertTrue(os.access(self.bin / "foreman-antigravity-auto", os.X_OK))

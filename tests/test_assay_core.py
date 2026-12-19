@@ -10,7 +10,7 @@ import unittest
 
 from helpers import ROOT, TempHome
 
-ASSAY_CLI = os.path.join(ROOT, "plugins", "agent-foreman", "skills", "assay", "scripts", "assay", "cli.py")
+ASSAY_CLI = os.path.join(ROOT, "plugins", "agent-foreman", "skills", "foreman-assay", "scripts", "assay", "cli.py")
 
 import assay
 

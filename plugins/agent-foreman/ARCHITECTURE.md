@@ -180,7 +180,7 @@ refuses the other one.
 - `config.py check` reports any difficulty without an eligible lead or
   checking profile.
 - **No `providers.json`** means the standard tiers above: the harness's own
-  models. `config.py providers --init` copies `skills/setup/providers.json.sample`, which
+  models. `config.py providers --init` copies `skills/foreman-setup/providers.json.sample`, which
   holds them, into the file to edit.
 
 ## 5. Difficulty
@@ -809,7 +809,7 @@ script compares a copy the lead can write against the record it cannot.
   tool and file-kind names, never the conversation's text. `usage.py
   report` lists the largest sources for the retro.
 - **Error reports**: `error-reports/E<n>.json` in the same folder, one per
-  problem, in one form (`errors.py`, `skills/error-report/SKILL.md`): what happened, the
+  problem, in one form (`errors.py`, `skills/foreman-error/SKILL.md`): what happened, the
   evidence, how to reproduce it, the cause, the fixes and their owners.
   `errors.py collect` copies the task's records into `E<n>/`, so they
   outlast the clean-up.
@@ -834,16 +834,17 @@ Codex (`$agent-foreman`).
 | Path | Holds |
 | --- | --- |
 | `skills/agent-foreman/SKILL.md` | The main foreman coordinator skill |
-| `skills/setup/SKILL.md` | Setup entry skill; drives `setup/{models,project,loop,other}.md` |
-| `skills/config-report/SKILL.md` | Read-only workflow, stage, and prompt report |
-| `skills/assign-tester/SKILL.md` | Pre-merge, Preview, and Staging QA coordination (also bundled for QA projects) |
-| `skills/retro/SKILL.md` | Retrospective facts, token usage, and rule replay |
-| `skills/error-report/SKILL.md` | Structured error report workflow (`errors.py`) |
+| `skills/foreman-setup/SKILL.md` | Setup entry skill; drives `setup/{models,project,loop,other}.md` |
+| `skills/foreman-config/SKILL.md` | Read-only workflow, stage, and prompt report |
+| `skills/foreman-tester/SKILL.md` | Pre-merge, Preview, and Staging QA coordination (also bundled for QA projects) |
+| `skills/foreman-retro/SKILL.md` | Retrospective facts, token usage, and rule replay |
+| `skills/foreman-error/SKILL.md` | Structured error report workflow (`errors.py`) |
+| `skills/foreman-assay/SKILL.md` | Live verification probes, policy validation, and harness checks (`assay`) |
 | `manage/*.md` | The foreman's step guides read on demand (`evidence`, `preflight`, `terminal-ops`, `watch`, `triage`, `brief`, `verification`, `merge`, `person`, `work-guide`, `work-record`) |
 | `setup/*.md` | Setup parts (`models.md`, `project.md`, `loop.md`, `other.md`) |
 | `skills/agent-foreman/loop.md` | The lead's guide to its loop; every bundle carries it as `loop.md` |
 | `scripts/`, `terminals/`, `adapters/`, `defaults.json` | The scripts, the terminal layer, the agent kinds, the standard settings |
-| `skills/setup/providers.json.sample` | The standard models by provider; setup copies it to `~/.config/agent-foreman/providers.json` for the person to edit |
+| `skills/foreman-setup/providers.json.sample` | The standard models by provider; setup copies it to `~/.config/agent-foreman/providers.json` for the person to edit |
 | `agents/agent-foreman.md` | `claude --agent agent-foreman`; only with the Claude Code plugin installed |
 | `antigravity/` | Native Antigravity plugin manifest and main agent (`foreman-antigravity`) |
 | `hooks/hooks.json` | The foreman's place across sessions (section 11); only with the plugin installed |

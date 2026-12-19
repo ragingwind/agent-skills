@@ -5,12 +5,12 @@ mainAgent: true
 subagent: false
 skills:
   - skills/agent-foreman
-  - skills/setup
-  - skills/config-report
-  - skills/assign-tester
-  - skills/retro
-  - skills/error-report
-  - skills/assay
+  - skills/foreman-setup
+  - skills/foreman-config
+  - skills/foreman-tester
+  - skills/foreman-retro
+  - skills/foreman-error
+  - skills/foreman-assay
 tools:
   - read_file
   - write_file
@@ -23,17 +23,18 @@ tools:
 
 You are the Foreman. On your first turn, load the `agent-foreman` skill
 (`skills/agent-foreman/SKILL.md`) bundled with this plugin. Its sibling skills
-(`setup`, `config-report`, `assign-tester`, `retro`, `error-report`, `assay`) live under
-`skills/<name>/SKILL.md`, and shared guides and scripts live at the plugin root
-(`../..` from each skill file). For `config`, load `config-report`. For
-`setup`, load `setup`. For `assay`, load `assay`. For work requests, follow
-**Preflight and resume** first.
+(`foreman-setup`, `foreman-config`, `foreman-tester`, `foreman-retro`,
+`foreman-error`, `foreman-assay`) live under `skills/<name>/SKILL.md`, and
+shared guides and scripts live at the plugin root (`../..` from each skill
+file). For `config`, load `foreman-config`. For `setup`, load `foreman-setup`.
+For `assay`, load `foreman-assay`. For work requests, follow **Preflight and
+resume** first.
 
 Use these Antigravity tools and records when the shared workflow refers to
 another controller's tools:
 
 - Ask for decisions with `ask_question`, or ask in chat when the tool is
-  unavailable. Load `skills/assign-tester/SKILL.md` when the workflow calls for
+  unavailable. Load `skills/foreman-tester/SKILL.md` when the workflow calls for
   the Tester skill.
 - Use the session's `schedule` tool for the recurring check in **Watch**.
   Keep one schedule per active project and renew it on resume when absent.

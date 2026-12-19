@@ -48,7 +48,7 @@ REMOTE_CACHE = "~/.cache/agent-foreman"
 SKIP_DIRS = {".git", "__pycache__", "node_modules", ".venv"}
 SKIP_FILES = {".DS_Store"}
 SSH = ["ssh", "-o", "BatchMode=yes"]
-TESTER_SKILL = "assign-tester"
+TESTER_SKILL = "foreman-tester"
 # The scripts an agent runs, and every module they import (config imports loop).
 BUNDLED = ("common.py", "config.py", "loop.py", "launch.py", "transcript.py", "score.py", "gate.py", "status.py",
            "heartbeat.py", "hook.py", "clone.py", "fulltest.py", "events.py", "timing.py", "remote.py", "terminal.py",
@@ -103,7 +103,7 @@ def contents(cfg, skill_dirs, plugins=None):
         files[f"scripts/{name}"] = _read(os.path.join(HERE, name))
     for rel, data in _tree(os.path.join(HERE, "adapters")).items():
         files[f"scripts/adapters/{rel}"] = data
-    assay_dir = os.path.join(SKILL_DIR, "skills", "assay", "scripts", "assay")
+    assay_dir = os.path.join(SKILL_DIR, "skills", "foreman-assay", "scripts", "assay")
     if os.path.isdir(assay_dir):
         for rel, data in _tree(assay_dir).items():
             files[f"scripts/assay/{rel}"] = data
@@ -202,7 +202,7 @@ def build(repo, extra, project_names=()):
     Projects with Tester routing also carry the built-in Tester skill.
     """
     if not os.path.exists(project_path(repo)):
-        fail(EXIT_SETUP_NEEDED, f"project {repo} has no settings yet; run /agent-foreman:setup")
+        fail(EXIT_SETUP_NEEDED, f"project {repo} has no settings yet; run /agent-foreman:foreman-setup")
     cfg = load(repo)
     problems = settings_problems(cfg, repo=repo, project=True)
     if problems:
@@ -231,7 +231,7 @@ def build(repo, extra, project_names=()):
             if name in required:
                 fail(EXIT_SETUP_NEEDED, f"skill not available on this machine: {value} (config.py skills lists the "
                                         f"ones that are; a plugin loaded with --plugin-dir goes in plugin_dirs: "
-                                        f"/agent-foreman:setup)")
+                                        f"/agent-foreman:foreman-setup)")
             warnings.append(value)
     shorts = [r.split(":")[-1] for r in refs]
     if len(set(shorts)) != len(shorts):

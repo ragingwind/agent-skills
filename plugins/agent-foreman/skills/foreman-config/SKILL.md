@@ -1,5 +1,5 @@
 ---
-name: config-report
+name: foreman-config
 description: Show an Agent Foreman project's saved workflow, including what each stage does, the skills or prompts it uses, and its expected results. Use for config reports, a single stage, or a step's prompt template.
 ---
 
@@ -7,7 +7,7 @@ description: Show an Agent Foreman project's saved workflow, including what each
 
 Report the workflow a new task would use. Use read-only queries and stop
 after showing the report. Setup and task execution have their own entry
-points in [Setup](../setup/SKILL.md) and [Agent Foreman](../agent-foreman/SKILL.md).
+points in [Setup](../foreman-setup/SKILL.md) and [Agent Foreman](../agent-foreman/SKILL.md).
 
 ## Read the effective settings
 

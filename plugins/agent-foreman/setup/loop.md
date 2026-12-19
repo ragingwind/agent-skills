@@ -19,7 +19,7 @@ stage; tab labels, status lines and reports follow the stages.
 ## View the workflow
 
 Use `/agent-foreman config` to read the saved workflow and the expected
-results of its stages. The [config-report skill](../skills/config-report/SKILL.md)
+results of its stages. The [foreman-config skill](../skills/foreman-config/SKILL.md)
 defines this report.
 
 ## Tester routing
@@ -40,7 +40,7 @@ High-risk work requiring human approval
 and work targeting a branch other than `main` use pre-merge QA. Give every
 step a skill or short instructions whose inputs, outputs and permitted
 actions fit the role. Keep the Builder's scenario format separate from the
-Tester's execution instructions. See [the Tester skill](../skills/assign-tester/SKILL.md#choose-the-route).
+Tester's execution instructions. See [the Tester skill](../skills/foreman-tester/SKILL.md#choose-the-route).
 
 ## 1. Detect
 
@@ -347,7 +347,7 @@ where that comes from, its level, and its state. The state is bound, the
 prompt, or open (a gap, or a question left for later). Use the approved
 step prompt for an unmatched step and the general description when no
 project prompt has been saved. Log the open steps, so the retro
-comes back to them (`../skills/retro/SKILL.md`):
+comes back to them (`../skills/foreman-retro/SKILL.md`):
 
 ```bash
 python3 <skill>/scripts/log.py add --project <repo> --event setup --text "<n> steps fitted, <m> open" \

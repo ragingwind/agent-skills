@@ -7,7 +7,7 @@ Part of the `agent-foreman` skill (`../skills/agent-foreman/SKILL.md`); its word
 1. **Project**: the person names the repository as `owner/name`; inside a
    checkout, `gh repo view --json nameWithOwner -q .nameWithOwner`.
 2. **Check**: `config.py check --project <repo>`. Exit 3: run the `setup`
-   skill (`skills/setup/SKILL.md`), then continue.
+   skill (`skills/foreman-setup/SKILL.md`), then continue.
 3. **Settings and memory**: `config.py show --project <repo>`; read
    `memory.md`. Read the work record: `work.py show --project <repo>`.
    When the project still has `ledger.md` or `issue-graph.json` and no work
@@ -78,7 +78,7 @@ the file they name. Then, at the start of every session, one resumed with
    - **It waits on the person**: ask again.
 3. Run `log.py pending-testers --project <repo>` for unresolved staging handoffs,
    including projects with no active item. When a handoff is
-   pending, load `assign-tester` (`skills/assign-tester/SKILL.md`) and follow **Test a merged change**.
+   pending, load `foreman-tester` (`skills/foreman-tester/SKILL.md`) and follow **Test a merged change**.
 4. Restore the project and PR watches (Preflight 7).
 5. Report once: each task, where it was, and what you resumed.
 6. Reclaim the items your earlier session held (`work.py claim --reclaim`)

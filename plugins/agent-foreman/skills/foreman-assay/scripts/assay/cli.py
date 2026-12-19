@@ -2,12 +2,12 @@
 """Standalone CLI for Assay — independent verification & control core for Agent Foreman.
 
 Examples:
-  python3 plugins/agent-foreman/skills/assay/scripts/assay/cli.py version
-  python3 plugins/agent-foreman/skills/assay/scripts/assay/cli.py verify
-  python3 plugins/agent-foreman/skills/assay/scripts/assay/cli.py policy init --store /path/to/store
-  python3 plugins/agent-foreman/skills/assay/scripts/assay/cli.py policy validate policy.json
-  python3 plugins/agent-foreman/skills/assay/scripts/assay/cli.py harness matrix
-  python3 plugins/agent-foreman/skills/assay/scripts/assay/cli.py ledger summary --store /path/to/store
+  python3 plugins/agent-foreman/skills/foreman-assay/scripts/assay/cli.py version
+  python3 plugins/agent-foreman/skills/foreman-assay/scripts/assay/cli.py verify
+  python3 plugins/agent-foreman/skills/foreman-assay/scripts/assay/cli.py policy init --store /path/to/store
+  python3 plugins/agent-foreman/skills/foreman-assay/scripts/assay/cli.py policy validate policy.json
+  python3 plugins/agent-foreman/skills/foreman-assay/scripts/assay/cli.py harness matrix
+  python3 plugins/agent-foreman/skills/foreman-assay/scripts/assay/cli.py ledger summary --store /path/to/store
 """
 from __future__ import annotations
 

@@ -182,7 +182,7 @@ head.
 Use handoff.md for the body unless the project provides its own format.
 Include a **How to test** section in each PR with steps, the expected
 result and a reference to the evidence from Verify.
-When the task's `loop.json` contains `qa`, load the `foreman-kit:assign-tester`
+When the task's `loop.json` contains `qa`, load the `foreman-kit:foreman-tester`
 skill and follow **Publish the handoff**. Use the pushed head and current
 verification evidence.
 For an issue-based task, include `Closes #N` in the body using the task's

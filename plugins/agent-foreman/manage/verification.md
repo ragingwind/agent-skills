@@ -27,7 +27,7 @@ when recording status. By default both steps belong to the `test` stage.
 A role that runs on another machine records there: check its end in the
 task folder on the machine it runs on, not only in this machine's
 `status.py read`.
-For a PR tested on Preview, load `assign-tester` and follow **Test a pull
+For a PR tested on Preview, load `foreman-tester` and follow **Test a pull
 request** before starting the Tester. For `qa.timing: after-merge`, the saved
 check steps contain only the pre-merge review roles. The Tester starts from
 the staging handoff.
