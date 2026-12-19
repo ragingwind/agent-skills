@@ -118,14 +118,14 @@ def check(path):
         return {"ours": True, "path": real, **json.load(f)}
 
 
-def _unsafe(path, push=True, restored=()):
+def _unsafe(path, push=True, restored=(), no_remote=False):
     """Why removing a clone would lose work, or "". A clone that cannot push
     (--no-push) holds a judging agent's checkout of commits that live in the
     lead's clone, so only its tracked-file changes count."""
     changed = [f for f in _git("diff", "--name-only", "HEAD", cwd=path).splitlines() if f not in restored]
     if changed:
         return "changes to tracked files: " + ", ".join(changed[:5])
-    if not push:
+    if not push or no_remote:
         return ""
     local = _git("rev-list", "--max-count=5", "HEAD", "--branches", "--not", "--remotes", cwd=path)
     if local:
@@ -141,7 +141,8 @@ def _remove_one(path, force):
     if here == found["path"] or here.startswith(found["path"] + os.sep):
         return "the working directory is inside it; run from outside"
     if not force:
-        reason = _unsafe(found["path"], found.get("push", True), set(found.get("restored", [])))
+        reason = _unsafe(found["path"], found.get("push", True), set(found.get("restored", [])),
+                         bool(found.get("no_remote")))
         if reason:
             return reason + " (--force removes it anyway)"
     shutil.rmtree(found["path"])
@@ -187,7 +188,8 @@ def restore_instructions(dest, sha):
     return restored
 
 
-def make(key, task, agent, source, ref, fresh=False, force=False, no_push=False, instructions_from=None):
+def make(key, task, agent, source, ref, fresh=False, force=False, no_push=False, instructions_from=None,
+         allow_no_remote=False):
     dest = clone_path(key, task, agent)
     if os.path.exists(dest):
         if not fresh:
@@ -201,31 +203,51 @@ def make(key, task, agent, source, ref, fresh=False, force=False, no_push=False,
     source = os.path.realpath(os.path.expanduser(source))
     if not os.path.exists(os.path.join(source, ".git")):
         return {"error": f"{source} is not a git checkout"}
+    no_remote = False
     try:
         origin = _git("remote", "get-url", "origin", cwd=source)
     except RuntimeError:
-        return {"error": f"{source} has no origin remote to push to"}
+        if not allow_no_remote:
+            return {"error": f"{source} has no origin remote to push to"}
+        origin = None
+        no_remote = True
     os.makedirs(os.path.dirname(dest), exist_ok=True)
     try:
         _git("clone", "--quiet", source, dest)
-        _git("remote", "set-url", "origin", origin, cwd=dest)
-        if no_push:
+        if origin is not None:
+            _git("remote", "set-url", "origin", origin, cwd=dest)
+            if no_push:
+                _git("remote", "set-url", "--push", "origin", NO_PUSH, cwd=dest)
+            _git("fetch", "--quiet", "--prune", "origin", cwd=dest)
+        elif no_push:
             _git("remote", "set-url", "--push", "origin", NO_PUSH, cwd=dest)
-        _git("fetch", "--quiet", "--prune", "origin", cwd=dest)
-        _git("checkout", "--quiet", "--detach", ref, cwd=dest)
+        checkout_ref = ref
+        if no_remote and subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"{checkout_ref}^{{commit}}"],
+                                        cwd=dest, capture_output=True).returncode != 0:
+            fallback = checkout_ref[len("origin/"):] if checkout_ref.startswith("origin/") else "HEAD"
+            if subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"{fallback}^{{commit}}"],
+                              cwd=dest, capture_output=True).returncode == 0:
+                checkout_ref = fallback
+        _git("checkout", "--quiet", "--detach", checkout_ref, cwd=dest)
         # The branch `git clone` made is the source's, not the agent's; the agent cuts its own.
         for branch in _git("for-each-ref", "--format=%(refname:short)", "refs/heads/", cwd=dest).split():
             _git("branch", "--quiet", "-D", branch, cwd=dest)
         restored = restore_instructions(dest, instructions_from) if instructions_from else []
+        mark = {"project": key, "task": task, "agent": agent, "source": source, "ref": ref, "push": not no_push,
+                "restored": restored, "made": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+        if no_remote:
+            mark["no_remote"] = True
         with open(os.path.join(dest, ".git", MARK), "w", encoding="utf-8") as f:
-            json.dump({"project": key, "task": task, "agent": agent, "source": source, "ref": ref, "push": not no_push,
-                       "restored": restored, "made": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}, f)
+            json.dump(mark, f)
         head = _git("rev-parse", "HEAD", cwd=dest)
     except RuntimeError as e:
         shutil.rmtree(dest, ignore_errors=True)
         return {"error": str(e)}
-    return {"path": dest, "status": "made", "origin": origin, "push": not no_push, "head": head,
-            "restored": restored}
+    out = {"path": dest, "status": "made", "origin": origin, "push": not no_push, "head": head,
+           "restored": restored}
+    if no_remote:
+        out["no_remote"] = True
+    return out
 
 
 def run(request):
@@ -592,7 +614,8 @@ def main(argv):
         else:
             if not (args.agent and args.ref):
                 return bad("make needs --agent and --ref")
-            source = args.source or load(args.project).get("machines", {}).get(args.machine)
+            proj_cfg = load(args.project)
+            source = args.source or proj_cfg.get("machines", {}).get(args.machine)
             if not source:
                 print(f"clone.py: no --from, and project {args.project} names no checkout on {args.machine}",
                       file=sys.stderr)
@@ -601,7 +624,8 @@ def main(argv):
                 return bad("--instructions-from takes a commit SHA, such as the base branch's head on GitHub")
             request = {"op": "make", "key": key, "task": args.task, "agent": args.agent, "source": source,
                        "ref": args.ref, "fresh": args.fresh, "force": args.force, "no_push": args.no_push,
-                       "instructions_from": args.instructions_from}
+                       "instructions_from": args.instructions_from,
+                       "allow_no_remote": proj_cfg.get("publish") == "local"}
     try:
         out = on_machine(args.machine, request, catalog())
     except (ValueError, RuntimeError) as e:

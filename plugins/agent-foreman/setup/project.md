@@ -200,3 +200,15 @@ or deploy/release commands):
 The bundle's `PreToolUse` hook (`hook.py guard`) blocks matching Bash/shell
 commands with exit 2 and records a `blocked-command` / `stop` event so the task
 stops and goes to the person.
+
+## Publish target (`publish`)
+
+By default (`"publish": "pr"`), tasks publish to GitHub pull requests. For
+projects that do not use GitHub pull requests:
+
+- `"publish": "branch"` — leads push a named branch to `origin`, the gate
+  checks that `origin/<branch>` matches `HEAD` (skipping PR/CI checks), and the
+  person merges the branch.
+- `"publish": "local"` — fallback for a repository with no remote. It is not
+  recommended, works on machine `local` only, and must be confirmed explicitly
+  during setup.
