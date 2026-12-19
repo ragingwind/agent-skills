@@ -277,6 +277,54 @@ class Session(unittest.TestCase):
         self.assertEqual((rep["totals"]["calls"], rep["totals"]["input"], rep["totals"]["cache_read"],
                           rep["totals"]["output"], rep["totals"]["last_context"]), (1, 1000, 400, 60, 1000))
 
+    def test_high_context_warns_and_rotation_handoff_is_consumed_once(self):
+        import memory
+        memory.add_entry(
+            "acme/api", "pin-gate", "rule", "Never bypass the gate", "Always run gate.py.",
+            pinned=True,
+        )
+        self.home.write("state/agent-foreman/projects/acme-api/terminals/10.json", {
+            "task": "10", "machine": "local", "backend": "rex", "pane": "block:1", "state": "open",
+        })
+        tr = self.write_transcript("big.jsonl", [
+            user("Keep going"),
+            {"type": "assistant", "message": {
+                "id": "m-big", "role": "assistant", "content": [text("working")],
+                "usage": {"input_tokens": 500, "cache_read_input_tokens": 2000,
+                          "cache_creation_input_tokens": 0, "output_tokens": 100},
+            }},
+        ])
+        # Trigger context warning with threshold=2000 (context=2500)
+        stop_in = json.dumps({"session_id": "R1", "transcript_path": tr, "cwd": self.repo,
+                              "hook_event_name": "Stop", "agent_type": "agent-foreman:agent-foreman"})
+        r_stop = run("session.py", "stop", stdin=stop_in, workdir=self.repo,
+                     env={"CLAUDE_PROJECT_DIR": self.repo, "AF_CONTEXT_WARN_TOKENS": "2000"})
+        self.assertEqual(r_stop.returncode, 0, r_stop.stderr)
+        warn = json.loads(r_stop.stdout)
+        self.assertIn("systemMessage", warn)
+        self.assertIn("session.py handoff --project acme/api --write", warn["systemMessage"])
+
+        usage_file = os.path.join(self.home.env["XDG_STATE_HOME"], "agent-foreman", "projects", "acme-api",
+                                  "turn-usage.jsonl")
+        with open(usage_file, encoding="utf-8") as f:
+            last_row = json.loads(f.read().splitlines()[-1])
+        self.assertTrue(last_row["rotation_recommended"])
+
+        # Write rotation handoff packet
+        r_ho = run("session.py", "handoff", "--project", "acme/api", "--write")
+        self.assertEqual(r_ho.returncode, 0, r_ho.stderr)
+        ho_info = json.loads(r_ho.stdout)
+        self.assertTrue(os.path.isfile(ho_info["path"]))
+        self.assertEqual(ho_info["omitted_mandatory"], [])
+
+        # New session startup consumes rotation-handoff.md once
+        started = self.started()
+        self.assertIn("Session rotation handoff for acme/api", started["additionalContext"])
+        self.assertIn("[m:pin-gate]", started["additionalContext"])
+        self.assertIn("task `10`", started["additionalContext"])
+        self.assertFalse(os.path.isfile(ho_info["path"]))
+        self.assertTrue(os.path.isfile(ho_info["path"][:-3] + ".consumed.md"))
+
 
 class Hooks(unittest.TestCase):
     def test_the_plugin_hooks_run_session_py(self):

@@ -148,6 +148,50 @@ class ProjectMemory(unittest.TestCase):
         self.assertIn("[m:never-merge-raw]", comp_out["additionalContext"])
         self.assertLessEqual(len(comp_out["additionalContext"]), 10000)
 
+    def test_structured_action_and_subject_matching_from_task_dir(self):
+        # Exact incident from #82: prompt says "do not rerun manual steps", naming neither "UI" nor "scenario"
+        memory.add_entry(
+            self.repo, "ui-qa-rerun", "rule",
+            "Independent QA reruns the scenario at the final head for UI tasks",
+            "Even if manual checks were done earlier, independent QA must rerun scenario.md at HEAD.",
+            scope="ui", keywords="ui, scenario, qa", actions="launch_qa", subjects="ui",
+        )
+        memory.add_entry(
+            self.repo, "merge-freeze", "rule",
+            "Confirm changelog before merging API changes",
+            "Check CHANGELOG.md before requesting merge on API tasks.",
+            scope="api", actions="request_merge", subjects="api",
+        )
+        # Pure keyword search with unrelated wording misses the rule
+        self.assertEqual(memory.search_entries(self.repo, "bypass browser walkthrough"), [])
+
+        # Structured compile auto-reads triage.kinds=["ui"] from loop.json and finds it
+        task_dir = os.path.dirname(self.home.write("t-ui/loop.json", {
+            "task": "77", "repo": self.repo, "difficulty": "mid", "machine": "m1",
+            "base": "main", "triage": {"kinds": ["ui"]},
+        }))
+        r, compiled = self.cli("compile", "--project", self.repo, "--action", "launch_qa",
+                               "--task-dir", task_dir, "--query", "bypass browser walkthrough")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        ids = [e["id"] for e in compiled["entries"]]
+        self.assertIn("ui-qa-rerun", ids)
+        self.assertNotIn("merge-freeze", ids)
+
+        # Does NOT spuriously match launch_qa for an api-only task
+        api_dir = os.path.dirname(self.home.write("t-api/loop.json", {
+            "task": "78", "repo": self.repo, "difficulty": "mid", "triage": {"kinds": ["api"]},
+        }))
+        _, api_compiled = self.cli("compile", "--project", self.repo, "--action", "launch_qa", "--task-dir", api_dir)
+        self.assertNotIn("ui-qa-rerun", [e["id"] for e in api_compiled["entries"]])
+
+        # eval supports structured action + subjects cases
+        cases = self.home.write("structured_cases.json", [
+            {"query": "bypass browser walkthrough", "action": "launch_qa", "subjects": ["ui"],
+             "expected": ["ui-qa-rerun"], "mandatory": ["ui-qa-rerun"]},
+        ])
+        _, ev = self.cli("eval", "--project", self.repo, "--cases", cases)
+        self.assertEqual((ev["recall_at_k"], ev["mandatory_misses"]), (1.0, 0))
+
 
 if __name__ == "__main__":
     unittest.main()

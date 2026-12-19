@@ -32,8 +32,10 @@ Usage:
          session in <state>/foreman/codex/ and adds it to the registry.
 
 Usage:
-  session.py stop|start|guard|codex|codex-guard < hook-input.json
+  session.py stop|start|prompt|guard|codex|codex-guard < hook-input.json
+  session.py handoff --project OWNER/REPO [--write] [--budget CHARS]
 """
+import argparse
 import datetime
 import hashlib
 import json
@@ -51,6 +53,7 @@ RECORDS = re.compile(r"(?:work\.json|ledger\.md|issue-graph\.json)(?!\.migrated)
 AGENT = {"agent-foreman", "agent-foreman:agent-foreman"}  # as a plugin agent, with the plugin's name first
 CONTEXT_MAX = 9000  # Claude Code moves a hook's added context over 10,000 characters to a file
 MESSAGE_MAX = 1500
+DEFAULT_CONTEXT_WARN_TOKENS = 200000
 SKIP = ("<task-notification", "<command-", "<local-command", "<system-reminder", "[Request interrupted",
         "This session is being continued from a previous conversation")  # notices, not the person
 
@@ -102,6 +105,135 @@ def turn_usage_path(repo):
 
 def turn_usage_state_path(repo):
     return os.path.join(project_dir(repo), "turn-usage.state.json")
+
+
+def rotation_handoff_path(repo):
+    return os.path.join(project_dir(repo), "rotation-handoff.md")
+
+
+def context_warn_threshold(repo):
+    """Context token threshold that recommends session rotation (0 disables)."""
+    env_val = os.environ.get("AF_CONTEXT_WARN_TOKENS")
+    if env_val is not None and env_val.strip() != "":
+        try:
+            return max(0, int(env_val.strip()))
+        except ValueError:
+            pass
+    try:
+        import config
+        val = config.load(repo).get("ops", {}).get("context_warn_tokens", DEFAULT_CONTEXT_WARN_TOKENS)
+        if isinstance(val, int) and not isinstance(val, bool) and val >= 0:
+            return val
+    except Exception:
+        pass
+    return DEFAULT_CONTEXT_WARN_TOKENS
+
+
+def build_handoff(repo, budget=8000):
+    """Compile a bounded session-rotation handoff packet from authoritative project
+    records (work digest, open terminals, pending testers, pinned & active memories)."""
+    sections = []
+    omitted_mandatory = []
+
+    last_ctx = None
+    usage_file = turn_usage_path(repo)
+    if os.path.isfile(usage_file):
+        try:
+            with open(usage_file, encoding="utf-8") as f:
+                for raw in f:
+                    try:
+                        r = json.loads(raw)
+                    except ValueError:
+                        continue
+                    if isinstance(r, dict) and isinstance(r.get("context"), int):
+                        last_ctx = r["context"]
+        except OSError:
+            pass
+    head = f"# Session rotation handoff for {repo}\n\nGenerated: {now()}"
+    if last_ctx is not None:
+        head += f" · Previous session context: {last_ctx:,} tokens"
+    sections.append(head)
+
+    # 1. Mandatory pinned rules & active memories first (never dropped silently).
+    try:
+        import memory
+        if os.path.isdir(memory.memories_dir(repo)):
+            mem_budget = max(1000, min(budget // 2, 4000))
+            compiled = memory.compile_context(repo, event="rotate", budget=mem_budget)
+            omitted_mandatory = compiled.get("omitted_mandatory") or []
+            if compiled.get("text"):
+                block = "## Pinned rules and active memories\n" + compiled["text"]
+                if omitted_mandatory:
+                    block += "\n- WARNING omitted mandatory memories (read with memory.py get): " + ", ".join(omitted_mandatory)
+                sections.append(block)
+    except Exception:
+        pass
+
+    # 2. Open terminals to reattach.
+    term_dir = Path(project_dir(repo)) / "terminals"
+    open_terms = []
+    if term_dir.is_dir():
+        for p in sorted(term_dir.glob("*.json")):
+            try:
+                ref = read_json(str(p))
+            except ValueError:
+                continue
+            if isinstance(ref, dict) and ref.get("state") in ("opening", "open"):
+                tag = " (adopted)" if ref.get("adopted") else ""
+                open_terms.append(
+                    f"- task `{ref.get('task') or p.stem}` · {ref.get('machine') or 'local'} · "
+                    f"{ref.get('backend') or '?'} · pane `{ref.get('pane') or '-'}`{tag}"
+                )
+    if open_terms:
+        sections.append("## Open terminals\n" + "\n".join(open_terms))
+
+    # 3. Pending staging testers.
+    try:
+        import log as _log
+        pending = _log.pending_testers(repo)
+        if pending:
+            lines = [f"- PR #{p.get('handoff', {}).get('data', {}).get('pr', '?')} ({p.get('state')})" for p in pending]
+            sections.append("## Pending testers\n" + "\n".join(lines))
+    except Exception:
+        pass
+
+    # 4. Work digest (if work.json exists).
+    try:
+        from common import work_path
+        if os.path.isfile(work_path(repo)):
+            import work as _work
+            ns = argparse.Namespace(project=repo, gh=False)
+            sections.append("## Work digest\n" + _work.cmd_digest(ns))
+    except Exception:
+        pass
+
+    text = "\n\n".join(sections)
+    if len(text) > budget:
+        suffix = "\n\n[truncated to budget; inspect work.py digest / memory.py stats for full records]"
+        text = text[: max(0, budget - len(suffix))].rstrip() + suffix
+    return {"repo": repo, "text": text, "chars": len(text), "omitted_mandatory": omitted_mandatory}
+
+
+def handoff_cli(argv):
+    ap = argparse.ArgumentParser(prog="session.py handoff")
+    ap.add_argument("--project", required=True, metavar="OWNER/REPO")
+    ap.add_argument("--write", action="store_true", help="save to rotation-handoff.md for the next SessionStart")
+    ap.add_argument("--budget", type=int, default=8000)
+    args = ap.parse_args(argv)
+    if not REPO.fullmatch(args.project):
+        print(f"session.py: --project must look like owner/name, not {args.project!r}", file=sys.stderr)
+        return 2
+    built = build_handoff(args.project, budget=max(500, args.budget))
+    if args.write:
+        dest = rotation_handoff_path(args.project)
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        with open(dest, "w", encoding="utf-8") as f:
+            f.write(built["text"] + "\n")
+        print(json.dumps({"path": dest, "chars": built["chars"],
+                          "omitted_mandatory": built["omitted_mandatory"]}, ensure_ascii=False, indent=2))
+    else:
+        print(built["text"])
+    return 0
 
 
 def _extract_turn_usage(transcript, harness, cursor):
@@ -216,6 +348,10 @@ def record_turn_usage(name, session, transcript, harness, at):
     if summary is None:
         return None
     row = {"time": at, "session": session, "harness": harness, **summary}
+    threshold = context_warn_threshold(name)
+    ctx = row.get("context")
+    if threshold > 0 and isinstance(ctx, int) and ctx >= threshold:
+        row["rotation_recommended"] = True
     path = turn_usage_path(name)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "a", encoding="utf-8") as f:
@@ -318,6 +454,8 @@ def off_the_dag():
 
 
 def main():
+    if len(sys.argv) >= 2 and sys.argv[1] == "handoff":
+        return handoff_cli(sys.argv[2:])
     if len(sys.argv) != 2 or sys.argv[1] not in ("stop", "start", "prompt", "codex", "guard", "codex-guard"):
         print(__doc__, file=sys.stderr)
         return 2
@@ -347,7 +485,7 @@ def main():
         write_json(path, entry)
         register(name, {"session": entry["session"], "transcript": entry["transcript"], "harness": "claude",
                         "cwd": cwd, "at": entry["at"]})
-        record_turn_usage(name, entry["session"], entry["transcript"], "claude", entry["at"])
+        usage_row = record_turn_usage(name, entry["session"], entry["transcript"], "claude", entry["at"])
         if data.get("stop_hook_active"):
             return 0
         found = off_the_dag()
@@ -356,6 +494,15 @@ def main():
             print(json.dumps({"decision": "block",
                               "reason": "Work is off the DAG (work.py check). Fix these, or tell the person why "
                                         "they stay:\n" + "\n".join(lines)}, ensure_ascii=False))
+            return 0
+        if usage_row and usage_row.get("rotation_recommended"):
+            limit = context_warn_threshold(name)
+            print(json.dumps({
+                "systemMessage": (
+                    f"agent-foreman: context reached {usage_row['context']:,} tokens (threshold {limit:,}). "
+                    f"Rotate cleanly with `session.py handoff --project {name} --write` and start a fresh foreman session."
+                ),
+            }, ensure_ascii=False))
         return 0
     if sys.argv[1] == "prompt":
         prompt_text = data.get("prompt") or ""
@@ -393,6 +540,18 @@ def main():
             saved = json.load(f)
     except FileNotFoundError:
         saved = None
+    handoff_file = rotation_handoff_path(name) if REPO.fullmatch(name) else None
+    if handoff_file and os.path.isfile(handoff_file):
+        try:
+            with open(handoff_file, encoding="utf-8") as f:
+                handoff_text = f.read().strip()
+        except OSError:
+            handoff_text = ""
+        if handoff_text:
+            os.replace(handoff_file, handoff_file[:-3] + ".consumed.md")
+            out["additionalContext"] = handoff_text[:CONTEXT_MAX]
+            print(json.dumps({"hookSpecificOutput": out}, ensure_ascii=False))
+            return 0
     parts = []
     if saved and saved["session"] != data["session_id"] and os.path.isfile(saved["transcript"]):
         parts.append(context(saved, name))

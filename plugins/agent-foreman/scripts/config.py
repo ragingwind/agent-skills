@@ -784,6 +784,10 @@ def validate(cfg, saved=None, skills=None, project=False):
         problems.append("ops: disk_min_free_gb must be a number of gigabytes, 0 or more")
     if not isinstance(ops.get("after_merge", []), list):
         problems.append("ops: after_merge must be a list of steps")
+    if "context_warn_tokens" in ops:
+        cwt = ops["context_warn_tokens"]
+        if not isinstance(cwt, int) or isinstance(cwt, bool) or cwt < 0:
+            problems.append("ops: context_warn_tokens must be a whole number of tokens (0 to disable)")
 
     if project:
         qa_policy = ops.get("qa")
