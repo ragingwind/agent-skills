@@ -480,14 +480,18 @@ def match_structured(repo, action=None, subjects=(), limit=10):
             score = 4.0 + len(sub_hits) * 2.0
         scored.append({**e, "score": round(score, 3), "matched_by": "structured"})
     scored.sort(key=lambda e: (-e["score"], -int(e["pinned"]), e["id"]))
-    return scored[:limit]
+    return scored if limit is None else scored[:limit]
 
 
 def compile_context(repo, event="startup", task=None, task_dir=None, action=None, subjects=(),
-                    query=None, session_id=None, budget=DEFAULT_BUDGET):
-    """Compile bounded working context: mandatory pinned rules first, then structured
-    (action, subjects) matches, then active task/scope entries, then query matches.
-    Reports any omitted mandatory items."""
+                    query=None, session_id=None, budget=DEFAULT_BUDGET, strict=False):
+    """Compile bounded working context: complete mandatory set (pinned + matching
+    structured rules without a 10-item truncation cap) first, then optional
+    structured matches, active task/scope entries, and query matches (F12).
+    Verifies post-assembly inclusion of every required entry and raises
+    ContextCompileError when `strict=True` and any mandatory rule is omitted."""
+    from engine.context import ContextCompileError
+
     if event in ("compact", "rotate") and session_id:
         reset_session(repo, session_id)
     db, _ = sync_index(repo)
@@ -496,18 +500,29 @@ def compile_context(repo, event="startup", task=None, task_dir=None, action=None
             "SELECT * FROM entries WHERE status = 'active' ORDER BY pinned DESC, kind, id").fetchall()]
     finally:
         db.close()
-    pinned = [e for e in active if e["pinned"]]
+    pinned = sorted((e for e in active if e["pinned"]), key=lambda e: e["id"])
     all_subjects = _split_tags(list(subjects or []) + subjects_from_task_dir(task_dir))
     if task:
         all_subjects = _split_tags(all_subjects + [f"task:{task}"])
 
+    # Determine complete structured match set BEFORE applying any limit (F12).
+    all_structured = match_structured(repo, action=action, subjects=all_subjects, limit=None)
+    mandatory_structured = [
+        e for e in all_structured
+        if not e["pinned"] and e.get("kind") == "rule"
+    ]
+    optional_structured = [e for e in all_structured if e not in mandatory_structured][:10]
+
     included, omitted_mandatory, lines, chars = [], [], [], 0
     seen = set()
+    mandatory_ids = []
 
     def try_add(e, mandatory=False):
         nonlocal chars
         if e["id"] in seen:
             return
+        if mandatory:
+            mandatory_ids.append(e["id"])
         line = f"- [m:{e['id']}] ({e['kind']}, {e['scope']}) {e['summary']}"
         if chars + len(line) + 1 > budget:
             if mandatory:
@@ -518,12 +533,14 @@ def compile_context(repo, event="startup", task=None, task_dir=None, action=None
         lines.append(line)
         chars += len(line) + 1
 
-    # 1. Mandatory pinned rules always come first.
+    # 1. Complete mandatory set first (all pinned + all matching structured rules, uncapped).
     for e in pinned:
         try_add(e, mandatory=True)
+    for e in mandatory_structured:
+        try_add(e, mandatory=True)
 
-    # 2. Structured (action, subjects) matches — finds rules even when query text has no matching words.
-    for e in match_structured(repo, action=action, subjects=all_subjects, limit=10):
+    # 2. Optional structured matches.
+    for e in optional_structured:
         try_add(e)
 
     # 3. Task-scoped or active-work entries.
@@ -548,15 +565,26 @@ def compile_context(repo, event="startup", task=None, task_dir=None, action=None
         for e in search_entries(repo, query, limit=5):
             try_add(e)
 
+    text = "\n".join(lines)
+    # Post-serialization check: confirm every non-omitted mandatory ID is present in text (F12).
+    for rid in mandatory_ids:
+        if rid not in omitted_mandatory and f"[m:{rid}]" not in text:
+            omitted_mandatory.append(rid)
+
+    if strict and omitted_mandatory:
+        raise ContextCompileError(f"mandatory memories omitted under budget {budget}: {', '.join(omitted_mandatory)}")
+
     return {
         "event": event,
         "budget": budget,
         "chars": chars,
+        "bytes": len(text.encode("utf-8")),
         "action": action or "",
         "subjects": all_subjects,
         "entries": included,
+        "mandatory_ids": mandatory_ids,
         "omitted_mandatory": omitted_mandatory,
-        "text": "\n".join(lines),
+        "text": text,
     }
 
 

@@ -191,6 +191,7 @@ Agent Foreman ships as modular skills under `skills/`:
 
 ## Documentation
 
+- [Dual-Loop Engine (separated core, fault-injection & CLI)](ENGINE.md) ([한국어](ENGINE.kr.md))
 - [Configure stages and skills](setup/loop.md), [machine setup](setup/project.md), and [permissions](setup/other.md)
 - [Stages and retry rules](ARCHITECTURE.md#6-loops) and [status reports](ARCHITECTURE.md#9-reporting)
 - [Terminal command layer and Herdr and Rex commands](ARCHITECTURE.md#terminal-command-layer)

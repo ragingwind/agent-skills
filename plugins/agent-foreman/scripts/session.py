@@ -149,12 +149,12 @@ def build_handoff(repo, budget=8000):
                         last_ctx = r["context"]
         except OSError:
             pass
-    head = f"# Session rotation handoff for {repo}\n\nGenerated: {now()}"
-    if last_ctx is not None:
-        head += f" · Previous session context: {last_ctx:,} tokens"
-    sections.append(head)
+    # Stable prefix FIRST for cache reuse; volatile timestamp/context metadata goes in tail (F29).
+    sections.append(f"# Session rotation handoff for {repo}")
 
-    # 1. Mandatory pinned rules & active memories first (never dropped silently).
+    # 1. Mandatory pinned rules & active memories first (never dropped or truncated silently, F12).
+    compile_error = None
+    mandatory_section = ""
     try:
         import memory
         if os.path.isdir(memory.memories_dir(repo)):
@@ -162,12 +162,16 @@ def build_handoff(repo, budget=8000):
             compiled = memory.compile_context(repo, event="rotate", budget=mem_budget)
             omitted_mandatory = compiled.get("omitted_mandatory") or []
             if compiled.get("text"):
-                block = "## Pinned rules and active memories\n" + compiled["text"]
+                mandatory_section = "## Pinned rules and active memories\n" + compiled["text"]
                 if omitted_mandatory:
-                    block += "\n- WARNING omitted mandatory memories (read with memory.py get): " + ", ".join(omitted_mandatory)
-                sections.append(block)
-    except Exception:
-        pass
+                    mandatory_section += (
+                        "\n- WARNING omitted mandatory memories (read with memory.py get): "
+                        + ", ".join(omitted_mandatory)
+                    )
+                sections.append(mandatory_section)
+    except Exception as exc:
+        compile_error = str(exc)
+        sections.append(f"## Pinned rules and active memories\n- ERROR compiling mandatory memory: {compile_error}")
 
     # 2. Open terminals to reattach.
     term_dir = Path(project_dir(repo)) / "terminals"
@@ -207,11 +211,38 @@ def build_handoff(repo, budget=8000):
     except Exception:
         pass
 
-    text = "\n\n".join(sections)
-    if len(text) > budget:
+    # 5. Volatile tail (timestamp and previous context size) placed last to keep prefix stable (F29).
+    meta = f"## Session metadata\n- Generated: {now()}"
+    if last_ctx is not None:
+        meta += f"\n- Previous session context: {last_ctx:,} tokens"
+    sections.append(meta)
+
+    # Never post-truncate the mandatory prefix; trim only trailing non-mandatory sections (F12).
+    prefix_parts = sections[: 2 if mandatory_section else 1]
+    tail_parts = sections[len(prefix_parts) :]
+    prefix_text = "\n\n".join(prefix_parts)
+    if tail_parts:
+        full_text = prefix_text + "\n\n" + "\n\n".join(tail_parts)
+    else:
+        full_text = prefix_text
+    if len(full_text) > budget and len(prefix_text) < budget:
         suffix = "\n\n[truncated to budget; inspect work.py digest / memory.py stats for full records]"
-        text = text[: max(0, budget - len(suffix))].rstrip() + suffix
-    return {"repo": repo, "text": text, "chars": len(text), "omitted_mandatory": omitted_mandatory}
+        remaining = max(0, budget - len(prefix_text) - len(suffix) - 2)
+        trimmed_tail = ("\n\n".join(tail_parts))[:remaining].rstrip()
+        text = prefix_text + ("\n\n" + trimmed_tail if trimmed_tail else "") + suffix
+    elif len(full_text) > budget:
+        # Mandatory prefix alone exceeded budget; preserve intact and signal via compile_error/omitted.
+        text = prefix_text
+    else:
+        text = full_text
+    return {
+        "repo": repo,
+        "text": text,
+        "chars": len(text),
+        "bytes": len(text.encode("utf-8")),
+        "omitted_mandatory": omitted_mandatory,
+        "compile_error": compile_error,
+    }
 
 
 def handoff_cli(argv):
@@ -324,39 +355,79 @@ def _extract_turn_usage(transcript, harness, cursor):
             "output": out, "context": last_ctx}, next_cursor
 
 
+def telemetry_capability(harness):
+    """Return the declared usage telemetry capability mode for `harness` (F15, F33)."""
+    from engine.harness import harness_capabilities
+    try:
+        return harness_capabilities(harness)["usage_telemetry"]
+    except ValueError:
+        return "UNAVAILABLE"
+
+
 def record_turn_usage(name, session, transcript, harness, at):
     """Append one turn's token usage and last-call context size to the project's
-    turn-usage.jsonl, tracking each session's byte offset incrementally."""
+    turn-usage.jsonl, persisting the event BEFORE advancing the byte cursor with
+    stable event_id deduplication (F27)."""
+    from engine.ledger import stable_event_id
+    from engine.policy import file_lock
+
     if not (REPO.fullmatch(name) and session and isinstance(transcript, str) and os.path.isfile(transcript)):
         return None
     state_file = turn_usage_state_path(name)
-    try:
-        state = read_json(state_file)
-    except ValueError:
-        state = {}
-    if not isinstance(state, dict):
-        state = {}
-    key = f"{harness}:{session}"
-    cursor = state.get(key) if isinstance(state.get(key), dict) else {}
-    try:
-        summary, next_cursor = _extract_turn_usage(transcript, harness, cursor)
-    except OSError:
-        return None
-    if next_cursor != cursor:
-        state[key] = next_cursor
-        write_json(state_file, state)
-    if summary is None:
-        return None
-    row = {"time": at, "session": session, "harness": harness, **summary}
-    threshold = context_warn_threshold(name)
-    ctx = row.get("context")
-    if threshold > 0 and isinstance(ctx, int) and ctx >= threshold:
-        row["rotation_recommended"] = True
-    path = turn_usage_path(name)
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "a", encoding="utf-8") as f:
-        f.write(json.dumps(row, ensure_ascii=False) + "\n")
-    return row
+    lock_file = Path(os.path.dirname(state_file)) / ".turn-usage.lock"
+    with file_lock(lock_file):
+        try:
+            state = read_json(state_file)
+        except ValueError:
+            state = {}
+        if not isinstance(state, dict):
+            state = {}
+        key = f"{harness}:{session}"
+        cursor = state.get(key) if isinstance(state.get(key), dict) else {}
+        try:
+            summary, next_cursor = _extract_turn_usage(transcript, harness, cursor)
+        except OSError:
+            return None
+        row = None
+        if summary is not None:
+            event_id = stable_event_id(f"{key}:{transcript}", next_cursor["offset"])
+            row = {
+                "event_id": event_id,
+                "time": at,
+                "session": session,
+                "harness": harness,
+                "telemetry_mode": telemetry_capability(harness),
+                **summary,
+            }
+            threshold = context_warn_threshold(name)
+            ctx = row.get("context")
+            if threshold > 0 and isinstance(ctx, int) and ctx >= threshold:
+                row["rotation_recommended"] = True
+            path = turn_usage_path(name)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            already_recorded = False
+            if os.path.isfile(path):
+                try:
+                    with open(path, encoding="utf-8") as existing:
+                        for raw in existing:
+                            if event_id in raw:
+                                try:
+                                    if json.loads(raw).get("event_id") == event_id:
+                                        already_recorded = True
+                                        break
+                                except ValueError:
+                                    continue
+                except OSError:
+                    pass
+            if not already_recorded:
+                with open(path, "a", encoding="utf-8") as f:
+                    f.write(json.dumps(row, ensure_ascii=False) + "\n")
+                    f.flush()
+                    os.fsync(f.fileno())
+        if next_cursor != cursor:
+            state[key] = next_cursor
+            write_json(state_file, state)
+        return row
 
 
 def record_codex(data):
