@@ -40,10 +40,14 @@ language. Describe every configured step under its stage.
   unset.
 - **Expected result.** Name the artifact or verdict and explain what it
   must demonstrate. Ground this in `does`, `records`, the role verdict,
-  and the step's `next` outcomes. Use `run` to explain conditions and
-  follow the enabled path when a step is skipped. Mention consequential
-  gates and what goes back for rework. Apply the same rules to project
-  steps that extend the default workflow.
+  and the step's `next` outcomes. Use `run` to explain difficulty/triviality
+  conditions and follow the enabled path when a step is skipped. For
+  `loop.check` roles, also explain that Redteam (`deep-review`) and Tester
+  (`user-scenario`) are filtered per task by change `kinds` (`score.py
+  checks`), `loop.epic.defer`, and `ops.qa` timing—the task's rendered
+  `loop.json.check` is authoritative. Mention consequential gates and what
+  goes back for rework. Apply the same rules to project steps that extend
+  the default workflow.
 
 Show Foreman's triage first, followed by the Lead's plan.
 

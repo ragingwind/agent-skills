@@ -55,13 +55,17 @@ The merge gate checks the fields and head against GitHub.
 
 Start the Tester when the checked PR head and handoff are ready. For a
 Preview deployment, confirm its successful status, URL and exact PR head
-using the project's deployment record. Pass the URL to `loop.py prompt
---step <QA step> --task-dir <task folder> --qa-preview <URL> <deployed SHA>` in the QA
-checkout at that head. QA uses the deployed service for the scenario and
-the checkout for configured source tests. If Preview is optional and
-unavailable, use the project's clean-checkout QA procedure. If Preview
-is required, report that the test is blocked until a matching deployment
-exists. Post results on the PR and rerun affected checks after fixes.
+using the project's deployment record. Run QA in the QA checkout at that
+head with `python3 <bundle>/scripts/loop.py run --step <QA step> --task-dir
+<task folder> --qa-preview <URL> <deployed SHA>` (reserve `loop.py prompt`
+for inspecting launch commands; follow exit-code and retry handling in
+`../../manage/verification.md`). QA uses the deployed service for the
+scenario and the checkout for configured source tests. If Preview is
+optional and unavailable, use the project's clean-checkout QA procedure. If
+Preview is required, report that the test is blocked until a matching
+deployment exists. The Tester returns its answer to Foreman; Foreman posts
+the saved answer with `loop.py post` only when `loop.json` has
+`"post_answers": true`. Rerun affected checks after fixes.
 
 ## Save the staging handoff
 
@@ -70,7 +74,11 @@ Before handing off a gate-passed PR to merge, write a handoff with
 --data <JSON>`. Include the PR number and URL, PR head, `How to test` text
 and evidence URL, staging environment and eligible Tester profiles from
 `loop.json`. Use `pr`, `pr_head`, and `environment` consistently on
-the handoff, start and result so a later attempt is matched to its own PR revision.
+the handoff, start and result so a later attempt is matched to its own PR
+revision. Note that `pending-testers` ignores a `pr_head` already seen for
+the same `(pr, environment)`, so if a PR reverts to a previously handed-off
+SHA, reconcile against the PR's actual merged head on GitHub before
+cleanup.
 
 ## Test a merged change
 
@@ -81,23 +89,36 @@ the handoff, start and result so a later attempt is matched to its own PR revisi
    status. Confirm the live service runs that SHA. A later main deployment
    can cover multiple handoffs when each merge is an ancestor of the
    deployed commit. Record a blocker if the deployment cannot be verified.
-2. Start one QA run for that deployment and handoff. Record a
-   `tester-start` event with the PR, merged SHA, deployed SHA, environment,
-   URL and result path. Put the deployed commit in `deployed_sha`.
-   Check existing starts and results before resuming
-   to avoid duplicate runs. Treat a tag on the same commit as a version
-   label. A single Foreman owns this queue.
-3. Give the Tester a prompt with the URL, deployed SHA, prerequisites,
-   test account and PR procedure. Use a separate prompt-mode agent
-   with `launch.py --print --no-edit`. The Tester exercises the deployed
-   UI, CLI or API and records each expected and actual result. The Tester
-   checks the deployment version again before accepting the run. Keep
-   full source-checkout tests separate from deployed scenarios.
-4. Record a `tester-result` event with the same identifiers and links
-   to evidence. Put **pass**, **fail** or **blocked** in `verdict`.
-   A blocked run stays in the queue. On a product failure, the Foreman
-   records the resulting issue in `issue_url` to complete the handoff.
-   File the issue with the original PR, deployed
-   SHA, reproducible steps and output. Builder makes a fix PR. Tester
-   repeats the failing scenario on the deployed fix. Keep unresolved
-   staging work in the status report after Builder cleanup.
+2. Start one QA run for that deployment and handoff. Give every attempt—
+   including a retry after `blocked` on the same `deployed_sha`—its own
+   unique `result_path` stored outside the task folder (for example under
+   the project state directory) so it survives Builder cleanup. Record a
+   `tester-start` event with the PR, `pr_head`, merged SHA, `deployed_sha`,
+   `environment`, URL and `result_path`. Check existing starts and results
+   before resuming to avoid duplicate runs. Treat a tag on the same commit
+   as a version label. A single Foreman owns this queue.
+3. Write the Tester prompt (with the URL, deployed SHA, prerequisites, test
+   account and PR procedure) to a per-attempt prompt file and run a
+   separate prompt-mode agent with an eligible Tester profile from the
+   handoff:
+
+   ```bash
+   python3 <bundle>/scripts/launch.py <eligible-profile> --print --no-edit \
+     --prompt-file <attempt-prompt> --out <result_path>
+   ```
+
+   Do not pass `--role` for post-merge staging runs (it requires a task
+   folder `reviews/` output path and a git checkout). The Tester exercises
+   the deployed UI, CLI or API and records each expected and actual result.
+   The Tester checks the deployment version again before accepting the run.
+   Keep full source-checkout tests separate from deployed scenarios.
+4. Record a `tester-result` event with the exact same `pr`, `pr_head`,
+   `environment`, `deployed_sha`, and `result_path` as `tester-start`, plus
+   links to evidence. Put **pass**, **fail** or **blocked** in `verdict`
+   and recheck `log.py pending-testers --project <repo>` after the update.
+   A blocked run stays in the queue (a retry needs a new unique
+   `result_path`). On a product failure, the Foreman records the resulting
+   issue in `issue_url` to complete the handoff. File the issue with the
+   original PR, deployed SHA, reproducible steps and output. Builder makes
+   a fix PR. Tester repeats the failing scenario on the deployed fix. Keep
+   unresolved staging work in the status report after Builder cleanup.

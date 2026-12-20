@@ -23,7 +23,10 @@ the person asks, run one.
    it adopted, and `handoffs`: how long each handoff waited for you.
    Then the foreman's own token use: `usage.py collect --project <repo>`,
    then `usage.py report --project <repo> [--days <days since the last
-   retro>]`.
+   retro>]`. `usage.py` supports only `claude` and `codex`; in an Antigravity
+   controller session, report controller usage telemetry as unavailable (and
+   name the harnesses/sessions included if reporting historical Claude or
+   Codex data).
 2. **Judge them against the loop** (`loop.py show --project <repo>`, and
    `--loop check`):
    - **A missing step, check or skill**: the same kind of finding, QA
@@ -55,7 +58,15 @@ the person asks, run one.
    file and run `retro.py replay --project <repo> --settings <file> [--since
    <time>]`. Put its numbers with the proposal: the baseline's and the
    candidate's changed tasks, misses (task ids and must-fix counts), minutes
-   saved and added, and escapes. Leave `hindsight` out of the case for it.
+   saved and added, and **historical** escapes among affected tasks—always
+   include `candidate_escape_outcome` (`UNKNOWN`) and
+   `requires_prospective_evaluation`, and never present offline replay as
+   proving zero escapes for dropped checks. Note also that replay keeps saved
+   explicit `qa` routing decisions and only re-evaluates candidate eligibility
+   constraints (difficulty, branch, staging environment); it does not simulate
+   how changing `ops.qa.default` would change future Foreman timing choices,
+   so report that counterfactual as unevaluated. Leave `hindsight` out of the
+   case for it.
 4. **Ask** with AskUserQuestion (or the harness question tool), one question
    per change, up to four per call, the recommended option first. Save the
    ones the person picks (`../foreman-setup/SKILL.md` saves).

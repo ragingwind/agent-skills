@@ -29,7 +29,10 @@ root directory (`../..` from this file).
 
 First look for an open report of the same problem: `python3
 <skill>/scripts/errors.py list --project <repo> --status open`. When there
-is one, add to it (step 2). Otherwise:
+is one for the same task, add to it (step 2). When the same failure occurs on
+a different task, either attach that task's artifacts under a distinct path
+with `errors.py add --to evidence` (do not rerun `collect` into the existing
+report) or open a new report linked to the existing one. Otherwise:
 
 ```bash
 python3 <skill>/scripts/errors.py new --project <repo> --title "<what went wrong, in one line>" \
@@ -61,11 +64,16 @@ Copy the task's records before the clean-up removes them:
 python3 <skill>/scripts/errors.py collect --project <repo> --id <E n>
 ```
 
-It copies the task folder to `<E n>/task/`: from your archive when the task
-was archived, else from the task's machine. It also copies your log lines
-for the task to `<E n>/log.jsonl`. Then add, one item each, what it does not
-copy: a pane's screen (save terminal `read` output to a file in `<E n>/`), a
-part of a transcript, or a command with its output:
+It copies the report's primary task folder to `<E n>/task/` (from your
+archive when the task was archived, else from the task's machine) and writes
+that task's log lines to `<E n>/log.jsonl`. Because `collect` defaults to the
+report's original task and overwrites `<E n>/task/` and `<E n>/log.jsonl` in
+place, run it only for the report's primary task; for a second task's
+occurrence, save files under a separate subdirectory (such as
+`<E n>/task-<task>/`) and attach them with `add --to evidence` instead. Then
+add, one item each, what `collect` does not copy: a pane's screen (save
+terminal `read` output to a file in `<E n>/`), a part of a transcript, or a
+command with its output:
 
 ```bash
 python3 <skill>/scripts/errors.py add --project <repo> --id <E n> --to evidence \

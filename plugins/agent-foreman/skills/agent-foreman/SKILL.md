@@ -35,11 +35,11 @@ Load or follow the matching sibling skill when a request targets one of these wo
 
 | Request | Skill | Path |
 | --- | --- | --- |
-| First-time setup or changing a setting | `foreman-setup` | `../foreman-setup/SKILL.md` |
+| First-time setup or changing a setting (`setup`) | `foreman-setup` | `../foreman-setup/SKILL.md` |
 | Inspect workflow, stage, or step prompt (`config`) | `foreman-config` | `../foreman-config/SKILL.md` |
 | Pre-merge / Preview / Staging QA coordination | `foreman-tester` | `../foreman-tester/SKILL.md` |
 | Retrospective analysis and rule replay (`retro`) | `foreman-retro` | `../foreman-retro/SKILL.md` |
-| Record and investigate an unexpected failure | `foreman-error` | `../foreman-error/SKILL.md` |
+| Record and investigate an unexpected failure (`error-report`) | `foreman-error` | `../foreman-error/SKILL.md` |
 | Verify Foreman health, harness capabilities, policies, or ledger (`assay`) | `foreman-assay` | `../foreman-assay/SKILL.md` |
 
 For `config`, `config <stage>`, or `config prompt <step>`, follow
@@ -54,6 +54,13 @@ machine, tab, and pane lifecycle, with Codex-specific setup, launch, and wait
 instructions. Follow its Codex launch and resume steps where they differ from
 the shared flow. Use it when a guide names `CronCreate`, `run_in_background`,
 `AskUserQuestion`, or Claude's edit tool.
+
+When the user starts Foreman in Antigravity, including with
+`foreman-antigravity`, follow the controller tool mappings in
+`../../antigravity/agents/agent-foreman.md` (`ask_question`, `schedule`,
+background shell tasks, and `/resume`). Antigravity is a controller harness
+only; worker leads and roles run on the Claude Code or Codex profile saved in
+the task's `loop.json`.
 
 Read this file, the guides in `../../manage/terminal-ops.md` for the running
 modes and agent kinds, and each project's work record and memory at the start
@@ -181,9 +188,10 @@ batch runner. The foreman starts every lead, and the foreman merges.
 
 Use the mode in `loop.json`. For `prompt`, follow **Lead** in
 `../../terminals/prompt.md` and route its saved report to Watch. For a pane
-task, use **Start a lead** in `../../terminals/codex.md` when running Codex.
-In Claude Code, use these steps. Tasks saved before triage keep their original
-mode.
+task, use **Start a lead** in `../../terminals/codex.md` when running a Codex
+controller. In Claude Code or Antigravity controllers, use the steps below
+(the saved worker profile decides whether the spawned worker runs Claude Code
+or Codex). Tasks saved before triage keep their original mode.
 
 1. Create the lead clone on the machine selected during placement. Write its
    approved brief and saved loop before launching.
@@ -197,9 +205,11 @@ mode.
 Every agent that `launch.py` starts is denied `gh pr merge`. The foreman
 merges, after the gate. A merge through `gh api`, `gh -R <repo> pr merge` or
 a script gets past the rule, so the foreman also checks each merge ("merged"
-under `../../manage/watch.md`). `launch.py` exit 3 means settings are wrong
-(`config.py check`) or the bundle lacks a plugin it names (push the bundle
-again). Exit 4 means the gateway's token variable is not set on that machine.
+under `../../manage/watch.md`). `launch.py` exit 3 means a setup or launch-prerequisite failure—read stderr
+before acting (for example, invalid settings via `config.py check`, a missing
+agent CLI on `PATH`, a pane-required launch permission, or a bundle missing a
+runtime/plugin that needs `bundle.py push`). Exit 4 means the gateway's token
+variable is not set on that machine.
 Name the variable and the machine to the person. Never ask for, read, print
 or store a token value.
 

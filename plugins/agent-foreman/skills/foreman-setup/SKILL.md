@@ -19,14 +19,17 @@ In a Codex Foreman session, follow the setup and confirmation steps in
 validation. Ask in chat where they name a Claude question tool.
 
 Settings have three levels, each laid over the one before: the standard
-(`defaults.json` in the plugin root), the person's
-(`~/.config/agent-foreman/config.json`) and a project's
-(`~/.local/state/agent-foreman/projects/<owner>-<repo>/project.json`). A level
+(`defaults.json` in the plugin root), the person's (default
+`~/.config/agent-foreman/config.json`) and a project's (default
+`~/.local/state/agent-foreman/projects/<owner>-<repo>/project.json`). A level
 stores only what differs from the level below. The models are not in these
-levels: they are in `~/.config/agent-foreman/providers.json`, which the
-person edits (`../../setup/models.md`). Everything is personal and lives
-outside any repository. Never ask for, read, print or store a token value; a
-provider holds only the name of the variable that carries it.
+levels: they are in `providers.json` (default
+`~/.config/agent-foreman/providers.json`), which the person edits
+(`../../setup/models.md`). Resolve the effective paths with
+`config.py paths [--project <repo>]` (XDG environment variables override the
+defaults). Everything is personal and lives outside any repository. Never
+ask for, read, print or store a token value; a provider holds only the name
+of the variable that carries it.
 
 `<skill>` is the plugin root directory (`../..` from this file). Run its
 scripts with `python3`.
@@ -64,10 +67,13 @@ Read each part's file under `../../setup/` and follow it, in the order above.
 
 ## 4. Save
 
-Every part saves the same way. Take the settings in effect (`config.py show`,
-with `--project <repo>` for a project's level), change what the person chose,
-and write the whole object to a scratch file. A key left out is lost: the
-file is rewritten whole, storing only what differs from the level below.
+Every part except **Models** saves the same way (Models live in
+`providers.json`, initialized with `config.py providers --init` and edited by
+the person; see `../../setup/models.md`—`config.py save` rejects model
+keys). Take the settings in effect (`config.py show`, with `--project <repo>`
+for a project's level), change what the person chose, and write the whole
+object to a scratch file. A key left out is lost: the file is rewritten
+whole, storing only what differs from the level below.
 
 ```bash
 python3 <skill>/scripts/config.py save user --dry-run < <file>
@@ -87,6 +93,7 @@ Run `python3 <skill>/scripts/config.py check [--project <repo>]` and show the
 result. Tell the person what changed, and that agents already running keep
 the settings and bundle they started with. After first-time project setup
 in a foreman session, ask the person for a task in this session (for example,
-"Work on issue #42 in this repository."). If setup ran in an ordinary Claude
-Code session, tell the person to start `claude --agent agent-foreman` from
-the project checkout and give it the task there.
+"Work on issue #42 in this repository."). If setup ran in an ordinary
+session, tell the person to start a Foreman session from the project checkout
+(`claude --agent agent-foreman`, `foreman-codex`, or `foreman-antigravity`)
+and give it the task there.

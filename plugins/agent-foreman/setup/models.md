@@ -35,9 +35,13 @@ the path and the file's problems.
 
 ## 2. The person edits it
 
-Show the path, the file as it is, and this example of a token factory and
-Codex added, then ask the person to edit the file and say when it is done. When the file
-already passes the check and the person has nothing to add, go on.
+Show the path, a redacted summary of the configured entries (provider ids,
+agent kinds, model names, tiers, and `token_env` variable names only—never
+print raw file contents or token values, and report any unexpected
+credential-like key by key name only), and this example of a token factory
+and Codex added, then ask the person to edit the file and say when it is
+done. When the file already passes the check and the person has nothing to
+add, go on.
 
 ```json
 {
