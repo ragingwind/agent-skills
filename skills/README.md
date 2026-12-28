@@ -5,6 +5,7 @@ Reusable skills that work across harnesses without plugin hooks, agents, or laun
 ## Skills
 
 - [plain-prose](plain-prose/SKILL.md) — removes mannered prose and keeps agent responses and English documentation clear and direct.
+- [unslop-ui](unslop-ui/SKILL.md) — removes visual clutter, extra copy, and noisy patterns when building, editing, or reviewing UI.
 
 ## Install
 
@@ -17,3 +18,7 @@ npx skills add ragingwind/agent-skills -g
 ## Authoring
 
 See [AGENTS.md](../AGENTS.md) for the Korean-first (`SKILL.kr.md` -> `SKILL.md`) workflow and skill guidelines.
+
+## Sources
+
+- `unslop-ui`: https://x.com/gkurttech
