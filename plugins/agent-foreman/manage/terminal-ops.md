@@ -38,6 +38,10 @@ line on screen, since Codex sends SessionStart only with its first prompt.
 person. On `blocked`, relay the approval request and continue after the person
 responds with `wait --after <offset>`. Run long waits in the background.
 
+Apply [Resolve every handoff](watch.md#resolve-every-handoff-before-rearming)
+to every terminal reply. A prompt awaiting input tells you only that
+the turn ended. It cannot establish completion or who owes an action.
+
 For a completed turn, read `state: reply` and the `reply` text from the
 wait result. The task journal records the message before the screen may
 finish drawing. If the hook supplied no message or the bundle predates this
@@ -67,6 +71,7 @@ For prompt-mode agents use `terminals/prompt.md`.
 | `scripts/status.py` | Task folder paths, `note` (records steps and enforces caps), `read`, `watch` (`--project` / `--file`), and `ack` |
 | `scripts/scenario.py` | Runs `scenario.md` steps end-to-end and checks `Expect` lines |
 | `scripts/pr_wait.py` | Wait in the background until one pull request merges, closes or changes head |
+| `scripts/report.py` | Status report data: open pull requests, tasks, changes since the last saved report, conflicts and failed checks |
 | `scripts/log.py` | Project log: `add`, `tail`, `deferred`, `compare`, `pending-testers` |
 | `scripts/retro.py` | `facts` (`--escapes`) and `replay` for retrospectives |
 | `scripts/codex_timer.py` | Codex Foreman check timer and alert queue wrapper |

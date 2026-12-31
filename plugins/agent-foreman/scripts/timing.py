@@ -109,6 +109,9 @@ class Timing:
         self.checks_ok = {}  # check step -> whether its last end passed
         self.end_alert = None  # a finished step can still need a report or merge
         self.history = []
+        # Interactive leads may emit only terminal hooks, without workflow steps.
+        self.turn = None
+        self.turn_id = None
         self.revision = 0
         self.updated = None
         self.first_at = None
@@ -362,10 +365,35 @@ class Timing:
             )]
             if len(candidates) == 1:
                 step = candidates[0]
+        if not self.history and agent and agent == self.task:
+            event = row["event"]
+            turn_id = row.get("turn_id")
+            if self.launched_at is not None and at < int(self.launched_at):
+                return
+            if event == "turn-start" and self.turn and turn_id and turn_id == self.turn_id:
+                return
+            if event == "turn-start" or (self.turn is None and event == "turn-end"):
+                self.turn = Step("terminal", "turn", "lead", None, at, self.revision,
+                                 started=at if event == "turn-start" else None,
+                                 state="running", agent=agent, launch_id=launch_id or "")
+                self.turn_id = turn_id
+            step = self.turn
+            if (step is None or step.ended is not None or event == "session-start"
+                    or (turn_id and self.turn_id and turn_id != self.turn_id)
+                    or (launch_id and step.launch_id and launch_id != step.launch_id)):
+                return
+            if event == "turn-end":
+                if not step.problem or step.problem["reason"] != "input-needed":
+                    step.state, step.problem = "idle", None
+                step.ended = at
+                self.touch(step, at)
+                return
         if step is None or step.state not in ("running", "waiting"):
             return
         self.touch(step, at)
         event = row["event"]
+        if event == "turn-end" and step.problem and step.problem["reason"] == "permission-requested":
+            step.state, step.problem = "running", None
         if event == "turn-end" and step.actor == "lead" and step.state == "running":
             step.turn_ended_at = at
             step.turn_ended_revision = self.revision
@@ -383,7 +411,7 @@ class Timing:
                             **({"launch_id": launch_id} if launch_id else {})}
         elif event == "turn-start" and step.problem and step.problem["reason"] != "reported":
             step.state, step.problem = "running", None
-        elif event in ("heartbeat", "turn-end") and step.problem and step.problem["reason"] == "permission-requested":
+        elif event == "heartbeat" and step.problem and step.problem["reason"] == "permission-requested":
             step.state, step.problem = "running", None
 
     def attention(self, stall_seconds, now, ignore=(), start_seconds=None, step_seconds=None,
@@ -414,7 +442,16 @@ class Timing:
                            "evidence": "status.jsonl"})
         if self.end_alert and not self.cancelled:
             add(*self.end_alert)
-        if not self.history and not self.cancelled and not self.held and start_seconds is not None:
+        if not self.history and self.turn and not self.cancelled and not self.held:
+            step = self.turn
+            if step.problem:
+                add(step, step.problem)
+            elif step.ended is None:
+                add(step, {"revision": step.revision, "reason": "stalled", "at": step.updated + stall_seconds})
+            elif turn_idle_seconds is not None:
+                add(step, {"revision": step.revision, "reason": "idle-after-turn",
+                           "at": step.ended + turn_idle_seconds, "evidence": "status.jsonl"})
+        elif not self.history and not self.cancelled and not self.held and start_seconds is not None:
             anchor = self.updated if self.updated is not None else self.launched_at
             if anchor is not None:
                 started = self.launched_at if self.launched_at is not None else anchor
@@ -424,7 +461,8 @@ class Timing:
         if budget_seconds is not None and not self.cancelled and not self.held:
             origin = self.launched_at if self.launched_at is not None else self.first_at
             rev = 0 if self.launched_at is not None else self.first_revision
-            active = not self.history or any(s.state in ("running", "pending") for s in self.live.values())
+            active = (any(s.state in ("running", "pending") for s in self.live.values())
+                      if self.history else self.turn is None or self.turn.state == "running")
             if origin is not None and active:
                 step = Step("task", "task", "lead", None, origin, rev, started=origin, state="running")
                 add(step, {"revision": rev, "reason": "over-budget",
@@ -449,7 +487,8 @@ class Timing:
             if step.started is not None:
                 end = step.ended if step.ended is not None else now
                 stages[step.stage].append((step.started, end))
-        return {"updated_at": stamp(self.updated), "seconds_since_update": delta(now, self.updated),
+        return {**({"lead_turn": self.turn.report(now)} if self.turn and not self.history else {}),
+                "updated_at": stamp(self.updated), "seconds_since_update": delta(now, self.updated),
                 "cancelled": self.cancelled,
                 "held": self.held["reason"] if self.held else None,
                 "step_timings": [step.report(now) for step in self.history],
