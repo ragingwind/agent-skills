@@ -15,6 +15,7 @@ DISCOVERY_SECONDS = 3
 SCREEN_LINES = 24
 SCREEN_CHARS = 1500
 SCREEN_TIMEOUT = 10
+PULL_SECONDS = 60
 
 
 def _pane_screen(repo, task):
@@ -144,11 +145,65 @@ async def follow(repo, task, location, stall, monitors, start_timeout=None, extr
             await asyncio.sleep(2 ** attempt)
 
 
-async def watch(repo, stall, interval, start_timeout=None, extra_args=()):
+def project_check(repo, current):
+    """Revisit returned leads even when their one-shot alert was acknowledged."""
+    check = dict(project=repo, reason="project-check")
+    for task, (machine, journal) in current.items():
+        if machine != config.LOCAL:
+            continue
+        path = Path(journal).expanduser()
+        try:
+            terminal = json.loads(path.with_name("terminal.json").read_text())
+            launch = terminal.get("launch_id")
+            if not launch or terminal.get("state") != "open":
+                continue
+            held, turn, ended = False, None, None
+            with path.open() as rows:
+                for line in rows:
+                    row = json.loads(line)
+                    event = row.get("event")
+                    if event in ("hold", "unhold"):
+                        held = event == "hold"
+                    if row.get("agent") != task or row.get("launch_id") != launch:
+                        continue
+                    key = row.get("turn_id")
+                    if event == "turn-start" and key and key != turn:
+                        turn, ended = key, None
+                    if event == "turn-end" and key and turn in (None, key):
+                        turn, ended = key, row.get("time")
+            if ended and not held:
+                check.setdefault("followups", []).append(dict(task=task, turn_id=turn, ended_at=ended))
+        except FileNotFoundError:
+            continue  # A claim can precede launch.
+        except (OSError, ValueError, AttributeError) as exc:
+            check.setdefault("inspection_errors", []).append(dict(task=task, error=type(exc).__name__))
+    return check
+
+
+async def pull_problems(repo, delay):
+    """Conflicts and failed checks on open pull requests. A merge causes them, not a lead, so no journal shows them."""
+    await asyncio.sleep(delay)
+    lines = await execute([sys.executable, str(HERE / "report.py"), "--project", repo, "--problems"], 180)
+    return json.loads("\n".join(lines))
+
+
+def new_problems(repo, problems):
+    """Alert once per pull request, head and reason. `report.py` lists each one until it is gone."""
+    path = os.path.join(config.project_dir(repo), "pull-alerts.json")
+    seen = config.read_json(path, [])
+    fresh = [p for p in problems if [p["pr"], p["head"], p["reason"]] not in seen]
+    if fresh:
+        config.write_json(path, (seen + [[p["pr"], p["head"], p["reason"]] for p in fresh])[-500:])
+    return [dict(p, project=repo, reason=f"pull-{p['reason']}") for p in fresh]
+
+
+async def watch(repo, stall, interval, start_timeout=None, extra_args=(), pull_seconds=None):
     """Reconcile registrations until an alert or the next scheduled project review."""
     loop = asyncio.get_running_loop()
     deadline = loop.time() + interval
     monitors, workers, failed = {}, {}, {}
+    pull_check = asyncio.create_task(pull_problems(repo, 0)) if pull_seconds else None
+    pull_error = None
     try:
         while True:
             current = targets(repo)
@@ -178,9 +233,18 @@ async def watch(repo, stall, interval, start_timeout=None, extra_args=()):
                         failed[key] = (loc, result)
                     else:
                         alerts.extend(result)
+            if pull_check and pull_check.done():
+                try:
+                    alerts.extend(new_problems(repo, pull_check.result()))
+                    pull_error = None
+                except (OSError, ValueError, RuntimeError, asyncio.TimeoutError) as exc:
+                    pull_error = str(exc) or type(exc).__name__
+                pull_check = asyncio.create_task(pull_problems(repo, pull_seconds))
             remaining = deadline - loop.time()
             if remaining <= 0:
-                alerts.append(dict(project=repo, reason="project-check"))
+                alerts.append(project_check(repo, current))
+                if pull_error:
+                    alerts[-1]["pull_check_error"] = pull_error
             if alerts or (failed and not workers):
                 errors = [err for _, batch in failed.values() for err in batch]
                 return errors + alerts
@@ -191,7 +255,7 @@ async def watch(repo, stall, interval, start_timeout=None, extra_args=()):
             else:
                 await asyncio.sleep(delay)
     finally:
-        pending = [w for _, w in workers.values()] + list(monitors.values())
+        pending = [w for _, w in workers.values()] + list(monitors.values()) + ([pull_check] if pull_check else [])
         for job in pending:
             job.cancel()
         await asyncio.gather(*pending, return_exceptions=True)
@@ -237,7 +301,7 @@ async def dispatch(args):
     if getattr(args, "pair_round_limit", None) is not None:
         extra += ["--pair-round-limit", str(args.pair_round_limit)]
     alerts = await watch(repo, args.stall or ops["stall_minutes"], ops["check_minutes"] * 60,
-                         start_timeout=start_timeout, extra_args=tuple(extra))
+                         start_timeout=start_timeout, extra_args=tuple(extra), pull_seconds=PULL_SECONDS)
     for alert in alerts:
         print(json.dumps(alert, ensure_ascii=False), flush=True)
     return int(any(a["reason"] == "watch-error" for a in alerts))

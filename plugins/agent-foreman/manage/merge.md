@@ -106,6 +106,10 @@ the next pull request:
    rebase rule above.
 4. Merge it when the gate passes, run its **Cleanup**, and go to the next.
 
+After every merge, by you or the person, run `report.py --project <repo>
+--problems` once GitHub has worked out the conflicts, and send each entry to
+its lead at once (**Pull requests that need work** in `manage/watch.md`).
+
 Do not return a pull request to its lead in the queue unless the rebase
 conflicts or the gate blocks: then send the lead what blocks, and go on
 with the next one.

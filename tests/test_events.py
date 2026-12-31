@@ -61,6 +61,21 @@ class JournalEvents(unittest.TestCase):
         self.assertEqual(watch.wait(timeout=3), 0)
         self.assertEqual(list(directory.glob(f"{key}.*")), [])
 
+    def test_rearm_after_hook_only_reply_does_not_repeat_or_report_silent_start(self):
+        for offset, event in enumerate(("turn-start", "permission-requested", "turn-end")):
+            events.append(self.path, {"time": stamp(time.time() - 600 + offset), "event": event,
+                                      "agent": "task", "turn_id": "a", "launch_id": "L"})
+        args = ("--turn-idle", "0.5", "--start-timeout", "1", "--task-budget", "2")
+        watch = self.watcher(30, *args)
+        alert = self.receive(watch)
+        self.assertEqual(watch.wait(timeout=3), 0)
+        self.assertEqual((alert["reason"], alert["state"]), ("idle-after-turn", "idle"))
+        ack = run("status.py", "ack", "--file", str(self.path), "--alert", alert["alert_id"])
+        self.assertEqual(ack.returncode, 0, ack.stderr)
+        rearmed = self.watcher(30, *args)
+        self.assertFalse(select.select([rearmed.stdout], [], [], 0.3)[0])
+        self.stop(rearmed)
+
     def test_status_watcher_alerts_on_silent_start_and_acknowledges_it(self):
         term = self.path.with_name("terminal.json")
         term.write_text(json.dumps({"backend": "rex", "state": "open", "launched_at": stamp(time.time() - 600)}))

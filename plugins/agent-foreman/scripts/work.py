@@ -81,7 +81,7 @@ from score import DEFERRABLE
 
 KINDS = ("issue", "chore")
 STATES = ("pending", "active", "verifying", "blocked", "done")
-RUN_FIELDS = ("machine", "clone", "task_folder", "base", "pr", "gate_hash")
+RUN_FIELDS = ("machine", "clone", "task_folder", "base", "pr", "prs", "gate_hash")
 LOCATION_FIELDS = ("machine", "clone", "task_folder")
 NOTE_FIELDS = ("waits_on", "next_action")
 FINISHED_ROWS = ("done", "merged")  # ledger states of a row that runs nothing
@@ -140,7 +140,8 @@ def validate(doc):
             raise ValueError(f"{key}: a claim needs an id and an owner")
         run = item.get("run")
         if run is not None and (state != "active" or not isinstance(run, dict) or not set(run) <= set(RUN_FIELDS)
-                                or not all(v is None or isinstance(v, (str, int)) for v in run.values())):
+                                or not all(v is None or isinstance(v, (str, int)) for k, v in run.items() if k != "prs")
+                                or not (isinstance(run.get("prs", []), list) and all(type(n) is int for n in run.get("prs", [])))):
             raise ValueError(f"{key}: run holds {', '.join(RUN_FIELDS)} of an active item only")
         if "promotes" in item and not text(item["promotes"]):
             raise ValueError(f"{key}: promotes must name an epic branch")

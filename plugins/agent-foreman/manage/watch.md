@@ -4,6 +4,78 @@ Part of the `agent-foreman` skill (`../skills/agent-foreman/SKILL.md`); its word
 
 ## Watch
 
+### Close the gap after a turn
+
+On every project-check, inspect each entry in `followups` and resolve
+`inspection_errors`. The list identifies returned local terminal turns even
+after ACK. Check remote and headless runs separately. A returned turn can
+have an independent job in flight. Verify the job ID and fresh output before
+dispatch, including any separate reviewer. Never duplicate a live job.
+If scope is incomplete, start the next authorized action in this turn and
+record the new turn or job ID, output path and completion check. Recheck it
+at the next alert. If blocked, record the dependency, who can clear it and
+the specific event that resumes work. Immediately notify the person only
+when their action is needed. Respect explicit holds and person-owned panes.
+
+User acceptance closes only the tested scope. For a requested merge, tie
+the tested artifact to the candidate commit, compare against current base,
+check the PR head and CI, and assign any remaining review or integration.
+Keep a separate tracked item when acceptance ends before merge preparation.
+Never infer permission to publish from a successful test or agent text.
+Account for leftover QA processes by PID, owner, working directory and
+listeners. Preserve user services and never report idle tabs as live work.
+
+### Pull requests that need work
+
+A merge into the base can put a finished pull request in conflict. Its lead
+stopped long ago and writes nothing, so the watch checks your open pull
+requests on GitHub each minute and returns `pull-conflict` or
+`pull-checks-failed` once per head. `report.py --project <repo> --problems`
+lists them all at any time.
+
+- Send the problem to the lead of `task` in the same turn, and confirm a new
+  turn started. A hold, a Draft or a planned merge order is no reason to wait:
+  release the hold (`status.py hold --release`) and have the lead update the
+  branch, run the affected tests and push. Later merges may need the same
+  again.
+- `task: null` means nobody owns it. Record the pull request on its task
+  (`work.py update`, `run.pr`, or the list `run.prs` for several), or start a
+  lead for it.
+- Do not ask the person. Ask only when the two changes want different behavior
+  and the issues do not settle it.
+- These alerts have no `alert_id` and need no ACK.
+
+### Resolve every handoff before rearming
+
+Apply this to plain replies, reports, idle alerts and project checks, even
+without a `REPORT:` prefix. A turn ends when the lead returns control.
+Only evidence for the requested outcome closes the work.
+
+1. Match the latest journal turn and pane to the task and launch. Skip
+   duplicate actions on older events. Check the real background job,
+   exit status and output path before calling a task running. A watcher,
+   open pane, submitted prompt or old heartbeat alone proves no progress.
+2. Compare delivered evidence with the agreed checks at the exact build.
+   Keep fixture, deployed-service and user acceptance results separate.
+   Before user acceptance, run the applicable developer checks, reproduce
+   defects and verify the fix with regression tests and required review.
+   Never transfer missing developer checks to the person.
+3. **Unassigned** means work remains with no executor and no proven
+   dependency. Foreman owns this gap. Start the next authorized action
+   now, using the existing lead or the designated independent reviewer.
+   Confirm a new turn or running job and arm its result wait. If the
+   person controls that pane, preserve it and take independent authorized
+   steps. Never duplicate a job or expand permissions to clear an alert.
+4. For a technical block, try an in-scope recovery and continue independent
+   checks. When only the person can act, notify them immediately with
+   the exact action, reason and resumption condition. Respect explicit
+   holds. Record the owner, evidence, remaining check and next trigger in
+   `work.py update` (`waits_on`, `next_action`) and the decision log.
+5. ACK handled IDs only after that disposition. Restore one result wait
+   per live job and one project watch. On project checks revisit any
+   unmet outcome whose executor stopped, even if its alert was ACKed.
+   Never back off while authorized work is unassigned.
+
 - Send each pane message and wait for its result in one background
   operation, following `manage/terminal-ops.md`. When the wait times out and
   the agent is still working, start a new background wait on the same pane.
@@ -81,16 +153,16 @@ Part of the `agent-foreman` skill (`../skills/agent-foreman/SKILL.md`); its word
 | verify-ready | the watcher's `verify-ready` alert on each check step: the work loop ended | Start the verification session now (`manage/verification.md`) |
 | sent-back | the watcher's `sent-back` alert on the work step a check returned the task to | Send the lead the check's findings now and resume it (`manage/verification.md`) |
 | merge-ready | the watcher's `merge-ready` alert: every check step passed | Run the merge gate now (`manage/merge.md`) |
-| question | the agent asks inside the task's scope | Answer with the recommended option; only a choice that changes behavior, an interface, a schema or a core module goes to the person |
+| question | the agent asks inside the task's scope | Ask the person when the answer sets the direction or the scope: what is built, added, left out, stopped or changed for a user. Do not choose for them, day or night, unless they said that they are away. Answer only how the ordered work is run, such as the test machine or a port |
 | blocked | a dialog on screen | A permission prompt goes to the person with the agent and the command; never answer it. A trust question: the adapter page. A question dialog is closed only when the person already answered it |
 | silent-start | the watcher returns `silent-start` after `ops.start_minutes` with no status line, with the pane's `screen` when available | Read the attached `screen` (or `terminal.py read`). Answer a recognised trust dialog with `terminal.py trust`, fix a launch error, or show the pane to the person |
-| idle-after-turn | the watcher returns `idle-after-turn` after `ops.turn_idle_minutes` when a lead ended its turn mid-step, with `screen` when available | Read the attached `screen`. If no background shell runs, nudge the lead to continue or write a `stop` line |
+| idle-after-turn | the watcher returns `idle-after-turn` after `ops.turn_idle_minutes` when a lead ended its turn mid-step, with `screen` when available | Resolve the handoff above. A terminal-only lead can finish a turn without writing a workflow step |
 | step-age / over-budget | the watcher returns `step-age` (`ops.step_alert_minutes`) or `over-budget` (`ops.task_budget_minutes`) | Report what is left and the options to the person (or intervene under **Cost** above), then ACK |
 | round-limit / replan | the watcher returns `round-limit` (`loop.pair_round_limit`) or `replan` (diff exceeded `max_lines` during build/review) | Stop widening the pull request: split remaining work into follow-up tasks or narrow the change, and record the decision |
 | stalled | The task watcher returns a stall alert for its last recorded step update | Check the named step and role. Inspect its evidence before deciding whether it can continue; park intentionally waiting tasks with `status.py hold --project <repo> --task <task> --reason "<why>"` |
 | exited | the backend no longer lists the agent and its task row is active | Renames the tab with the `exited` label and tells the person; with their yes, starts it again as `manage/preflight.md` says |
 | merged | `gh` shows the pull request merged, or its `pr_wait.py` wait returns `merged` | First run `log.py compare merge-gate --project <repo> --task <task> --head <merged head>`. Exit 1 means no passing `merge-gate` event names that head: unless the person merged a high task, the merge did not pass the gate, so tell the person first. Then do the cleanup (`manage/merge.md`), in every case |
-| all-ready | every task is at a stop point and no agent works | Print the work overview once, then check less often: one-shot checks, the first after `ops.backoff.first_hours`, each next `ops.backoff.factor` times as far; resume normal checks when work moves |
+| all-ready | every task is complete, explicitly held or blocked on a recorded dependency, and no agent works | Print the work overview once, then check less often: one-shot checks, the first after `ops.backoff.first_hours`, each next `ops.backoff.factor` times as far; resume normal checks when work moves |
 
 ## Talk with the agents
 

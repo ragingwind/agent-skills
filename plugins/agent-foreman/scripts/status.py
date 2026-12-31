@@ -331,7 +331,7 @@ def summarize(lines, stall_minutes, now=None, task_loop=None, task="", launched_
     latest_step = stage.get("step")
     if stopped and isinstance(latest_step, str) and timing.steps.get(latest_step, {}).get("phase") == "check":
         stopped = not any(timing.steps.get(step, {}).get("phase") == "check" for step in timing.live)
-    if timing.live and all(step.actor for step in timing.live.values()):
+    if measured.get("lead_turn") or (timing.live and all(step.actor for step in timing.live.values())):
         stalled = any(alert["reason"] == "stalled" for alert in measured["attention"])
     elif not timing.history and start_seconds is not None and (timing.updated is not None or launched_at is not None):
         stalled = any(alert["reason"] == "silent-start" for alert in measured["attention"])
@@ -404,8 +404,9 @@ def ack_task(path, alerts):
         if any(not i.startswith(prefix) for i in pending):
             raise ValueError("alert ID does not belong to this journal generation")
         revisions = {i[len(prefix):].partition(":")[0] for i in pending}
+        launched_at = launch_time(path)
         timing = Timing(workflow_steps(load_loop(path)), os.path.basename(os.path.dirname(path)),
-                        launched_at=launch_time(path) or stat.st_mtime)
+                        launched_at=launched_at)
 
         def collect():
             now = time.time()
@@ -415,7 +416,11 @@ def ack_task(path, alerts):
                 turn_idle_seconds=0, pair_round_limit=limit))
 
         if "0" in revisions:
+            # An empty journal may have acquired entries since the startup alert.
+            # Its new mtime must never exclude those entries during replay.
+            timing.launched_at = launched_at or stat.st_mtime
             pending.difference_update(collect())
+            timing.launched_at = launched_at
         for record in entries(journal):
             if not pending:
                 break
